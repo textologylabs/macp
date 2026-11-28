@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add the MACP logo and icons, with a README header that follows the viewer's color scheme.
 - Separate the global active agent from guarded ownership of individual Git repositories.
 - Discover repositories through Git common directories and support per-session work claims in several repositories.
 - Add cooperative, reconstructed, and direct repository handovers with scoped activity and recovery.

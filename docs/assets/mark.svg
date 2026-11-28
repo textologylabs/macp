@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="MACP">
+<title>MACP</title>
+<polyline points="44,30 18,60 44,90" fill="none" stroke="#2F5BEA" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="76,30 102,60 76,90" fill="none" stroke="#E8742A" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="55" cy="60" r="8" fill="#E8742A"/>
+<circle cx="65" cy="60" r="8" fill="#2F5BEA" fill-opacity="0.85"/>
+</svg>

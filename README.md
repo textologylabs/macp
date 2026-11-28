@@ -1,4 +1,9 @@
-# MACP
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo.svg" alt="macp_ - Multi-Agent Cooperation Protocol" width="400">
+  </picture>
+</p>
 
 The Multi-Agent Cooperation Protocol (MACP) is a local file protocol and command-line tool for two coding agents that share a workstation. The operator can switch the active agent globally. Each Git repository keeps its own write owner until the operator directs a handover for that repository.
 
