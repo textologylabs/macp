@@ -893,19 +893,23 @@ def _inactive_records(
 
 
 def _activity(manager: Switches, agent: str) -> tuple[datetime, str] | None:
-    raw = manager.read(f"activity/{agent}")
-    if raw is None:
-        return None
-    marker = _object(_load(raw))
-    _fields(marker, {"address", "at", "schema"})
-    address = _string(marker["address"])
-    if (
-        not re.fullmatch(ADDRESS, address)
-        or not address.startswith(agent + ":")
-        or _integer(marker["schema"]) != ACTIVITY_SCHEMA
-    ):
-        raise SwitchError("invalid agent activity record")
-    return _time(_string(marker["at"])), address
+    name = f"activity/{agent}"
+    try:
+        raw = manager.read(name)
+        if raw is None:
+            return None
+        marker = _object(_load(raw))
+        _fields(marker, {"address", "at", "schema"})
+        address = _string(marker["address"])
+        if (
+            not re.fullmatch(ADDRESS, address)
+            or not address.startswith(agent + ":")
+            or _integer(marker["schema"]) != ACTIVITY_SCHEMA
+        ):
+            raise SwitchError("invalid agent activity record")
+        return _time(_string(marker["at"])), address
+    except (SwitchError, OSError, UnicodeError, ValueError) as error:
+        raise SwitchError(f"{name}: {error}") from error
 
 
 def record_agent_activity(macp: Macp, address: str) -> None:
@@ -1190,6 +1194,10 @@ class Switches:
             states[name] = "received"
         return states
 
+    def verify_activity(self) -> None:
+        for agent in ("claude", "codex"):
+            _activity(self, agent)
+
     def describe(self) -> Json:
         info = _unknown_status()
         try:
@@ -1199,10 +1207,11 @@ class Switches:
             seat = self.seat()
             legacy = self.read(CONTROL) is None and seat.phase != "owner"
             control, _ = self.committed(seat, pending=pending is not None or legacy)
+            info.update(revision=control.revision, seat=seat.line, switch=seat.number)
+            self.verify_activity()
         except (SwitchError, OSError, UnicodeError, ValueError) as error:
             info["diagnostic"] = str(error)
             return info
-        info.update(revision=control.revision, seat=seat.line, switch=seat.number)
         if pending is not None:
             info["diagnostic"] = "pending switch transaction; read-only until recovery"
             return info
@@ -2285,9 +2294,8 @@ def who_diagnostic(macp: Macp) -> str | None:
     """Return a read-only diagnosis if guarded state cannot safely be used."""
     manager = Switches(macp)
     try:
-        if manager.pending() is not None:
-            return "Pending switch transaction; read-only until recovery."
-        if manager.read(CONTROL) is None:
+        if manager.read(CONTROL) is None and manager.pending() is None:
+            manager.verify_activity()
             return None  # Preserve readable 1.0/1.1 ownership status.
         status = manager.describe()
         diagnosis = status.get("diagnostic")

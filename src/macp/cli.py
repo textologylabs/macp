@@ -23,6 +23,7 @@ from typing import NoReturn
 
 from macp import PROTOCOL_VERSION as PROTOCOL
 from macp import __version__, switches
+from macp.host import host_identity
 
 AGENT = r"(?:claude|codex)"
 SEAT = r"[A-Z0-9]{1,8}"
@@ -1251,12 +1252,16 @@ class Macp:
         opt_in = host_pid is not None or args.until_event
         end = None if host_pid is not None else time.monotonic() + minutes * 60
         generation = hashlib.sha256(args.token.encode()).hexdigest()
+        host_started: tuple[int, ...] | None = None
         first_poll = True
         while True:
             try:
-                if host_pid is not None and not pid_exists(host_pid):
-                    print(json.dumps(event("host-exited", pid=host_pid)), flush=True)
-                    return 4
+                if host_pid is not None:
+                    current = host_identity(host_pid)
+                    if current is None or (host_started is not None and current != host_started):
+                        print(json.dumps(event("host-exited", pid=host_pid)), flush=True)
+                        return 4
+                    host_started = current
                 fresh = self.watch_poll(args, generation, first_poll)
                 if fresh is not None:
                     first_poll = False
@@ -1450,16 +1455,6 @@ def unresolved_event(item: Event) -> bool:
     return item["event"] in {"request", "owed"} or (
         item["event"] == "close" and item.get("stage") == "unfinished"
     )
-
-
-def pid_exists(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 def scan_deadline(

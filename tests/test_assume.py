@@ -315,10 +315,52 @@ def test_assume_rejects_invalid_stopped_session_flags(runtime, option):
     assert runtime.status() == before
 
 
-@pytest.mark.parametrize("operation", ["open", "claim", "clean", "refresh", "new-registration"])
+def open_thread(runtime, actor, target):
+    thread = (
+        runtime.invoke(
+            "open",
+            "--to",
+            target,
+            "--topic",
+            "observed-write",
+            "--body-file",
+            runtime.body,
+            actor=actor,
+        )
+        .success()
+        .strip()
+    )
+    (request,) = (runtime.home / "messages" / thread).glob("*.md")
+    return thread, request.name
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "open",
+        "claim",
+        "clean",
+        "refresh",
+        "new-registration",
+        "send",
+        "ack",
+        "close",
+        "release-claim",
+        "seat-release",
+    ],
+)
 def test_outgoing_non_watch_activity_cannot_be_overridden(runtime, operation):
-    confirmation = stopped(runtime)
     outgoing = runtime.claude
+    if operation in {"send", "ack", "claim"}:
+        target = "claude" if operation == "claim" else outgoing.address
+        thread, request = open_thread(runtime, runtime.codex, target)
+    elif operation in {"close", "release-claim"}:
+        target = "codex" if operation == "release-claim" else runtime.codex.address
+        thread, request = open_thread(runtime, outgoing, target)
+        if operation == "release-claim":
+            runtime.invoke("claim", thread, actor=runtime.codex).success()
+
+    confirmation = stopped(runtime)
     marker = activity_path(runtime, outgoing)
     aged_marker = marker.read_bytes()
     if operation == "new-registration":
@@ -328,37 +370,41 @@ def test_outgoing_non_watch_activity_cannot_be_overridden(runtime, operation):
     elif operation == "clean":
         runtime.invoke("clean", actor=outgoing).success()
     elif operation == "open":
+        open_thread(runtime, outgoing, runtime.codex.address)
+    elif operation == "claim":
+        runtime.invoke("claim", thread, actor=outgoing).success()
+    elif operation == "send":
         runtime.invoke(
-            "open",
-            "--to",
-            runtime.codex.address,
-            "--topic",
-            "observed-write",
+            "send",
+            thread,
+            "--re",
+            request,
+            "--type",
+            "answer",
             "--body-file",
             runtime.body,
             actor=outgoing,
         ).success()
+    elif operation == "ack":
+        runtime.invoke("ack", thread, "--re", request, "--text", "Review", actor=outgoing).success()
+    elif operation == "close":
+        runtime.invoke("close", thread, "--body-file", runtime.body, actor=outgoing).success()
+    elif operation == "release-claim":
+        runtime.invoke(
+            "release-claim",
+            thread,
+            "--expect",
+            runtime.codex.token,
+            "--operator-confirmed",
+            actor=outgoing,
+        ).success()
     else:
-        thread = (
-            runtime.invoke(
-                "open",
-                "--to",
-                "claude",
-                "--topic",
-                "observed-claim",
-                "--body-file",
-                runtime.body,
-                actor=runtime.codex,
-            )
-            .success()
-            .strip()
-        )
-        runtime.invoke("claim", thread, actor=outgoing).success()
+        runtime.release().success()
     assert marker.read_bytes() != aged_marker
 
     before = runtime.status()
-    # Open, claim and clean can leave registration timestamps unchanged.
-    # Their separate marker must block an unqualified assume as well.
+    # These writes may leave registration timestamps unchanged. The separate
+    # activity marker must block assume with or without an exception flag.
     assume(runtime, confirmation=confirmation).refusal(outgoing.address)
     runtime.invoke("watch", "--minutes", "0", actor=outgoing).success()
     refusal = assume(runtime, confirmation=confirmation, stopped_sessions=[outgoing.address])
@@ -366,6 +412,41 @@ def test_outgoing_non_watch_activity_cannot_be_overridden(runtime, operation):
     if outgoing.token in refusal.err + refusal.out:
         pytest.fail("Refusal exposed an outgoing registration token", pytrace=False)
     assert runtime.status() == before
+
+
+def test_malformed_activity_marker_keeps_who_and_status_readable(runtime):
+    confirmation = stopped(runtime)
+    marker = activity_path(runtime, runtime.claude)
+    contents = json.loads(marker.read_bytes())
+    contents["address"] = runtime.codex.address
+    damaged = json.dumps(contents).encode()
+    marker.write_bytes(damaged)
+
+    who = runtime.who(runtime.claude).lower()
+    assert "activity" in who and "claude" in who and "read-only" in who
+    status = runtime.status()
+    diagnostic = status["diagnostic"].lower()
+    assert "activity" in diagnostic and "claude" in diagnostic
+    assert status["revision"] == 0
+    assert status["seat"] == INITIAL_SEAT.strip()
+    assert status["pending"] is None
+
+    runtime.invoke(
+        "open",
+        "--to",
+        runtime.codex.address,
+        "--topic",
+        "must-refuse",
+        "--body-file",
+        runtime.body,
+        actor=runtime.claude,
+    ).refusal("activity")
+    assume(runtime, confirmation=confirmation).refusal("activity")
+    assert marker.read_bytes() == damaged
+    inbox = runtime.home / "messages"
+    assert not inbox.exists() or not list(inbox.iterdir())
+    assert not list(runtime.handover.iterdir())
+    assert runtime.status() == status
 
 
 def test_older_watcher_cannot_use_the_post_confirmation_exception(runtime):

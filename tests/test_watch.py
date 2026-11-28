@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 import test_macp
 
-from macp import cli
+from macp import cli, host
 
 FAST_WATCH = "import sys; from macp import cli; cli.POLL_SECONDS = 0.02; sys.exit(cli.main())"
 WATCH_SAVE_GATE = """
@@ -481,6 +481,29 @@ def test_dead_host_exits_before_scanning_or_refreshing_registration(messaging):
     assert not cursor_path(messaging, receiver).exists()
 
 
+def test_inaccessible_host_exits_before_scanning(messaging, monkeypatch, capsys):
+    sender, receiver = messaging.users()
+    messaging.open(sender, receiver[0])
+    record = messaging.registry / "codex-beta"
+    prior = record.read_bytes()
+
+    def inaccessible(pid, signal):
+        assert (pid, signal) == (1234, 0)
+        raise PermissionError("fixture permission failure")
+
+    monkeypatch.setattr(host, "os", SimpleNamespace(kill=inaccessible))
+    args = cli.parser().parse_args(
+        messaging.command("watch", "--host-pid", "1234", session=receiver)[len(test_macp.CLI) :]
+    )
+    code = cli.Macp(messaging.home).watch(args)
+    assert code == 4
+    event = json.loads(capsys.readouterr().out)
+    assert (event["event"], event["pid"]) == ("host-exited", 1234)
+    if record.read_bytes() != prior:
+        pytest.fail("Watch refreshed a registration for an inaccessible host", pytrace=False)
+    assert not cursor_path(messaging, receiver).exists()
+
+
 def test_one_shot_watch_exits_on_fresh_event_while_host_remains_alive(messaging):
     sender, receiver = messaging.users()
     thread, _ = messaging.open(sender, receiver[0])
@@ -512,8 +535,9 @@ def test_watcher_stops_successfully_when_a_live_host_exits(messaging):
     assert batch[-1]["pid"] == host.pid
 
 
-def test_host_mode_survives_sixty_minutes_and_never_scans_after_exit(
-    messaging, monkeypatch, capsys
+@pytest.mark.parametrize("late_identity", [None, (22, 30)], ids=["exit", "pid-reuse"])
+def test_host_mode_survives_sixty_minutes_and_stops_with_original_host(
+    messaging, monkeypatch, capsys, late_identity
 ):
     _, receiver = messaging.users()
     moment = 0
@@ -522,17 +546,21 @@ def test_host_mode_survives_sixty_minutes_and_never_scans_after_exit(
     def sleep(_seconds):
         nonlocal moment
         moment += 3601
+        if moment > 10803:
+            pytest.fail("Watch did not stop after the original host exited", pytrace=False)
 
-    def pid_exists(pid):
+    def host_identity(pid):
         assert pid == 1234
-        return moment < 7202
+        if moment < 7202:
+            return (11, 30)
+        return late_identity if moment == 7202 else None
 
     def scan(_args, generation):
         scans.append(moment)
         return cli.WatchPoll("codex-beta", "", [], {}, cli.WatchCursor(generation, set(), {}))
 
     watcher = cli.Macp(messaging.home)
-    monkeypatch.setattr(cli, "pid_exists", pid_exists)
+    monkeypatch.setattr(cli, "host_identity", host_identity)
     monkeypatch.setattr(cli, "time", SimpleNamespace(monotonic=lambda: moment, sleep=sleep))
     monkeypatch.setattr(watcher, "scan", scan)
     args = cli.parser().parse_args(
