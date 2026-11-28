@@ -129,6 +129,8 @@ Keep the implementation in the original chat. Send the same commit ID to each re
 
 If one agent runs low on credits, you prefer another model, or you simply want to move, open the same checkout in the other chat. For example, tell it “Continue the retry fix on the current branch. The failing test is on the ticket.” The new agent can read the ticket, current diff, and test output and carry on immediately. This works even when the first chat is offline.
 
+If a review is still open, its reply goes to the conversation that asked for it. For findings you want to carry across chats, ask the reviewer to record them on the ticket or pull request as well. The new agent can pick them up there.
+
 When one detail lives only in a conversation, ask for it. For example, send “Which retry case is still failing on branch `fix/retry`?” to that conversation’s canonical ID. Include the ticket or commit reference in the message body. If any session of one agent can do a review, send it to the bare agent name. An available session of that agent can then claim the message. Each agent still follows ordinary Git practices when edits can overlap.
 
 ## Handle idle mail and orphaned threads

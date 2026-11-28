@@ -129,20 +129,27 @@ The scratch home stays separate for inspection.
 
 ## Register the real sessions
 
-Run registration inside the conversation's own launch environment. Select
-`claude` or `codex` for that session. With `macp_json_field` from the scratch
-example defined in the real session's shell, capture the registration privately.
+Run this block in the conversation's own launch environment. Select
+`claude` or `codex` for that session.
 Supply the exact session title you want MACP to display or omit `--title` when
 the native host can provide it.
 
 ```sh
 set +x
 AGENT=codex  # Set to claude in the Claude Code session.
-MACP_REG="$(macp register --as "$AGENT" --detect-host --title "Build review" --json)"
-MACP_ADDR="$(printf '%s\n' "$MACP_REG" | macp_json_field address)"
-MACP_TOKEN="$(printf '%s\n' "$MACP_REG" | macp_json_field token)"
-unset MACP_REG
-macp sessions
+macp_read_registration() {
+  MACP_ADDR="$(printf '%s\n' "$MACP_REG" | python3 -c 'import json, sys; print(json.load(sys.stdin)["address"])')" &&
+  MACP_TOKEN="$(printf '%s\n' "$MACP_REG" | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')" &&
+  [ -n "$MACP_ADDR" ] && [ -n "$MACP_TOKEN" ]
+}
+if MACP_REG="$(macp register --as "$AGENT" --detect-host --title "Build review" --json)"; then
+  if macp_read_registration; then
+    unset MACP_REG
+    macp sessions
+  else
+    printf '%s\n' 'Keep this shell open. Check python3, then retry macp_read_registration.' >&2
+  fi
+fi
 ```
 
 Keep the address and token together in the session's private state. Use them
