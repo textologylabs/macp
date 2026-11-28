@@ -7,7 +7,7 @@ MACP connects Claude and Codex sessions that share a private local filesystem. R
 Use macOS or Linux and Python 3.10 through 3.14, the platforms and Python versions
 covered by CI. The CLI has no third-party Python runtime dependencies and can run outside a Git checkout.
 
-Use a checkout containing the 2.2 version.
+Use a checkout containing version 2.2.1.
 
 ```sh
 git clone https://github.com/textologylabs/macp.git
@@ -37,7 +37,7 @@ python3 -m venv "$HOME/.local/share/macp-2.2"
 "$HOME/.local/share/macp-2.2/bin/macp" --version
 ```
 
-Expect `macp 2.2.0 (MACP 2.2)` for this release.
+Expect `macp 2.2.1 (MACP 2.2)` for this release.
 
 ## Choose a shared private home
 
@@ -255,6 +255,8 @@ restart you configured. A timed-out registration can leave its address idle and 
   several sessions have the same title. Idle queueing records the opening for
   pickup when its recipient returns.
 ## Upgrade an existing runtime
+
+**From 2.2.0:** install the 2.2.1 CLI and keep the same `MACP_HOME`, session credentials and watch commands. The patch uses the existing routing marker and wire format. It requires no mailbox migration.
 
 **From 2.1:** use the 2.2 executable with the same `MACP_HOME`. The routing marker, session IDs, current credentials, existing threads and watch cursors carry over. Restart your watch with the existing registration. Remove old launcher steps for `who`, `active`, `repo` and work handovers. Use `macp sessions` for the routing directory. Remove `--project` from registration and thread creation, and remove `--global` from thread creation. All new threads are addressed directly to a session or agent. Previous ownership files remain local history and can be retained with the runtime backup.
 
