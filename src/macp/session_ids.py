@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
 import re
 import secrets
 import stat
+import struct
+import sys
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from macp.project_store import Store
+    from macp.storage import Store
 
 AGENT = r"(?:claude|codex)"
 CANONICAL_ADDRESS = rf"{AGENT}:[a-f0-9]{{32}}"
@@ -223,7 +227,7 @@ class Reservation:
             raise SessionIdError("a provider title observation requires a native binding")
 
     def wire(self) -> bytes:
-        from macp.project_store import wire
+        from macp.storage import wire
 
         return wire(
             {
@@ -239,11 +243,11 @@ class Reservation:
     @classmethod
     def parse(cls, value: object) -> Reservation:
         if isinstance(value, bytes):
-            from macp.project_store import ProjectError, load
+            from macp.storage import StorageError, load
 
             try:
                 value = load(value)
-            except ProjectError as error:
+            except StorageError as error:
                 raise SessionIdError("invalid session reservation JSON") from error
         data = _object(value, {"schema", "address", "title", "status", "binding", "observation"})
         if _counter(data["schema"]) != 1:
@@ -259,9 +263,9 @@ class Reservation:
 
 
 def _store(root: Path) -> Store:
-    from macp.project_store import Store
+    from macp.storage import Store
 
-    return Store(root, lambda _: None)
+    return Store(root)
 
 
 def _reservation_path(address: str) -> str:
@@ -347,9 +351,42 @@ def allocate_reservation(
             return Reservation(address, title)
 
 
-def native_source_fingerprint(descriptor: int, info: os.stat_result) -> str | None:
-    from macp.projects import _birth_ns
+@lru_cache(maxsize=1)
+def _libc() -> ctypes.CDLL:
+    return ctypes.CDLL(None)
 
+
+def _birth_ns(path: Path, info: os.stat_result) -> int | None:
+    native_ns = getattr(info, "st_birthtime_ns", None)
+    if isinstance(native_ns, int):
+        return native_ns
+    native = getattr(info, "st_birthtime", None)
+    if isinstance(native, float):
+        return int(native * 1_000_000_000)
+    if sys.platform != "linux":
+        return None
+
+    # statx has a fixed 256-byte layout. Request birth time and verify device/inode.
+    statx = getattr(_libc(), "statx", None)
+    if statx is None:
+        return None
+    statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p]
+    statx.restype = ctypes.c_int
+    raw = ctypes.create_string_buffer(256)
+    if statx(-100, os.fsencode(path), 0, 0x900, raw) != 0:
+        return None
+    flags = struct.unpack_from("=I", raw)[0]
+    inode = struct.unpack_from("=Q", raw, 32)[0]
+    seconds: int
+    nanoseconds: int
+    seconds, nanoseconds = struct.unpack_from("=qI", raw, 80)
+    major, minor = struct.unpack_from("=2I", raw, 136)
+    if flags & 0x900 != 0x900 or (os.makedev(major, minor), inode) != (info.st_dev, info.st_ino):
+        return None
+    return seconds * 1_000_000_000 + nanoseconds
+
+
+def native_source_fingerprint(descriptor: int, info: os.stat_result) -> str | None:
     # Darwin supplies birth time through fstat. Linux statx reaches the same open file.
     born = _birth_ns(Path(f"/proc/self/fd/{descriptor}"), info)
     if born is None:

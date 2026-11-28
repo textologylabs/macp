@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## Unreleased — 2.2.0
+
+- Make MACP a messaging protocol. Agents can work in the same checkout, in different repositories or outside Git without choosing an active agent, claiming a repository or transferring work.
+- Retire the seat, repository and global authority commands and their activity bookkeeping. Keep old records in place as history.
+- Preserve 2.1 mailbox addresses, registration credentials, messages and watch cursors. Existing 2.0 mail uses the fenced routing cutover.
+- Add a setup guide and worked examples for addressed requests, mail claims, idle recipients and orphan recovery.
+
+## 2.0–2.1
 
 - Add the MACP logo and icons, with a README header that follows the viewer's color scheme.
 - Separate the global active agent from guarded ownership of individual Git repositories.

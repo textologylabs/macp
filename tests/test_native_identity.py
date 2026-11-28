@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from macp import host, projects
+from macp import host, session_ids
 
 
 @pytest.mark.parametrize(
@@ -87,6 +87,6 @@ def test_linux_birth_time_requires_matching_identity(
         return return_code
 
     with monkeypatch.context() as patch:
-        patch.setattr(projects.sys, "platform", "linux")
-        patch.setattr(projects, "_libc", lambda: SimpleNamespace(statx=statx))
-        assert projects._birth_ns(common, info) == expected
+        patch.setattr(session_ids.sys, "platform", "linux")
+        patch.setattr(session_ids, "_libc", lambda: SimpleNamespace(statx=statx))
+        assert session_ids._birth_ns(common, info) == expected

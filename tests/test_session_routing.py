@@ -3,8 +3,8 @@
 import json
 
 import pytest
-from test_projects import Session
-from test_projects import runtime as runtime
+from mailbox_runtime import Session
+from mailbox_runtime import runtime as runtime
 
 HOST_ID = "6f0e1b85-3857-4baf-8ec2-d5c991571c84"
 
@@ -29,7 +29,6 @@ def register_host(runtime, env):
 def open_title(runtime, title, env, topic):
     return runtime.call(
         "open",
-        "--global",
         "--to-title",
         title,
         "--to-agent",
@@ -48,11 +47,8 @@ def test_title_refresh_resolves_the_current_title_without_reregistering(runtime)
     index, env = fake_codex(runtime)
     index.write_text(title_record("Old Label"))
     receiver = register_host(runtime, env)
-    project = runtime.init("scoped-claim")
-    runtime.claim(project, receiver).success()
     original = json.loads(runtime.record_path(receiver).read_text())
-    claims = runtime.status(project)["claims"]
-    thread, message = runtime.open(runtime.claude, receiver.address, "--global")
+    thread, message = runtime.open(runtime.claude, receiver.address)
 
     with index.open("a") as handle:
         handle.write(title_record("Maße Review", at="2030-02-10T09:00:10Z"))
@@ -71,7 +67,6 @@ def test_title_refresh_resolves_the_current_title_without_reregistering(runtime)
     new_record = json.loads(runtime.record_path(receiver).read_text())
     for field in ("address", "generation", "started", "last-scan", "liveness"):
         assert new_record[field] == original[field]
-    assert runtime.status(project)["claims"] == claims
     runtime.call("ack", thread, "--re", message, "--text", "I have it", actor=receiver).success()
 
 
@@ -83,7 +78,7 @@ def test_duplicate_title_resolves_only_by_explicit_id(runtime):
     requested.refusal("ambiguous", "multiple")
     assert first.address in requested.err and second.address in requested.err
 
-    thread, message = runtime.open(runtime.claude, second.address, "--global")
+    thread, message = runtime.open(runtime.claude, second.address)
     _, excluded = runtime.watch(first, "--minutes", 0)
     _, included = runtime.watch(second, "--minutes", 0)
     assert all(item.get("thread") != thread for item in excluded)
@@ -94,18 +89,13 @@ def test_idle_reservation_receives_mail_then_resumes_by_exact_id(runtime):
     index, env = fake_codex(runtime)
     index.write_text(title_record("Idle Chat"))
     receiver = register_host(runtime, env)
-    project = runtime.init("held")
-    runtime.claim(project, receiver).success()
     runtime.age_registration(receiver)
-    assert not runtime.status(project)["claims"]
 
     opened = open_title(runtime, "Idle Chat", env, "mail-to-idle").data()
     assert opened["address"] == receiver.address and opened["state"] == "idle"
-    assert not runtime.status(project)["claims"]
     runtime.call("register", actor=receiver).success()
     _, events = runtime.watch(receiver, "--minutes", 0)
     assert any(item["event"] == "request" and item["thread"] == opened["thread"] for item in events)
-    assert not runtime.status(project)["claims"]
 
 
 def test_host_metadata_alone_cannot_retrieve_live_token(runtime):
@@ -121,15 +111,3 @@ def test_host_metadata_alone_cannot_retrieve_live_token(runtime):
     if current.token == previous.token:
         pytest.fail("A hosted return reused a retired registration credential", pytrace=False)
     runtime.call("register", actor=previous).refusal("displaced", "token", "generation")
-
-
-def test_renamed_cooperative_target_keeps_the_exact_offer(runtime):
-    project = runtime.init("handover-target")
-    runtime.claim(project).success()
-    runtime.release(project).success()
-    original = runtime.status(project)
-    runtime.call("register", "--title", "Renamed incoming agent", actor=runtime.codex).success()
-    renamed = runtime.status(project)
-    assert renamed["release"] == original["release"]
-    assert renamed["release"]["to"] == runtime.codex.address
-    assert runtime.take(project, "cooperative").data()["owner"] == "codex"

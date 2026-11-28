@@ -1,4 +1,4 @@
-"""CLI recovery and scope guards at the local runtime boundary."""
+"""Mailbox recovery and compatibility at the CLI boundary."""
 
 import fcntl
 import hashlib
@@ -8,95 +8,43 @@ import subprocess
 import time
 
 import pytest
-from test_projects import CLI, activity_file, age_writer, stopped_take, utc_before
-from test_projects import runtime as runtime
+from mailbox_runtime import CLI
+from mailbox_runtime import runtime as runtime
 
 
-def test_explicit_project_link_rejects_a_non_repository(runtime):
-    runtime.call(
-        "open",
-        "--to",
-        runtime.codex.address,
-        "--topic",
-        "explicit-link",
-        "--body-file",
-        runtime.body,
-        "--project",
-        runtime.directory,
-        actor=runtime.claude,
-    ).refusal("git repository")
-    assert not (runtime.home / "messages").exists()
-
-
-def test_token_refresh_does_not_veto_a_stopped_writer_transfer(runtime):
-    project = runtime.init("refresh-liveness-only")
-    writer = runtime.register("claude:writer", project=project)
-    runtime.claim(project, writer).success()
-    age_writer(runtime, project, writer)
-    cutoff = utc_before(30)
-    marker = activity_file(runtime, project, writer)
-    before = marker.read_bytes()
-
-    runtime.call("register", actor=writer).success()
-    assert marker.read_bytes() == before
-    stopped_take(runtime, project, cutoff, "--stopped-session", writer.address).success()
-    assert runtime.status(project)["owner"] == "codex"
-
-
-def test_token_refresh_keeps_global_mail_available_with_damaged_repo_activity(runtime):
-    project = runtime.init("damaged-activity")
-    recipient = runtime.register("codex:reviewer", project=project)
-    runtime.age_registration(recipient)
-    record = runtime.record_path(recipient)
-    marker = activity_file(runtime, project, recipient)
-    damaged = b"{damaged evidence\n"
-    marker.write_bytes(damaged)
-
-    runtime.call("register", actor=recipient).success()
-    assert json.loads(record.read_text())["liveness"] == "2"
-    assert marker.read_bytes() == damaged
-    thread, request = runtime.open(runtime.claude, recipient.address, "--global")
-    code, events = runtime.watch(recipient, "--until-event", "--minutes", 0)
-    assert code == 0
-    assert [(event["event"], event["thread"], event["message"]) for event in events] == [
-        ("request", thread, request)
-    ]
-
-
-def test_malformed_opening_scope_cannot_downgrade_a_reply_to_global(runtime):
-    project = runtime.init("malformed-scope")
-    thread, request = runtime.open(runtime.claude, runtime.codex.address, "--project", project)
+def historical_opening(runtime, key):
+    thread, request = runtime.open(runtime.claude, runtime.codex.address)
     directory = runtime.home / "messages" / thread
     opening = directory / request
-    key = runtime.status(project)["project"]
-    opening.write_text(opening.read_text().replace(f"Project: {key}", "Project: invalid"))
+    header, body = opening.read_text().split("\n\n", 1)
+    opening.write_text(f"{header}\nProject: {key}\n\n{body}")
+    return thread, request, directory, opening
 
+
+def test_malformed_historical_header_is_reported_without_publishing_a_reply(runtime):
+    thread, request, directory, opening = historical_opening(runtime, "invalid")
     code, events = runtime.watch(runtime.codex, "--until-event", "--minutes", 0)
     assert code == 0
     assert [(event["event"], event["message"]) for event in events] == [("malformed", request)]
     runtime.call("ack", thread, "--re", request, "--text", "Reviewed", actor=runtime.codex).refusal(
         "invalid repository association", "invalid project key"
     )
-    assert not activity_file(runtime, project, runtime.codex).exists()
+    assert not (runtime.home / "projects").exists()
     assert list(directory.glob("*.md")) == [opening]
 
 
 def test_conflicting_reply_scope_blocks_publication_without_recording_activity(runtime):
-    project = runtime.init("original-scope")
-    other = runtime.init("different-scope")
-    thread, request = runtime.open(runtime.claude, runtime.codex.address, "--project", project)
-    directory = runtime.home / "messages" / thread
+    key = "1" * 64
+    other_key = "2" * 64
+    thread, request, directory, _ = historical_opening(runtime, key)
     message = (
         runtime.call("ack", thread, "--re", request, "--text", "Reviewed", actor=runtime.codex)
         .success()
         .strip()
     )
     reply = directory / message
-    key = runtime.status(project)["project"]
-    other_key = runtime.status(other)["project"]
+    assert f"Project: {key}\n" in reply.read_text()
     reply.write_text(reply.read_text().replace(f"Project: {key}", f"Project: {other_key}"))
-    marker = activity_file(runtime, project, runtime.claude)
-    evidence = marker.read_bytes()
 
     runtime.call(
         "send",
@@ -109,14 +57,13 @@ def test_conflicting_reply_scope_blocks_publication_without_recording_activity(r
         runtime.body,
         actor=runtime.claude,
     ).refusal("differs from the opening message")
-    assert marker.read_bytes() == evidence
-    assert not activity_file(runtime, other, runtime.claude).exists()
+    assert not (runtime.home / "projects").exists()
     assert {path.name for path in directory.glob("*.md")} == {request, message}
 
 
 @pytest.mark.parametrize("damaged", [b"[", b'{"schema":2}\n'])
 def test_damaged_watch_cursor_preserves_delivery_for_recovery(runtime, damaged):
-    thread, request = runtime.open(runtime.claude, runtime.codex.address, "--global")
+    thread, request = runtime.open(runtime.claude, runtime.codex.address)
     state = runtime.home / "state" / "2.1"
     state.mkdir(parents=True)
     cursor = state / runtime.record_path(runtime.codex).name
@@ -151,7 +98,7 @@ def test_clean_removes_an_old_delivery_lock_after_its_holder_exits(runtime):
 
 
 def test_broken_watch_stdout_does_not_acknowledge_a_reply(runtime):
-    thread, request = runtime.open(runtime.claude, runtime.codex.address, "--global")
+    thread, request = runtime.open(runtime.claude, runtime.codex.address)
     message = (
         runtime.call(
             "send",
@@ -200,3 +147,44 @@ def test_broken_watch_stdout_does_not_acknowledge_a_reply(runtime):
     assert [(event["event"], event["message"]) for event in events] == [("reply", message)]
     code, events = runtime.watch(runtime.claude, "--until-event", "--minutes", 0)
     assert code == 124 and [event["event"] for event in events] == ["timeout"]
+
+
+def test_watch_reports_damaged_historical_replies_without_exposing_the_body(runtime):
+    thread, request = runtime.open(runtime.claude, runtime.codex.address)
+    answer = (
+        runtime.call(
+            "send",
+            thread,
+            "--re",
+            request,
+            "--type",
+            "answer",
+            "--body-file",
+            runtime.body,
+            actor=runtime.codex,
+        )
+        .success()
+        .strip()
+    )
+    reply = runtime.home / "messages" / thread / answer
+    original = reply.read_text()
+    for replacements, kind in (
+        ([("MACP: 2.1", "MACP: 2.2")], "version"),
+        ([("Type: answer\n", "")], "malformed"),
+        ([("Complete: true", "Complete: false")], "malformed"),
+        ([("From-Title: alpha", "From-Title: invalid\x01")], "malformed"),
+        ([("Type: answer", "Type: progress"), ("Complete: true", "Complete: false")], "malformed"),
+        ([("MACP: 2.1", "MACP: 1.0"), ("Type: answer\n", "")], "malformed"),
+    ):
+        data = original
+        for old, new in replacements:
+            assert old in data
+            data = data.replace(old, new)
+        reply.write_text(data)
+        result = runtime.call("watch", "--minutes", 0, actor=runtime.claude)
+        assert result.code == 0 and runtime.body.read_text().strip() not in result.out
+        events = [json.loads(line) for line in result.out.splitlines()]
+        assert any(item["event"] == kind and item.get("message") == answer for item in events), (
+            replacements,
+            events,
+        )
