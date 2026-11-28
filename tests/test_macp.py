@@ -1,4 +1,4 @@
-"""MACP 1.1 CLI tests. Every case uses a temporary MACP_HOME."""
+"""MACP messaging and registry CLI tests. Every case uses a temporary MACP_HOME."""
 
 import json
 import os
@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from macp import cli
+from macp import PROTOCOL_VERSION, __version__, cli
 
 CLI = [sys.executable, "-m", "macp.cli"]
 ACK = "review the protocol"
@@ -581,19 +581,29 @@ sys.exit(cli.main())
         alpha, beta = self.users()
         thread, first = self.open(alpha, beta[0])
         message = self.inbox / thread / first
-        self.change_header(message, "MACP", "1.2.0")
+        self.change_header(message, "MACP", "1.3.0")
         self.change_header(message, "Type", "future-command")
         self.change_header(self.registry / "claude-alpha", "macp", "1.10")
         events = self.scan(beta)
         versions = {
             (item["source"], item["actual"]) for item in events if item["event"] == "version"
         }
-        self.assertEqual(versions, {("message", "1.2.0"), ("registry", "1.10")})
+        self.assertEqual(versions, {("message", "1.3.0"), ("registry", "1.10")})
         self.assertFalse(any(item["event"] == "request" for item in events))
         self.change_header(message, "MACP", "2")
         self.assertIn("2", {item.get("actual") for item in self.scan(beta)})
         self.assertIn("MACP 1.10", self.call("sessions").stdout)
-        self.assertEqual(self.call("--version").stdout.strip(), "macp 1.1.0 (MACP 1.1)")
+        self.assertEqual(
+            self.call("--version").stdout.strip(), f"macp {__version__} (MACP {PROTOCOL_VERSION})"
+        )
+
+    def test_12_watch_accepts_11_typed_messages(self):
+        alpha, beta = self.users()
+        thread, first = self.open(alpha, beta[0])
+        self.change_header(self.inbox / thread / first, "MACP", "1.1")
+        inbound = [event for event in self.scan(beta) if event["event"] == "request"]
+        self.assertEqual([event["message"] for event in inbound], [first])
+        self.ack(beta, thread, first)
 
     def test_bad_headers_are_reported_until_a_reply_references_them(self):
         alpha, beta = self.users()
@@ -628,7 +638,7 @@ sys.exit(cli.main())
         self.call("register", "--title", "BETA", session=beta)
         self.assertFalse(lock.exists())
         self.assertIn(started + "\n", path.read_text())
-        self.assertIn("macp: 1.1\n", path.read_text())
+        self.assertIn(f"macp: {PROTOCOL_VERSION}\n", path.read_text())
         self.assertIn("BETA", self.call("sessions").stdout)
         self.change_header(path, "last-scan", utc(clock() - timedelta(hours=25)))
         self.assertIn("inactive", self.call("sessions").stdout)
