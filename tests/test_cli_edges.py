@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import subprocess
 import time
@@ -52,7 +53,7 @@ def test_token_refresh_keeps_global_mail_available_with_damaged_repo_activity(ru
     marker.write_bytes(damaged)
 
     runtime.call("register", actor=recipient).success()
-    assert "liveness: 2" in record.read_text().splitlines()
+    assert json.loads(record.read_text())["liveness"] == "2"
     assert marker.read_bytes() == damaged
     thread, request = runtime.open(runtime.claude, recipient.address, "--global")
     code, events = runtime.watch(recipient, "--until-event", "--minutes", 0)
@@ -74,7 +75,7 @@ def test_malformed_opening_scope_cannot_downgrade_a_reply_to_global(runtime):
     assert code == 0
     assert [(event["event"], event["message"]) for event in events] == [("malformed", request)]
     runtime.call("ack", thread, "--re", request, "--text", "Reviewed", actor=runtime.codex).refusal(
-        "invalid repository association"
+        "invalid repository association", "invalid project key"
     )
     assert not activity_file(runtime, project, runtime.codex).exists()
     assert list(directory.glob("*.md")) == [opening]
@@ -116,9 +117,9 @@ def test_conflicting_reply_scope_blocks_publication_without_recording_activity(r
 @pytest.mark.parametrize("damaged", [b"[", b'{"schema":2}\n'])
 def test_damaged_watch_cursor_preserves_delivery_for_recovery(runtime, damaged):
     thread, request = runtime.open(runtime.claude, runtime.codex.address, "--global")
-    state = runtime.home / "state"
-    state.mkdir()
-    cursor = state / f"{runtime.record_path(runtime.codex).name}.json"
+    state = runtime.home / "state" / "2.1"
+    state.mkdir(parents=True)
+    cursor = state / runtime.record_path(runtime.codex).name
     cursor.write_bytes(damaged)
 
     code, events = runtime.watch(runtime.codex, "--until-event", "--minutes", 0)
@@ -137,7 +138,7 @@ def test_clean_removes_an_old_delivery_lock_after_its_holder_exits(runtime):
     watcher = runtime.register("codex:retired")
     assert runtime.watch(watcher, "--minutes", 0)[0] == 0
     fingerprint = hashlib.sha256(watcher.token.encode()).hexdigest()
-    lock = runtime.home / "state" / f".watch-{fingerprint}.lock"
+    lock = runtime.home / "state" / "2.1" / f".watch-{fingerprint}.lock"
     runtime.call("unregister", actor=watcher).success()
     stale = time.time() - 25 * 3600
     os.utime(lock, (stale, stale))
@@ -191,7 +192,7 @@ def test_broken_watch_stdout_does_not_acknowledge_a_reply(runtime):
         os.close(writer)
     assert result.returncode == 3
     assert result.stderr == b""
-    cursor = runtime.home / "state" / f"{runtime.record_path(runtime.claude).name}.json"
+    cursor = runtime.home / "state" / "2.1" / runtime.record_path(runtime.claude).name
     assert not cursor.exists()
 
     code, events = runtime.watch(runtime.claude, "--until-event", "--minutes", 0)

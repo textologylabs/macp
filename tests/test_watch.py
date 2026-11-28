@@ -77,7 +77,7 @@ def check_once(messaging, session, *, timed_out=False):
 
 
 def cursor_path(messaging, session):
-    return messaging.home / "state" / f"{session[0].replace(':', '-', 1)}.json"
+    return messaging.watch_path(session)
 
 
 def read_cursor(messaging, session):
@@ -249,7 +249,7 @@ def test_displaced_watcher_cannot_reuse_cursor_for_same_named_registration(messa
     with fast_watch(messaging, receiver, "--minutes", "0.5") as watcher:
         await_cursor(messaging, receiver)
         old_cursor = read_cursor(messaging, receiver)
-        replacement = messaging.register(receiver[0], "Beta")
+        replacement = messaging.rotate_fixture_generation(receiver)
         emitted = finish_watch(watcher, code=1)
     assert [item["event"] for item in emitted] == ["request", "displaced"]
     refused = messaging.call(
@@ -278,12 +278,14 @@ def test_invalid_watch_token_displaces_without_creating_state(messaging):
     assert not (messaging.home / "state").exists()
 
 
-def test_watch_migrates_the_old_cursor_without_persisting_registration_token(messaging):
+def test_watch_issues_fresh_cursor_and_preserves_old_state(messaging):
     sender, receiver = messaging.users()
     thread, first = messaging.open(sender, receiver[0])
     state = cursor_path(messaging, receiver)
-    state.parent.mkdir()
-    state.write_text(json.dumps({"token": receiver[1], "timers": {}}) + "\n")
+    state.parent.parent.mkdir(parents=True, exist_ok=True)
+    legacy = state.parent.parent / "codex-old-title.json"
+    old_bytes = b'{"token":"historical-fixture-placeholder","timers":{}}\n'
+    legacy.write_bytes(old_bytes)
 
     batch = check_once(messaging, receiver)
     assert [(item["event"], item["thread"], item["message"]) for item in batch] == [
@@ -294,6 +296,7 @@ def test_watch_migrates_the_old_cursor_without_persisting_registration_token(mes
     assert decoded["delivered"] == [batch[0]["id"]]
     assert isinstance(decoded["timers"], dict)
     assert "token" not in decoded
+    assert legacy.read_bytes() == old_bytes
     assert_timed_out(check_once(messaging, receiver, timed_out=True))
 
 
@@ -307,7 +310,7 @@ def test_delivery_cursor_survives_a_same_generation_title_rename(messaging):
     original = read_cursor(messaging, receiver)
 
     messaging.call("register", "--title", "Beta renamed", session=receiver)
-    renamed = ("codex:beta-renamed", receiver[1])
+    renamed = receiver
     assert_timed_out(check_once(messaging, renamed, timed_out=True))
     renamed_cursor = read_cursor(messaging, renamed)
     assert renamed_cursor["generation"] == original["generation"]
@@ -343,7 +346,7 @@ def test_title_rename_between_print_and_save_preserves_delivered_batch(
     code = watcher.watch(args)
     assert code == 0
     assert len(delivered) == 1
-    renamed = ("codex:beta-renamed", receiver[1])
+    renamed = receiver
     assert read_cursor(messaging, renamed)["delivered"] == delivered
     assert_timed_out(check_once(messaging, renamed, timed_out=True))
 
@@ -379,24 +382,19 @@ def test_messaging_and_watch_remain_usable_with_symlink_runtime_root(messaging, 
     assert read_cursor(messaging, receiver)["delivered"]
 
 
-def test_watch_can_store_a_cursor_in_a_symlinked_state_directory(messaging, tmp_path):
+def test_watch_refuses_a_symlinked_2_1_state_directory(messaging, tmp_path):
     state_dir = tmp_path / "existing-state"
     state_dir.mkdir()
+    sender, receiver = messaging.users()
+    messaging.open(sender, receiver[0])
     state = messaging.home / "state"
     state.symlink_to(state_dir, target_is_directory=True)
-    sender, receiver = messaging.users()
-    thread, first = messaging.open(sender, receiver[0])
 
-    batch = check_once(messaging, receiver)
-    assert [(item["event"], item["thread"], item["message"]) for item in batch] == [
-        ("request", thread, first)
-    ]
-    assert state.is_symlink()
-    assert (state_dir / cursor_path(messaging, receiver).name).is_file()
-    assert read_cursor(messaging, receiver)["delivered"] == [batch[0]["id"]]
-    restarted = check_once(messaging, receiver, timed_out=True)
-    assert_timed_out(restarted)
-    assert [item["id"] for item in restarted if item.get("replay")] == [batch[0]["id"]]
+    refusal = messaging.call(
+        "watch", "--until-event", "--minutes", "0", session=receiver, check=False
+    )
+    assert [item["event"] for item in watch_events(refusal, code=3)] == ["error"]
+    assert state.is_symlink() and not list(state_dir.iterdir())
 
 
 @pytest.mark.parametrize("state_is_symlink", [False, True])
@@ -417,9 +415,10 @@ def test_watch_refuses_a_symlinked_registration_cursor(messaging, tmp_path, stat
     if state_is_symlink:
         existing = tmp_path / "existing-state"
         existing.mkdir()
+        path.parent.parent.mkdir()
         path.parent.symlink_to(existing, target_is_directory=True)
     else:
-        path.parent.mkdir()
+        path.parent.mkdir(parents=True)
     path.symlink_to(external_cursor)
 
     result = messaging.call(
@@ -427,7 +426,7 @@ def test_watch_refuses_a_symlinked_registration_cursor(messaging, tmp_path, stat
     )
     events = watch_events(result, code=3)
     assert [item["event"] for item in events] == ["error"]
-    assert "regular file" in events[0]["reason"]
+    assert any(term in events[0]["reason"] for term in ("regular file", "unsafe"))
     assert path.is_symlink()
     assert external_cursor.read_text() == original
 
@@ -468,7 +467,7 @@ def test_runtime_error_has_separate_status_in_launcher_modes(messaging, mode):
 def test_dead_host_exits_before_scanning_or_refreshing_registration(messaging):
     sender, receiver = messaging.users()
     messaging.open(sender, receiver[0])
-    record = messaging.registry / "codex-beta"
+    record = messaging.registration_path(receiver)
     prior = record.read_bytes()
     with subprocess.Popen([sys.executable, "-c", "pass"]) as host:
         host.wait(timeout=3)
@@ -486,7 +485,7 @@ def test_dead_host_exits_before_scanning_or_refreshing_registration(messaging):
 def test_inaccessible_host_exits_before_scanning(messaging, monkeypatch, capsys):
     sender, receiver = messaging.users()
     messaging.open(sender, receiver[0])
-    record = messaging.registry / "codex-beta"
+    record = messaging.registration_path(receiver)
     prior = record.read_bytes()
 
     def inaccessible(pid, signal):

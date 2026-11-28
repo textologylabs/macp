@@ -23,9 +23,9 @@ from typing import TYPE_CHECKING, TypeVar
 from macp import PROTOCOL_VERSION
 from macp.legacy import legacy_snapshot
 from macp.project_store import (
-    ADDRESS,
     ID,
     KEY,
+    SESSION_ADDRESS,
     Actor,
     Change,
     Journal,
@@ -212,7 +212,9 @@ class Registration:
     current_protocol: bool
 
     @classmethod
-    def parse(cls, address: str, record: Record) -> Registration:
+    def parse(
+        cls, address: str, record: Record, *, protocol: str = PROTOCOL_VERSION
+    ) -> Registration:
         try:
             token = match(record.get("token"), ID)
             liveness = int(match(record.get("liveness", "1"), r"[1-9][0-9]*"))
@@ -222,7 +224,7 @@ class Registration:
                 _time(ended)
             if scanned < started or record.get("test-only", "false") not in {"true", "false"}:
                 raise ProjectError("contradictory registration timestamps or role")
-            current = record.get("macp") == PROTOCOL_VERSION and record.get("test-only") != "true"
+            current = record.get("macp") == protocol and record.get("test-only") != "true"
             return cls(
                 Actor(address, sha(token.encode()), liveness),
                 started,
@@ -238,12 +240,16 @@ class Registration:
 
 
 def _registration(macp: Macp, address: str) -> Registration | None:
+    if not re.fullmatch(SESSION_ADDRESS, address):
+        return None  # A historical title slot cannot authorize a 2.1 operation.
     try:
         found = macp.find_registration(address)
         if found is None:
             return None
         _, record = found
         primary = macp.named(record)
+        if primary != address or macp.route_status(primary) not in {"live", "idle"}:
+            return None
     except Exception as error:
         raise ProjectError(f"malformed registration evidence: {address}") from error
     return Registration.parse(primary, record)
@@ -253,25 +259,17 @@ def _actor_registration(macp: Macp, actor: Actor) -> Registration | None:
     registered = _registration(macp, actor.address)
     if registered is not None and registered.actor.same_generation(actor):
         return registered
-    candidates = [
-        entry
-        for _, entry in macp.records()
-        if entry.get("agent") == actor.agent
-        and sha(entry.get("token", "").encode()) == actor.generation
-    ]
-    if len(candidates) > 1:
-        raise ProjectError(f"ambiguous registration generation: {actor.address}")
-    if not candidates:
-        return None
-    return Registration.parse(macp.named(candidates[0]), candidates[0])
+    return None
 
 
 def _actor(macp: Macp, args: argparse.Namespace) -> tuple[Actor, Record]:
-    address = match(args.address, ADDRESS)
+    address = match(args.address, SESSION_ADDRESS)
     record = macp.current(address, args.token)
     registration = Registration.parse(macp.named(record), record)
     if not registration.live(_now()):
-        raise ProjectError(f"a current, live 2.0 registration is required: {address}")
+        raise ProjectError(
+            f"a current, live {PROTOCOL_VERSION} registration is required: {address}"
+        )
     return registration.actor, record
 
 
@@ -804,7 +802,7 @@ def _stopped(
     if len(set(requested)) != len(requested):
         raise ProjectError("repeated --stopped-session address")
     if any(
-        not re.fullmatch(ADDRESS, name) or not name.startswith(f"{snapshot.owner}:")
+        not re.fullmatch(SESSION_ADDRESS, name) or not name.startswith(f"{snapshot.owner}:")
         for name in requested
     ):
         raise ProjectError("--stopped-session must name the exact outgoing registration")
@@ -1097,7 +1095,7 @@ def _repo_proposal(
         _own(state, actor)
         if offer is not None and not state.lapsed:
             raise ProjectError("repository already has an outstanding cooperative release")
-        address = match(args.to, ADDRESS)
+        address = match(args.to, SESSION_ADDRESS)
         target = _registration(macp, address)
         if target is None or target.actor.agent == actor.agent or not target.live(_now()):
             raise ProjectError("release requires a live named registration of the other agent")
@@ -1370,7 +1368,7 @@ def _read_status(
         with _read_locked(macp):
             active = _active_status(store)
             project = _repo_status(macp, store, identity)
-            if address and re.fullmatch(ADDRESS, address):
+            if address and re.fullmatch(SESSION_ADDRESS, address):
                 current = _registration(macp, address)
                 if current is not None:
                     address = current.actor.address

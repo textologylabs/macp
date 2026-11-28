@@ -18,6 +18,7 @@ Json = dict[str, object]
 KEY = r"[a-f0-9]{64}"
 ID = r"[a-f0-9]{32}"
 ADDRESS = r"(?:claude|codex):[a-z0-9]+(?:-[a-z0-9]+)*"
+SESSION_ADDRESS = r"(?:claude|codex):[a-f0-9]{32}"
 REPO_OPERATIONS = {"claim", "unclaim", "release", "cancel-release", "take"}
 LEGACY_TARGET = re.compile(r"seat|roster|(?:handover|switches|activity|archive)/.+")
 

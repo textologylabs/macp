@@ -294,10 +294,7 @@ def test_takeover_recovery_requires_recorded_actor_or_stopped_same_agent(runtime
     if recorder == "host-ended":
         code, events = runtime.watch(runtime.codex, "--host-pid", 1234, driver=HOST_LOSS_DRIVER)
         assert code == 4 and events[-1]["event"] == "host-exited"
-        assert any(
-            line.startswith("host-ended:")
-            for line in runtime.record_path(runtime.codex).read_text().splitlines()
-        )
+        assert json.loads(runtime.record_path(runtime.codex).read_text()).get("host-ended")
     elif recorder == "stale":
         age_writer(runtime, project, runtime.codex, seconds=7200)
 

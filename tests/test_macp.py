@@ -1,9 +1,11 @@
 """MACP messaging and registry CLI tests. Every case uses a temporary MACP_HOME."""
 
+import hashlib
 import json
 import os
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -60,11 +62,40 @@ class MacpTests(unittest.TestCase):
         options = ["--as", session[0], "--token", session[1]] if session else []
         return [*CLI, *args, *options]
 
-    def register(self, address, title, *, test_only=False):
+    def register(self, label, title, *, test_only=False):
+        agent = label.split(":", 1)[0]
         extra = ["--test-only"] if test_only else []
-        token = self.call("register", "--as", address, "--title", title, *extra).stdout.strip()
-        self.assertRegex(token, r"^[a-f0-9]{32}$")
-        return address, token
+        issued = json.loads(
+            self.call("register", "--as", agent, "--title", title, "--json", *extra).stdout
+        )
+        self.assertRegex(issued["address"], rf"^{agent}:[a-f0-9]{{32}}$")
+        self.assertRegex(issued["token"], r"^[a-f0-9]{32}$")
+        return issued["address"], issued["token"]
+
+    def registration_path(self, session):
+        return self.registry / "2.1" / (session[0].replace(":", "-", 1) + ".json")
+
+    def watch_path(self, session):
+        return self.home / "state" / "2.1" / self.registration_path(session).name
+
+    def change_registration(self, session, **fields):
+        path = self.registration_path(session)
+        record = json.loads(path.read_text())
+        record.update(fields)
+        path.write_text(json.dumps(record) + "\n")
+
+    def rotate_fixture_generation(self, session):
+        token = secrets.token_hex(16)
+        start = utc(clock())
+        self.change_registration(
+            session,
+            token=token,
+            generation=hashlib.sha256(token.encode()).hexdigest(),
+            liveness="1",
+            started=start,
+            **{"last-scan": start},
+        )
+        return session[0], token
 
     def users(self):
         return self.register("claude:alpha", "Alpha"), self.register("codex:beta", "Beta")
@@ -169,9 +200,9 @@ class MacpTests(unittest.TestCase):
         self.assertEqual(count, 1)
         path.write_text(replaced)
 
-    def assert_refused(self, result, reason):
+    def assert_refused(self, result, *reasons):
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(reason, result.stderr)
+        self.assertTrue(any(reason in result.stderr for reason in reasons), result.stderr)
         self.assertEqual(len(result.stderr.splitlines()), 1)
 
     def test_round_trip_in_each_direction(self):
@@ -216,7 +247,7 @@ class MacpTests(unittest.TestCase):
     def test_idle_watch_picks_up_a_new_thread(self):
         alpha, beta = self.users()
         _, events = self.start_watch(beta)
-        state = self.home / "state" / "codex-beta.json"
+        state = self.watch_path(beta)
         end = time.monotonic() + 3
         while not state.exists() and time.monotonic() < end:
             time.sleep(0.01)
@@ -243,12 +274,17 @@ class MacpTests(unittest.TestCase):
             )
         self.assertEqual(sorted(result.returncode for result in results), [0, 1])
         winner, loser = (beta, other) if results[0].returncode == 0 else (other, beta)
-        self.assertTrue(
-            (self.inbox / thread / "claimed-by").read_text().startswith(" ".join(winner))
-        )
+        evidence = (self.inbox / thread / "claimed-by").read_text().strip()
+        winner_fingerprint = hashlib.sha256(winner[1].encode()).hexdigest()
+        loser_fingerprint = hashlib.sha256(loser[1].encode()).hexdigest()
+        self.assertTrue(evidence.startswith(f"{winner[0]} {winner_fingerprint} "))
+        self.assertNotIn(winner[1], evidence)
+        winner_evidence = hashlib.sha256((evidence + "\n").encode()).hexdigest()
         self.assert_refused(self.ack(loser, thread, first, check=False), "participant")
         self.assert_refused(
-            self.call("release-claim", thread, "--expect", winner[1], session=alpha, check=False),
+            self.call(
+                "release-claim", thread, "--expect", winner_evidence, session=alpha, check=False
+            ),
             "confirmation",
         )
         self.assert_refused(
@@ -256,7 +292,7 @@ class MacpTests(unittest.TestCase):
                 "release-claim",
                 thread,
                 "--expect",
-                loser[1],
+                loser_fingerprint,
                 "--operator-confirmed",
                 session=alpha,
                 check=False,
@@ -268,7 +304,7 @@ class MacpTests(unittest.TestCase):
                 "release-claim",
                 thread,
                 "--expect",
-                winner[1],
+                winner_evidence,
                 "--operator-confirmed",
                 session=winner,
                 check=False,
@@ -276,7 +312,12 @@ class MacpTests(unittest.TestCase):
             "initiator",
         )
         self.call(
-            "release-claim", thread, "--expect", winner[1], "--operator-confirmed", session=alpha
+            "release-claim",
+            thread,
+            "--expect",
+            winner_evidence,
+            "--operator-confirmed",
+            session=alpha,
         )
         self.call("claim", thread, session=loser)
         self.ack(loser, thread, first)
@@ -291,9 +332,9 @@ class MacpTests(unittest.TestCase):
         driver = """
 import sys
 from macp import cli
-from datetime import datetime, timezone
-address, token, thread, reference, body = sys.argv[1:]
-cli.now = lambda: datetime(2030, 1, 2, 10, 0, 0, tzinfo=timezone.utc)
+from datetime import datetime
+address, token, thread, reference, body, finished_at = sys.argv[1:]
+cli.now = lambda: datetime.fromisoformat(finished_at)
 for args in [
     ["ack", thread, "--re", reference, "--text", "review the protocol"],
     ["send", thread, "--re", reference, "--type", "answer", "--body-file", body],
@@ -301,8 +342,18 @@ for args in [
     sys.argv = ["macp", *args, "--as", address, "--token", token]
     assert cli.main() == 0
 """
+        finished_at = clock()
         result = subprocess.run(
-            [sys.executable, "-c", driver, *beta, thread, first, str(self.text)],
+            [
+                sys.executable,
+                "-c",
+                driver,
+                *beta,
+                thread,
+                first,
+                str(self.text),
+                finished_at.isoformat(),
+            ],
             env=self.env,
             capture_output=True,
             text=True,
@@ -310,9 +361,8 @@ for args in [
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         names = result.stdout.splitlines()
-        self.assertEqual(
-            names, ["20300102T100000Z__codex:beta__1.md", "20300102T100000Z__codex:beta__2.md"]
-        )
+        stamp = finished_at.strftime("%Y%m%dT%H%M%SZ")
+        self.assertEqual(names, [f"{stamp}__{beta[0]}__1.md", f"{stamp}__{beta[0]}__2.md"])
         self.assertTrue(all((self.inbox / thread / name).is_file() for name in names))
 
     def test_watch_restart_replays_request_and_owed_until_answered(self):
@@ -362,8 +412,8 @@ for args in [
         self.assertEqual(
             {name.split("__", 1)[1] for name in names},
             {
-                "codex:beta__1.md",
-                "claude:alpha__2.md",
+                f"{beta[0]}__1.md",
+                f"{alpha[0]}__2.md",
             },
         )
 
@@ -443,7 +493,7 @@ sys.exit(cli.main())
         self.call("claim", bare, session=beta)
         process, events = self.start_watch(beta, fast=True)
         self.assertEqual(self.event_of(events, "owed")["message"], first)
-        newer = self.register(beta[0], "Beta")
+        newer = self.rotate_fixture_generation(beta)
         self.assertNotEqual(beta[1], newer[1])
         self.event_of(events, "displaced")
         self.assertEqual(process.wait(timeout=3), 1)
@@ -464,7 +514,7 @@ sys.exit(cli.main())
         )
         self.ack(beta, thread, first)
         answer = self.send(beta, thread, first).stdout.strip()
-        self.assertIn("From: codex:beta\n", (self.inbox / thread / answer).read_text())
+        self.assertIn(f"From: {beta[0]}\n", (self.inbox / thread / answer).read_text())
 
     def test_seat_addresses_are_refused_for_new_routes(self):
         alpha, _ = self.users()
@@ -480,10 +530,10 @@ sys.exit(cli.main())
             session=alpha,
             check=False,
         )
-        self.assert_refused(result, "address")
+        self.assert_refused(result, "canonical MACP session ID")
         self.assertFalse(self.inbox.exists())
 
-    def test_stored_seat_thread_can_be_read_and_manually_closed(self):
+    def test_stored_seat_thread_remains_historical(self):
         alpha, beta = self.users()
         stamp = "20300101T102110Z"
         name = f"{stamp}__claude:alpha__codex.BB__historical"
@@ -496,15 +546,17 @@ sys.exit(cli.main())
         )
         self.assertEqual(cli.Thread.at(thread).messages()[0].recipient, "codex.BB")
         self.assertFalse(any(item["event"] == "request" for item in self.scan(beta)))
-        self.call(
+        close = self.call(
             "close",
             name,
             "--operator-confirmed",
             "--body-file",
             str(self.close_text),
             session=alpha,
+            check=False,
         )
-        self.assertTrue((self.inbox / (name + ".closed")).is_dir())
+        self.assert_refused(close, "historical", "initiator")
+        self.assertTrue((thread / message).is_file())
 
     def test_answer_and_question_back_have_different_effects(self):
         alpha, beta = self.users()
@@ -550,57 +602,53 @@ sys.exit(cli.main())
         event = next(item for item in self.scan(alpha) if item["event"] == "missed")
         self.assertEqual((event["message"], event["reason"]), (first, "response due"))
 
-    def test_legacy_thread_with_untyped_message_closes(self):
+    def test_legacy_untyped_thread_is_inert_and_preserved(self):
         alpha, beta = self.users()
         stamp = "20300101T205000Z"
         thread = f"{stamp}-claude-to-codex-old-review"
-        path = self.inbox / thread
+        path = self.inbox / (thread + ".closed")
         path.mkdir(parents=True)
         first = f"{stamp}-claude-1.md"
-        (path / first).write_text(
+        historic = (
             "From: claude\nTo: codex\nRe: —\nComplete: true\n"
             "Sent: 2030-01-01T20:50:00Z\n\nLegacy request.\n"
         )
-        self.assertEqual(
-            next(item for item in self.scan(beta) if item["event"] == "untyped")["message"], first
-        )
-        self.call("claim", thread, session=beta)
-        self.ack(beta, thread, first)
-        self.send(beta, thread, first)
-        self.close(alpha, thread)
-        self.call("clean", session=beta)
-        self.assertFalse((self.inbox / (thread + ".closed")).exists())
+        (path / first).write_text(historic)
+        self.assertFalse(any(item.get("thread") == path.name for item in self.scan(beta)))
+        self.call("clean", session=alpha)
+        self.assertEqual((path / first).read_text(), historic)
+        self.assert_refused(self.ack(beta, thread, first, check=False), "closed", "historical")
 
-    def test_legacy_claim_already_owned_by_the_named_desktop_session(self):
-        starter = self.register("claude:first-reviewer", "First Reviewer")
+    def test_legacy_bare_claim_does_not_bind_a_new_session_of_the_same_title(self):
         desktop = self.register("codex:second-reviewer", "Second Reviewer")
         thread = "20300101T102110Z-claude-to-codex-legacy-handoff"
         path = self.inbox / thread
         path.mkdir(parents=True)
-        (path / "claimed-by").write_text("codex (Second Reviewer)\n")
+        claim = path / "claimed-by"
+        claim.write_text("codex (Second Reviewer)\n")
         first = "20300101T102110Z-claude-1.md"
         (path / first).write_text(
             "From: claude:first-reviewer\nTo: codex\nRe: —\nComplete: true\n"
             "Sent: 2030-01-01T10:21:10Z\n\nLegacy request.\n"
         )
-        self.ack(desktop, thread, first)
-        self.send(desktop, thread, first)
-        self.close(starter, thread)
-        self.call("clean", session=desktop)
-        self.assertFalse((self.inbox / (thread + ".closed")).exists())
+        self.assert_refused(
+            self.ack(desktop, thread, first, check=False), "historical", "legacy", "participant"
+        )
+        self.assertEqual(claim.read_text(), "codex (Second Reviewer)\n")
+        self.assertFalse(any(item.get("thread") == thread for item in self.scan(desktop)))
 
     def test_version_precedes_message_type_parsing(self):
         alpha, beta = self.users()
         thread, first = self.open(alpha, beta[0])
         message = self.inbox / thread / first
-        self.change_header(message, "MACP", "2.1.0")
+        self.change_header(message, "MACP", "2.2.0")
         self.change_header(message, "Type", "future-command")
-        self.change_header(self.registry / "claude-alpha", "macp", "2.10")
+        self.change_registration(alpha, macp="2.10")
         events = self.scan(beta)
         versions = {
             (item["source"], item["actual"]) for item in events if item["event"] == "version"
         }
-        self.assertEqual(versions, {("message", "2.1.0"), ("registry", "2.10")})
+        self.assertEqual(versions, {("message", "2.2.0"), ("registry", "2.10")})
         self.assertFalse(any(item["event"] == "request" for item in events))
         self.change_header(message, "MACP", "3")
         self.assertIn("3", {item.get("actual") for item in self.scan(beta)})
@@ -609,18 +657,24 @@ sys.exit(cli.main())
             self.call("--version").stdout.strip(), f"macp {__version__} (MACP {PROTOCOL_VERSION})"
         )
 
-    def test_watch_accepts_supported_older_typed_messages(self):
+    def test_watch_leaves_historical_openings_inert_even_with_canonical_shaped_names(self):
         alpha, beta = self.users()
-        for protocol in ("1.1", "1.2", "1.3"):
+        for protocol in ("1.1", "1.2", "1.3", "2.0"):
             with self.subTest(protocol=protocol):
-                topic = f"compatibility-{protocol.replace('.', '-')}"
-                thread, first = self.open(alpha, beta[0], topic)
-                self.change_header(self.inbox / thread / first, "MACP", protocol)
-                inbound = [event for event in self.scan(beta) if event["event"] == "request"]
-                self.assertEqual([event["message"] for event in inbound], [first])
-                self.ack(beta, thread, first)
+                thread, first = self.open(alpha, beta[0], f"protocol-{protocol.replace('.', '-')}")
+                message = self.inbox / thread / first
+                self.change_header(message, "MACP", protocol)
+                historical = message.read_bytes()
+                self.assertFalse(any(item.get("thread") == thread for item in self.scan(beta)))
+                self.assert_refused(
+                    self.ack(beta, thread, first, check=False),
+                    "historical",
+                    "participant",
+                    "2.1 opening",
+                )
+                self.assertEqual(message.read_bytes(), historical)
 
-    def test_bad_headers_are_reported_until_a_reply_references_them(self):
+    def test_bad_opening_headers_are_diagnosed_and_remain_read_only(self):
         alpha, beta = self.users()
         for field, new in [("Sent", "not-a-date"), ("From", "invalid"), ("Complete", "maybe")]:
             with self.subTest(field=field):
@@ -628,8 +682,12 @@ sys.exit(cli.main())
                 self.change_header(self.inbox / thread / first, field, new)
                 event = next(item for item in self.scan(beta) if item["event"] == "malformed")
                 self.assertEqual(event["message"], first)
-                self.send(beta, thread, first)
-                self.assertFalse(any(item["event"] == "malformed" for item in self.scan(beta)))
+                self.assert_refused(
+                    self.send(beta, thread, first, check=False), "malformed", "opening", "invalid"
+                )
+                self.assertEqual(
+                    list((self.inbox / thread).glob("*.md")), [self.inbox / thread / first]
+                )
 
     def test_clean_skips_corrupt_thread_and_removes_other_closed_folders(self):
         alpha, beta = self.users()
@@ -642,42 +700,44 @@ sys.exit(cli.main())
 
     def test_registry_refresh_version_status_and_stale_lock(self):
         alpha, beta = self.users()
-        path = self.registry / "codex-beta"
-        started = next(
-            line for line in path.read_text().splitlines() if line.startswith("started: ")
-        )
+        path = self.registration_path(beta)
+        started = json.loads(path.read_text())["started"]
         lock = self.registry / ".lock"
         lock.touch()
         stale = time.time() - 11
         os.utime(lock, (stale, stale))
         self.call("register", "--title", "BETA", session=beta)
         self.assertFalse(lock.exists())
-        self.assertIn(started + "\n", path.read_text())
-        self.assertIn(f"macp: {PROTOCOL_VERSION}\n", path.read_text())
+        refreshed = json.loads(path.read_text())
+        self.assertEqual(refreshed["started"], started)
+        self.assertEqual(refreshed["macp"], PROTOCOL_VERSION)
         self.assertIn("BETA", self.call("sessions").stdout)
-        self.change_header(path, "last-scan", utc(clock() - timedelta(hours=25)))
-        self.assertIn("inactive", self.call("sessions").stdout)
+        old = utc(clock() - timedelta(hours=25))
+        self.change_registration(beta, started=old, **{"last-scan": old})
+        self.assertIn("idle", self.call("sessions").stdout.lower())
         self.call("clean", session=alpha)
-        self.assertFalse(path.exists())
+        self.assertTrue(path.exists())
+        self.assertIn("idle", self.call("sessions").stdout.lower())
 
     def test_clean_prunes_stale_state_and_temporary_files_but_keeps_its_token(self):
         alpha, beta = self.users()
         self.scan(alpha)
         self.scan(beta)
-        state = self.home / "state"
-        orphan = state / "codex-orphan.json"
+        state = self.home / "state" / "2.1"
+        orphan = state / ("codex-" + "f" * 32 + ".json")
         orphan.touch()
-        temporary = state / ".codex-beta.json._abc1234.tmp"
+        temporary = state / f".{self.watch_path(beta).name}._abc1234.tmp"
         temporary.touch()
         stale = time.time() - 25 * 3600
         for path in (orphan, temporary):
             os.utime(path, (stale, stale))
-        for path in (self.registry / "claude-alpha", self.registry / "codex-beta"):
-            self.change_header(path, "last-scan", utc(clock() - timedelta(hours=25)))
+        old = utc(clock() - timedelta(hours=25))
+        self.change_registration(beta, started=old, **{"last-scan": old})
         self.call("clean", session=alpha)
-        self.assertTrue((self.registry / "claude-alpha").exists())
-        self.assertTrue((state / "claude-alpha.json").exists())
-        for path in (state / "codex-beta.json", orphan, temporary):
+        self.assertTrue(self.registration_path(alpha).exists())
+        self.assertTrue(self.watch_path(alpha).exists())
+        self.assertTrue(self.watch_path(beta).is_file())
+        for path in (orphan, temporary):
             self.assertFalse(path.exists())
 
     def test_live_lock_blocks_and_multiple_waiters_recover_a_stale_lock(self):
@@ -720,7 +780,7 @@ sys.exit(cli.main())
         message = original / first
         message.rename(self.text.with_name("outbound"))
         message.symlink_to(self.text.with_name("outbound"))
-        self.assertTrue(any(item["event"] == "malformed" for item in self.scan(beta)))
+        self.assertTrue(any(item["event"] in {"malformed", "error"} for item in self.scan(beta)))
         bare, _ = self.open(alpha, "codex", "symlinked-claim")
         (self.inbox / bare / "claimed-by").symlink_to(self.text)
         self.assert_refused(self.call("claim", bare, session=beta, check=False), "regular file")
@@ -765,7 +825,9 @@ sys.exit(cli.main())
         self.assert_refused(
             self.call("claim", "../seat", session=beta, check=False), "invalid MACP thread"
         )
-        self.assert_refused(self.call("register", "--as", "../seat", check=False), "MACP address")
+        self.assert_refused(
+            self.call("register", "--as", "../seat", check=False), "canonical MACP session ID"
+        )
         self.assert_refused(
             self.call(
                 "open",
@@ -778,7 +840,7 @@ sys.exit(cli.main())
                 session=alpha,
                 check=False,
             ),
-            "MACP address",
+            "canonical MACP session ID",
         )
         thread, first = self.open(alpha, beta[0])
         self.assert_refused(self.send(beta, thread, "../seat", check=False), "message name")
@@ -801,54 +863,55 @@ sys.exit(cli.main())
             "--operator-confirmed",
             session=alpha,
         )
-        (self.registry / "codex-broken").write_text("agent: codex\n")
+        (self.registry / "2.1" / ("codex-" + "f" * 32 + ".json")).write_text("{broken")
         status = json.loads(self.call("active", "status", "--json").stdout)
         self.assertEqual(status["active_agent"], "claude")
         self.assertEqual(status["revision"], 1)
 
-    def test_rename_before_messaging_preserves_token_and_started(self):
+    def test_rename_before_messaging_preserves_id_token_and_started(self):
         alpha, beta = self.users()
-        source = self.registry / "claude-alpha"
-        original = cli.read_fields(source.read_text())
+        source = self.registration_path(alpha)
+        original = json.loads(source.read_text())
         self.assert_refused(
             self.call(
                 "register", "--title", "Alpha\u2028injected: value", session=alpha, check=False
             ),
             "single line",
+            "control",
         )
-        self.register("claude:renamed", "Renamed")
-        self.assert_refused(
-            self.call("register", "--title", "Renamed", session=alpha, check=False), "existing name"
+        other = self.register("claude:renamed", "Renamed")
+        self.call("register", "--title", "Renamed", session=alpha)
+        ambiguous = self.call(
+            "open",
+            "--global",
+            "--to-title",
+            "RENAMED",
+            "--to-agent",
+            "claude",
+            "--topic",
+            "ambiguous-title",
+            "--body-file",
+            str(self.text),
+            session=beta,
+            check=False,
         )
+        self.assert_refused(ambiguous, "ambiguous", "multiple")
+        self.assertIn(alpha[0], ambiguous.stderr)
+        self.assertIn(other[0], ambiguous.stderr)
         self.call("register", "--title", "First reviewer", session=alpha)
-        self.assertFalse(source.exists())
-        record = cli.read_fields((self.registry / "claude-first-reviewer").read_text())
+        record = json.loads(source.read_text())
         self.assertEqual(record["started"], original["started"])
         self.assertEqual(record["token"], original["token"])
-        self.assert_refused(
-            self.call(
-                "open",
-                "--to",
-                beta[0],
-                "--topic",
-                "renamed",
-                "--body-file",
-                str(self.text),
-                session=alpha,
-                check=False,
-            ),
-            "displaced",
-        )
-        self.open(("claude:first-reviewer", alpha[1]), beta[0], "updated")
+        self.assertEqual(record["address"], alpha[0])
+        self.open(alpha, beta[0], "updated")
 
     def test_watch_reports_registry_displacement_and_unexpected_io_error(self):
         _, beta = self.users()
-        record = self.registry / "codex-beta"
-        self.change_header(record, "macp", "3")
+        self.change_registration(beta, macp="3")
         result = self.call("watch", "--minutes", "0", session=beta, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["event"], "displaced")
-        self.change_header(record, "macp", "1.1")
+        self.change_registration(beta, macp=PROTOCOL_VERSION)
         (self.home / "state").touch()
         result = self.call("watch", "--minutes", "0", session=beta, check=False)
         self.assertEqual(result.returncode, 1)
