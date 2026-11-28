@@ -79,10 +79,12 @@ class MacpTests(unittest.TestCase):
         return self.home / "state" / "2.1" / self.registration_path(session).name
 
     def change_registration(self, session, **fields):
+        runtime = cli.Macp(self.home)
         path = self.registration_path(session)
-        record = json.loads(path.read_text())
-        record.update(fields)
-        path.write_text(json.dumps(record) + "\n")
+        with runtime.locked():
+            record = json.loads(path.read_text())
+            record.update(fields)
+            runtime.write_record(path, record)
 
     def rotate_fixture_generation(self, session):
         token = secrets.token_hex(16)
