@@ -249,7 +249,7 @@ def test_displaced_watcher_cannot_reuse_cursor_for_same_named_registration(messa
     with fast_watch(messaging, receiver, "--minutes", "0.5") as watcher:
         await_cursor(messaging, receiver)
         old_cursor = read_cursor(messaging, receiver)
-        replacement = messaging.register(receiver[0], "Beta", seat="BB")
+        replacement = messaging.register(receiver[0], "Beta")
         emitted = finish_watch(watcher, code=1)
     assert [item["event"] for item in emitted] == ["request", "displaced"]
     refused = messaging.call(
@@ -299,7 +299,8 @@ def test_watch_migrates_the_old_cursor_without_persisting_registration_token(mes
 
 def test_delivery_cursor_survives_a_same_generation_title_rename(messaging):
     sender, receiver = messaging.users()
-    thread, _ = messaging.open(sender, "codex.BB")
+    thread, _ = messaging.open(sender, "codex")
+    messaging.call("claim", thread, session=receiver)
     messaging.close(sender, thread)
     batch = check_once(messaging, receiver)
     assert [(item["event"], item["thread"]) for item in batch] == [("close", thread + ".closed")]
@@ -317,7 +318,8 @@ def test_title_rename_between_print_and_save_preserves_delivered_batch(
     messaging, monkeypatch, capsys
 ):
     sender, receiver = messaging.users()
-    thread, _ = messaging.open(sender, "codex.BB")
+    thread, _ = messaging.open(sender, "codex")
+    messaging.call("claim", thread, session=receiver)
     messaging.close(sender, thread)
     watcher = cli.Macp(messaging.home)
     original_save = watcher.save_watch_poll
@@ -594,6 +596,7 @@ def test_cleaned_same_second_thread_keeps_its_close_identity(messaging, monkeypa
     def open_and_close():
         thread = invoke(
             "open",
+            "--global",
             "--to",
             receiver[0],
             "--topic",

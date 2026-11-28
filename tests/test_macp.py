@@ -38,7 +38,6 @@ class MacpTests(unittest.TestCase):
         self.env = {**os.environ, "MACP_HOME": str(self.home)}
         self.inbox = self.home / "messages"
         self.registry = self.home / "agent-sessions"
-        self.project = "/scratch/macp"
         self.text = self.home / "body.txt"
         self.text.write_text(BODY + "\n")
         self.close_text = self.home / "close.txt"
@@ -48,6 +47,7 @@ class MacpTests(unittest.TestCase):
         result = subprocess.run(
             self.command(*args, session=session),
             env=self.env,
+            cwd=self.home,
             capture_output=True,
             text=True,
             timeout=16,
@@ -60,24 +60,26 @@ class MacpTests(unittest.TestCase):
         options = ["--as", session[0], "--token", session[1]] if session else []
         return [*CLI, *args, *options]
 
-    def register(self, address, title, *, seat=None, test_only=False):
-        extra = ["--seat", seat] if seat else []
-        if test_only:
-            extra.append("--test-only")
-        token = self.call(
-            "register", "--as", address, "--title", title, "--project", self.project, *extra
-        ).stdout.strip()
+    def register(self, address, title, *, test_only=False):
+        extra = ["--test-only"] if test_only else []
+        token = self.call("register", "--as", address, "--title", title, *extra).stdout.strip()
         self.assertRegex(token, r"^[a-f0-9]{32}$")
         return address, token
 
     def users(self):
-        return self.register("claude:alpha", "Alpha", seat="AA"), self.register(
-            "codex:beta", "Beta", seat="BB"
-        )
+        return self.register("claude:alpha", "Alpha"), self.register("codex:beta", "Beta")
 
     def open(self, origin, target, topic="protocol-review"):
         name = self.call(
-            "open", "--to", target, "--topic", topic, "--body-file", str(self.text), session=origin
+            "open",
+            "--global",
+            "--to",
+            target,
+            "--topic",
+            topic,
+            "--body-file",
+            str(self.text),
+            session=origin,
         ).stdout.strip()
         self.assertRegex(name, r"^[0-9]{8}T[0-9]{6}Z__")
         (first,) = (self.inbox / name).glob("*.md")
@@ -441,7 +443,7 @@ sys.exit(cli.main())
         self.call("claim", bare, session=beta)
         process, events = self.start_watch(beta, fast=True)
         self.assertEqual(self.event_of(events, "owed")["message"], first)
-        newer = self.register(beta[0], "Beta", seat="BB")
+        newer = self.register(beta[0], "Beta")
         self.assertNotEqual(beta[1], newer[1])
         self.event_of(events, "displaced")
         self.assertEqual(process.wait(timeout=3), 1)
@@ -450,48 +452,59 @@ sys.exit(cli.main())
         self.assertTrue(any(item["event"] == "owed" for item in self.scan(newer)))
         self.send(newer, named, first)
 
-    def test_seat_recipient_and_stranger(self):
+    def test_named_recipients_are_independent_of_same_agent_registrations(self):
         alpha, beta = self.users()
         stranger = self.register("codex:stranger", "Stranger")
-        thread, first = self.open(alpha, "codex.BB")
+        thread, first = self.open(alpha, beta[0])
         self.assert_refused(self.ack(stranger, thread, first, check=False), "participant")
         self.assert_refused(self.close(beta, thread, check=False), "initiator")
+        self.assertFalse(any(item["event"] == "request" for item in self.scan(stranger)))
+        self.assertEqual(
+            next(item for item in self.scan(beta) if item["event"] == "request")["message"], first
+        )
         self.ack(beta, thread, first)
         answer = self.send(beta, thread, first).stdout.strip()
-        self.assertIn("From: codex.BB\n", (self.inbox / thread / answer).read_text())
+        self.assertIn("From: codex:beta\n", (self.inbox / thread / answer).read_text())
 
-    def test_seat_origin_can_follow_up_using_its_registered_name(self):
-        alpha, beta = self.users()
-        thread, first = self.open(("claude.AA", alpha[1]), beta[0])
-        self.ack(beta, thread, first)
-        follow_up = self.send(alpha, thread, first, "request").stdout.strip()
-        self.assertIn("From: claude.AA\n", (self.inbox / thread / follow_up).read_text())
-        self.ack(beta, thread, follow_up)
-        self.send(beta, thread, follow_up)
-
-    def test_newest_active_seat_holder_wins_and_older_watch_is_displaced(self):
-        alpha, beta = self.users()
-        newest = self.register("codex:new-holder", "New holder", seat="BB")
-        self.register("codex:seat-test", "Seat test", seat="BB", test_only=True)
-        inactive = self.register("codex:inactive", "Inactive", seat="BB")
-        self.change_header(
-            self.registry / "codex-inactive", "last-scan", utc(clock() - timedelta(hours=2))
-        )
-        thread, first = self.open(alpha, "codex.BB")
-        old = self.call("watch", "--minutes", "0", session=beta, check=False)
-        self.assertEqual(json.loads(old.stdout)["reason"], "seat")
-        self.assert_refused(self.ack(beta, thread, first, check=False), "participant")
-        self.assertEqual(
-            next(item for item in self.scan(newest) if item["event"] == "request")["message"], first
-        )
-        self.ack(newest, thread, first)
-        self.assert_refused(self.ack(inactive, thread, first, check=False), "participant")
-
-    def test_unresolved_seat_is_reported_to_the_asker(self):
+    def test_seat_addresses_are_refused_for_new_routes(self):
         alpha, _ = self.users()
-        thread, _ = self.open(alpha, "codex.CC")
-        conflict = next(item for item in self.scan(alpha) if item["event"] == "seat-conflict")
-        self.assertEqual((conflict["thread"], conflict["seat"]), (thread, "codex.CC"))
+        result = self.call(
+            "open",
+            "--global",
+            "--to",
+            "codex.BB",
+            "--topic",
+            "old-route",
+            "--body-file",
+            str(self.text),
+            session=alpha,
+            check=False,
+        )
+        self.assert_refused(result, "address")
+        self.assertFalse(self.inbox.exists())
+
+    def test_stored_seat_thread_can_be_read_and_manually_closed(self):
+        alpha, beta = self.users()
+        stamp = "20300101T102110Z"
+        name = f"{stamp}__claude:alpha__codex.BB__historical"
+        message = f"{stamp}__claude:alpha__1.md"
+        thread = self.inbox / name
+        thread.mkdir(parents=True)
+        (thread / message).write_text(
+            "MACP: 1.3\nFrom: claude:alpha\nTo: codex.BB\nRe: —\n"
+            "Type: request\nComplete: true\nSent: 2030-01-01T10:21:10Z\n\nOld request.\n"
+        )
+        self.assertEqual(cli.Thread.at(thread).messages()[0].recipient, "codex.BB")
+        self.assertFalse(any(item["event"] == "request" for item in self.scan(beta)))
+        self.call(
+            "close",
+            name,
+            "--operator-confirmed",
+            "--body-file",
+            str(self.close_text),
+            session=alpha,
+        )
+        self.assertTrue((self.inbox / (name + ".closed")).is_dir())
 
     def test_answer_and_question_back_have_different_effects(self):
         alpha, beta = self.users()
@@ -580,25 +593,25 @@ sys.exit(cli.main())
         alpha, beta = self.users()
         thread, first = self.open(alpha, beta[0])
         message = self.inbox / thread / first
-        self.change_header(message, "MACP", "1.4.0")
+        self.change_header(message, "MACP", "2.1.0")
         self.change_header(message, "Type", "future-command")
-        self.change_header(self.registry / "claude-alpha", "macp", "1.10")
+        self.change_header(self.registry / "claude-alpha", "macp", "2.10")
         events = self.scan(beta)
         versions = {
             (item["source"], item["actual"]) for item in events if item["event"] == "version"
         }
-        self.assertEqual(versions, {("message", "1.4.0"), ("registry", "1.10")})
+        self.assertEqual(versions, {("message", "2.1.0"), ("registry", "2.10")})
         self.assertFalse(any(item["event"] == "request" for item in events))
-        self.change_header(message, "MACP", "2")
-        self.assertIn("2", {item.get("actual") for item in self.scan(beta)})
-        self.assertIn("MACP 1.10", self.call("sessions").stdout)
+        self.change_header(message, "MACP", "3")
+        self.assertIn("3", {item.get("actual") for item in self.scan(beta)})
+        self.assertIn("MACP 2.10", self.call("sessions").stdout)
         self.assertEqual(
             self.call("--version").stdout.strip(), f"macp {__version__} (MACP {PROTOCOL_VERSION})"
         )
 
     def test_watch_accepts_supported_older_typed_messages(self):
         alpha, beta = self.users()
-        for protocol in ("1.1", "1.2"):
+        for protocol in ("1.1", "1.2", "1.3"):
             with self.subTest(protocol=protocol):
                 topic = f"compatibility-{protocol.replace('.', '-')}"
                 thread, first = self.open(alpha, beta[0], topic)
@@ -713,27 +726,25 @@ sys.exit(cli.main())
         self.assert_refused(self.call("claim", bare, session=beta, check=False), "regular file")
         self.assertEqual(self.text.read_text(), BODY + "\n")
 
-    def test_who_reads_seat_and_handover_without_mutating(self):
+    def test_who_reports_active_agent_outside_a_repository(self):
         _, beta = self.users()
-        seat = self.home / "seat"
-        roster = self.home / "roster"
-        roster.write_text(
-            "AA | /scratch/a | claude: normal | codex: normal\nBB | /scratch/b | claude: manual | codex: normal\n"
+        configured = self.call(
+            "active",
+            "set",
+            "--agent",
+            "codex",
+            "--expect-revision",
+            "0",
+            "--operator-confirmed",
+            session=beta,
         )
-        ownership = "owner: codex · switch 1 · coordinator BB · since 2030-01-02T10:05Z\n"
-        seat.write_text(ownership)
-        self.assertIn("This session (BB) drives.", self.call("who", "--as", beta[0]).stdout)
-        handover = self.home / "handover"
-        handover.mkdir()
-        (handover / "BB.md").write_text(
-            "switch: 2 · seat: BB · codex -> claude · status: released\n"
-        )
-        self.assertIn("must receive its handover first", self.call("who", "--as", beta[0]).stdout)
-        self.assertEqual(seat.read_text(), ownership)
-        seat.write_text(
-            "releasing: codex -> claude · switch 2 · coordinator BB · since 2030-01-02T10:05Z\n"
-        )
-        self.assertIn("Still to release: AA.", self.call("who", "--as", beta[0]).stdout)
+        self.assertEqual(json.loads(configured.stdout)["active_agent"], "codex")
+        before = (self.home / "active-agent.json").read_bytes()
+        output = self.call("who", "--as", beta[0]).stdout.lower()
+        self.assertIn("active", output)
+        self.assertIn("codex", output)
+        self.assertEqual((self.home / "active-agent.json").read_bytes(), before)
+        self.assertFalse((self.home / "projects").exists())
 
     def test_invalid_input_is_refused_in_one_line(self):
         alpha, beta = self.users()
@@ -778,18 +789,22 @@ sys.exit(cli.main())
             self.call("watch", "--minutes", "NaN", session=beta, check=False), "between 0 and 60"
         )
 
-    def test_bad_registry_entry_does_not_hide_seat_status(self):
-        alpha, beta = self.users()
-        (self.home / "roster").write_text("AA | /scratch/a | claude: normal | codex: normal\n")
-        seat = self.home / "seat"
-        seat.write_text("owner: claude · switch 0 · since 2030-01-01T09:00Z\n")
-        (self.registry / "claude-broken").write_text("agent: claude\nseat: AA\n")
-        self.assertIn("This session (AA) drives.", self.call("who", "--as", alpha[0]).stdout)
-        self.assertIn("other agent's: read-only", self.call("who", "--as", beta[0]).stdout)
-        seat.write_text("ready: codex -> claude · switch 1 · since 2030-01-01T09:10Z\n")
-        self.assertIn("may take over", self.call("who", "--as", alpha[0]).stdout)
-        seat.write_text("owner: claude · switch 1 · coordinator ZZ · since 2030-01-01T09:10Z\n")
-        self.assertIn("Unclear:", self.call("who", "--as", alpha[0]).stdout)
+    def test_bad_unrelated_registry_entry_does_not_hide_active_status(self):
+        alpha, _ = self.users()
+        self.call(
+            "active",
+            "set",
+            "--agent",
+            "claude",
+            "--expect-revision",
+            "0",
+            "--operator-confirmed",
+            session=alpha,
+        )
+        (self.registry / "codex-broken").write_text("agent: codex\n")
+        status = json.loads(self.call("active", "status", "--json").stdout)
+        self.assertEqual(status["active_agent"], "claude")
+        self.assertEqual(status["revision"], 1)
 
     def test_rename_before_messaging_preserves_token_and_started(self):
         alpha, beta = self.users()
@@ -829,7 +844,7 @@ sys.exit(cli.main())
     def test_watch_reports_registry_displacement_and_unexpected_io_error(self):
         _, beta = self.users()
         record = self.registry / "codex-beta"
-        self.change_header(record, "macp", "2")
+        self.change_header(record, "macp", "3")
         result = self.call("watch", "--minutes", "0", session=beta, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["event"], "displaced")

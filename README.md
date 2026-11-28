@@ -1,14 +1,14 @@
 # MACP
 
-The Multi-Agent Cooperation Protocol (MACP) is a local file protocol and command-line tool for two coding agents that share a workstation. Agents send review requests and answers through a mailbox on disk. A guarded switch records which agent can make changes across all the shared repositories.
+The Multi-Agent Cooperation Protocol (MACP) is a local file protocol and command-line tool for two coding agents that share a workstation. The operator can switch the active agent globally. Each Git repository keeps its own write owner until the operator directs a handover for that repository.
 
-MACP separates messaging from ownership. Both agents can exchange messages. Only the owner recorded in the seat file can carry out project writes, subject to the operator's permissions and repository rules. The CLI manages the mailbox, registry and guarded ownership switches. For a cooperative switch both agents coordinate. If the outgoing agent and its writers have stopped, the operator can direct the incoming agent alone to assume ownership.
+Both agents can exchange messages and review work. MACP discovers repositories using the Git common directory, so linked worktrees share an owner. A named session can hold work claims in several repositories. The owner checks authority before starting work and before publishing protected changes.
 
 [Source repository](https://github.com/textologylabs/macp)
 
 ## Install
 
-MACP requires Python 3.10–3.14 and macOS or Linux. The CLI has no runtime dependencies beyond Python. From a checkout:
+MACP requires Python 3.10–3.14 and macOS or Linux. Use Git for repository discovery. The Python package has no third-party runtime dependencies. From a checkout:
 
 ```sh
 uv tool install .
@@ -19,15 +19,15 @@ For an editable development install, use `uv tool install --editable .`. If the 
 
 ## Try it in a scratch directory
 
-Run the commands below in one shell. The scratch root keeps the exercise separate from real messages, sessions, and seats. The two registrations stand in for two agent sessions.
+Run the commands below in one shell. The scratch root keeps the exercise separate from real messages, sessions, and ownership. The two registrations stand in for two agent sessions.
 
 ```sh
 export MACP_HOME="$(mktemp -d)"
-CLAUDE_TOKEN="$(macp register --as claude:reviewer --title Reviewer --project ~/dev/project-a)"
-CODEX_TOKEN="$(macp register --as codex:builder --title Builder --project ~/dev/project-a)"
+CLAUDE_TOKEN="$(macp register --as claude:reviewer --title Reviewer)"
+CODEX_TOKEN="$(macp register --as codex:builder --title Builder)"
 printf '%s\n' 'Please review the retry behaviour.' > "$MACP_HOME/request.txt"
 
-THREAD="$(macp open --as codex:builder --token "$CODEX_TOKEN" \
+THREAD="$(macp open --global --as codex:builder --token "$CODEX_TOKEN" \
   --to claude:reviewer --topic retry-review --body-file "$MACP_HOME/request.txt")"
 macp watch --as claude:reviewer --token "$CLAUDE_TOKEN" --minutes 0
 ```
@@ -50,10 +50,34 @@ macp watch --as codex:builder --token "$CODEX_TOKEN" --minutes 0
 macp watch --as codex:builder --token "$CODEX_TOKEN" --until-event
 ```
 
-Handle the batch before running the second command again. The cursor carries delivery across each rearm. In Codex, run the second command inside the active turn with the default 60-minute cap. In Claude, a launcher that can wake the session when the watcher exits can add `--host-pid "$SESSION_HOST_PID"`, using the PID of the session host process. See the [watch protocol](docs/protocol.md#136-watching) for the exit statuses.
+Handle the batch before running the second command again. The cursor carries delivery across each rearm. In Codex, run the second command inside the active turn with the default 60-minute cap. In Claude, a launcher that can wake the session when the watcher exits can add `--host-pid "$SESSION_HOST_PID"`, using the PID of the session host process. See the [watch protocol](docs/protocol.md#86-watching) for the exit statuses.
 
-## An example workflow
+## Host session names
 
-A developer uses one frontier-model subscription to implement a change and a second to review it. The builder sends a review request through MACP with the branch and test results. The reviewer acknowledges it, checks the diff, and returns findings while the builder retains write ownership. If the developer later switches to the reviewer for implementation, each active seat records its work and stops workspace writes before the new owner takes over.
+A local agent launcher can supply its stable ID with `register --host-session ID`. Rename by registering the new name with the same live host ID. Existing replies and work claims keep working, and the old name routes to the same live registration.
+
+In a Codex thread with local session metadata, capture the automatic registration without printing its private token.
+
+```sh
+MACP_REGISTRATION="$(macp register --as codex --detect-host --json)"
+```
+
+The command finds the title for the calling thread ID. If the launcher provides an ID but the local index has no title, supply `--title TITLE`. Clients without this metadata can register with an explicit name and title. See the [registry protocol](docs/protocol.md#87-registry).
+
+## Active agent and repository ownership
+
+Continue in the scratch home to record an active agent and begin authorized work in a new repository.
+
+```sh
+MACP_REPO="$MACP_HOME/example"
+git init -q "$MACP_REPO"
+macp active set --as codex:builder --token "$CODEX_TOKEN" \
+  --agent codex --expect-revision 0 --operator-confirmed
+macp repo status --project "$MACP_REPO" --json
+macp repo claim --project "$MACP_REPO" --as codex:builder --token "$CODEX_TOKEN" \
+  --expect-revision 0
+```
+
+When the operator opens an already-owned repo, the active session asks for the desired handover if another agent owns it. A cooperative exchange, reconstruction from repository state, or direct take-over applies to that repo alone. The operator chooses each transfer.
 
 See the [protocol](docs/protocol.md) for message formats, deadlines, and handovers. See [CONTRIBUTING](CONTRIBUTING.md) for the test and review workflow.
