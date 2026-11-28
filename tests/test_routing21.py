@@ -1,5 +1,6 @@
 """Scratch-runtime checks for 2.1 cutover and thread-scoped recovery."""
 
+import base64
 import hashlib
 import json
 import os
@@ -112,7 +113,6 @@ class Runtime:
             "isolated",
             "--body-file",
             self.body,
-            "--global",
             actor=actor,
         )
         assert result.returncode == 0, result.stderr
@@ -216,9 +216,6 @@ def test_cutover_refuses_to_activate_uncommitted_native_slots(runtime):
     ("path", "data", "diagnostic"),
     [
         ("messages/misplaced.txt", b"Leave this file intact.\n", "invalid legacy mailbox entry"),
-        ("transactions/active", b"Malformed scope.\n", "unsafe authority transaction scope"),
-        ("projects/invalid/notes", b"Unknown project.\n", "invalid legacy project storage"),
-        ("seat", b"Unadopted authority.\n", "finish the 1.x authority adoption"),
         ("routing/ids", b"Unexpected routing file.\n", "expected a directory: routing/ids"),
     ],
 )
@@ -258,16 +255,12 @@ def test_invalid_committed_marker_refuses_registration(runtime, changes, diagnos
     assert not list((runtime.home / "agent-sessions" / "2.1").glob("codex-*.json"))
 
 
-def test_cutover_requires_confirmation_and_no_pending_legacy_switch(runtime):
+def test_cutover_requires_confirmation(runtime):
     actor = runtime.legacy()
     register = runtime.call("register", "--as", "codex", "--title", "Another")
     assert register.returncode != 0 and "routing is not initialized" in register.stderr
     refused = runtime.call("routing", "migrate", "--expect-revision", 0, actor=actor)
     assert refused.returncode != 0 and "--operator-confirmed" in refused.stderr
-    pending = runtime.write("switches/pending/receipt", b"Legacy switch still in progress.\n")
-    assert runtime.data("routing", "status", "--json")["pending_authority"] == ["legacy-switch"]
-    assert runtime.migrate(actor).returncode != 0
-    assert pending.read_bytes() == b"Legacy switch still in progress.\n"
     assert not (runtime.home / "routing" / "control.json").exists()
 
 
@@ -281,102 +274,62 @@ def test_unknown_registry_slot_prevents_cutover(runtime):
     assert not (runtime.home / "routing" / "control.json").exists()
 
 
-@pytest.mark.parametrize("scope", ["active", "migration", f"repo-{'a' * 64}"])
-def test_in_flight_scoped_authority_blocks_routing_cutover(runtime, scope):
-    actor = runtime.legacy()
-    pending = runtime.write(
-        f"transactions/{scope}/pending/manifest.json", b"Preserved pending bytes\n"
-    )
+@pytest.mark.parametrize("damage", ["duplicate-generation", "newer-version", "bad-time"])
+def test_cutover_still_validates_the_message_registration_inventory(runtime, damage):
+    operator = runtime.legacy()
+    other = runtime.legacy("codex", "reviewer")
+    slot = runtime.home / "agent-sessions" / "codex-reviewer"
+    data = slot.read_text()
+    if damage == "duplicate-generation":
+        data = data.replace(other[1], operator[1])
+        diagnostic = "ambiguous generation"
+    elif damage == "newer-version":
+        data = data.replace("macp: 2.0", "macp: 2.2")
+        diagnostic = "newer protocol"
+    else:
+        data = data.replace("started: ", "started: invalid ")
+        diagnostic = "malformed registration evidence"
+    slot.write_text(data)
     status = runtime.data("routing", "status", "--json")
-    assert status["pending_authority"] == [scope]
-    refused = runtime.migrate(actor)
-    assert refused.returncode != 0 and scope in refused.stderr
-    assert pending.read_bytes() == b"Preserved pending bytes\n"
+    assert any(diagnostic in item for item in status["diagnostics"])
+    result = runtime.migrate(operator)
+    assert result.returncode != 0 and diagnostic in result.stderr
     assert not (runtime.home / "routing" / "control.json").exists()
 
 
-def test_live_legacy_claim_and_eligible_release_block_cutover(runtime):
+def test_fresh_mailbox_ignores_leftover_authority_only_home(runtime):
+    historical = runtime.write("seat", b"Uninterpreted state.\n")
+    # Even a dangling authority symlink cannot make a messaging runtime legacy.
+    absent = runtime.base / "missing-target"
+    old_projects = runtime.home / "projects"
+    old_projects.symlink_to(absent, target_is_directory=True)
+    assert runtime.data("routing", "status", "--json")["mode"] == "empty"
+    sender = runtime.register("claude", "Writer")
+    receiver = runtime.register("codex", "Reviewer")
+    thread = runtime.open(sender, receiver[0])
+    assert (runtime.home / "messages" / thread).is_dir()
+    assert historical.read_bytes() == b"Uninterpreted state.\n"
+    assert old_projects.is_symlink() and not absent.exists()
+
+
+def test_routing_cutover_ignores_old_control_files_even_if_unreadable(runtime):
     actor = runtime.legacy()
-    common = runtime.base / "repo" / ".git"
-    common.mkdir(parents=True)
-    info = common.stat()
-    key = hashlib.sha256(os.fsencode(common.resolve())).hexdigest()
-    identity = {
-        "key": key,
-        "common_dir": str(common.resolve()),
-        "device": info.st_dev,
-        "inode": info.st_ino,
-        "birth_ns": None,
+    evidence = {
+        runtime.write(name, b"Preserved retired record.\n"): b"Preserved retired record.\n"
+        for name in (
+            "active-agent.json",
+            "seat",
+            "projects/invalid/ownership.json",
+            "transactions/active/pending/manifest.json",
+            "switches/pending/receipt",
+        )
     }
-    author = {
-        "address": actor[0],
-        "generation": hashlib.sha256(actor[1].encode()).hexdigest(),
-        "liveness": 1,
-    }
-    ownership = {
-        "identity": identity,
-        "owner": "claude",
-        "revision": 1,
-        "release": None,
-        "commit": {
-            "id": "1" * 32,
-            "intent": "2" * 64,
-            "actor": author,
-            "operation": "claim",
-            "expected": 0,
-        },
-        "decision": {"action": "claim", "at": utc()},
-    }
-    runtime.write(f"projects/{key}/identity.json", json.dumps(identity).encode())
-    preserved = runtime.write(f"projects/{key}/ownership.json", json.dumps(ownership).encode())
-    claim = runtime.write(
-        f"projects/{key}/claims/{author['generation']}.json",
-        json.dumps({"actor": author, "revision": 1}).encode(),
-    )
-    assert runtime.data("routing", "status", "--json")["live_claims"] == [
-        {"project": key, "address": actor[0]}
-    ]
-    assert runtime.migrate(actor).returncode != 0
-    claim.unlink()
-    incoming = runtime.legacy("codex", "recipient")
-    receiver = {
-        "address": incoming[0],
-        "generation": hashlib.sha256(incoming[1].encode()).hexdigest(),
-        "liveness": 1,
-    }
-    ownership["release"] = {
-        "outgoing": author,
-        "incoming": receiver,
-        "at": utc(),
-        "reference": None,
-    }
-    ownership["commit"]["operation"] = ownership["decision"]["action"] = "release"
-    preserved.write_bytes(json.dumps(ownership).encode())
-    assert runtime.data("routing", "status", "--json")["eligible_releases"] == [
-        {"project": key, "to": incoming[0]}
-    ]
-    assert runtime.migrate(actor).returncode != 0
-    slot = runtime.home / "agent-sessions" / "codex-recipient"
-    slot.write_bytes(slot.read_bytes() + f"host-ended: {utc()}\n".encode())
-    before = preserved.read_bytes()
+    status = runtime.data("routing", "status", "--json")
+    assert status["diagnostics"] == [] and status["open_threads"] == []
+    assert not ({"live_claims", "eligible_releases", "pending_authority"} & status.keys())
     assert runtime.migrate(actor).returncode == 0
-    assert preserved.read_bytes() == before
-
-
-def test_retired_route_keeps_claim_bytes_without_live_authority(runtime):
-    actor = runtime.register("claude", "Owner")
-    repository = runtime.base / "repository"
-    subprocess.run(["git", "init", "-q", str(repository)], check=True, capture_output=True)
-    result = runtime.data(
-        "repo", "claim", "--project", repository, "--expect-revision", 0, actor=actor
-    )
-    assert [claim["address"] for claim in result["claims"]] == [actor[0]]
-    claim = next((runtime.home / "projects" / result["project"] / "claims").glob("*.json"))
-    evidence = claim.read_bytes()
-    runtime.retire(actor)
-    status = runtime.data("repo", "status", "--project", repository, "--json")
-    assert status["owner"] == "claude" and status["claims"] == []
-    assert claim.read_bytes() == evidence
+    assert runtime.data("routing", "status", "--json")["mode"] == "current"
+    assert all(path.read_bytes() == data for path, data in evidence.items())
 
 
 def test_idle_mail_requires_explicit_scoped_abandonment(runtime):
@@ -398,6 +351,66 @@ def test_idle_mail_requires_explicit_scoped_abandonment(runtime):
     assert second[0] not in fresh
     assert runtime.orphan_status(thread, first)["history"] == status["history"]
     assert runtime.orphan_status(fresh, replacement)["participants"]["recipient"]["state"] == "live"
+
+
+def historical_scoped_thread(runtime):
+    first = runtime.register("claude", "Sender")
+    former = runtime.register("codex", "Former")
+    replacement = runtime.register("codex", "New recipient")
+    thread = runtime.open(first, former[0])
+    original = next((runtime.home / "messages" / thread).glob("*.md"))
+    header, body = original.read_text().split("\n\n", 1)
+    scope = "a" * 64
+    original.write_text(f"{header}\nProject: {scope}\n\n{body}")
+    runtime.retire(former)
+    return thread, first, replacement, scope
+
+
+def test_successor_of_scoped_mail_starts_a_fresh_unscoped_conversation(runtime):
+    thread, first, replacement, scope = historical_scoped_thread(runtime)
+    status = runtime.orphan_status(thread, first)
+    assert status["project"] == scope
+    result = runtime.successor(thread, first, replacement[0], status["history"])
+    assert result.returncode == 0, result.stderr
+    successor = json.loads(result.stdout)["disposition"]["successor"]
+    assert runtime.orphan_status(successor, replacement)["project"] is None
+    (opening,) = (runtime.home / "messages" / successor).glob("*.md")
+    assert "Project:" not in opening.read_text().partition("\n\n")[0]
+    assert not (runtime.home / "projects").exists()
+
+
+def test_recover_21_successor_with_staged_scope_and_reject_mismatched_scope(runtime):
+    thread, first, replacement, scope = historical_scoped_thread(runtime)
+    history = runtime.orphan_status(thread, first)["history"]
+    result = runtime.successor(
+        thread, first, replacement[0], history, crash=("orphans", "after-prepare")
+    )
+    assert result.returncode == CRASH
+    (manifest,) = (runtime.home / "transactions").glob("thread-*/pending/manifest.json")
+    staged = json.loads(manifest.read_bytes())
+    assert staged["project"] == scope
+    old_bytes = staged["opening"]["bytes"]
+    header, body = base64.b64decode(old_bytes["base64"]).split(b"\n\n", 1)
+    recovery = ("thread", "recover", thread, "--transaction", staged["id"], "--operator-confirmed")
+    successor_dir = runtime.home / "messages" / staged["opening"]["thread"]
+    for key in ("b" * 64, scope):
+        # 2.1 prepared the complete successor bytes including Project before making them visible.
+        payload = header + f"\nProject: {key}\n\n".encode() + body
+        staged["opening"]["bytes"] = {
+            "base64": base64.b64encode(payload).decode(),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        }
+        manifest.write_text(json.dumps(staged))
+        recovered = runtime.call(*recovery, actor=first)
+        if key != scope:
+            assert recovered.returncode != 0 and "contradicts" in recovered.stderr
+            assert not successor_dir.exists() and manifest.is_file()
+        else:
+            assert recovered.returncode == 0, recovered.stderr
+            assert not manifest.exists()
+            (opening,) = successor_dir.glob("*.md")
+            assert opening.read_bytes() == payload
+    assert not (runtime.home / "projects").exists()
 
 
 @pytest.mark.parametrize(
@@ -577,3 +590,75 @@ def test_orphan_refuses_malformed_bare_claim_evidence(runtime, bad_claim):
     assert refused.returncode != 0 and "claim evidence" in refused.stderr
     if claim.read_bytes() != contents.encode():
         pytest.fail("Orphan operation changed invalid claim evidence", pytrace=False)
+
+
+def test_cutover_accepts_registered_20_alias_but_refuses_unusable_alias_lists(runtime):
+    actor = runtime.legacy()
+    slot = runtime.home / "agent-sessions" / "claude-operator"
+    initial = slot.read_bytes()
+    alias = ("claude:before-rename", actor[1])
+    for aliases in ('["codex:before-rename"]', "["):
+        slot.write_bytes(initial + f"aliases: {aliases}\n".encode())
+        refused = runtime.migrate(alias)
+        assert refused.returncode != 0 and "invalid historical aliases" in refused.stderr
+        assert not (runtime.home / "routing" / "control.json").exists()
+    slot.write_bytes(initial + b'aliases: ["claude:before-rename"]\n')
+    assert runtime.migrate(alias).returncode == 0
+    assert runtime.migrate(alias).returncode == 0
+
+
+def test_retired_or_idle_recipient_generates_only_its_thread_notice(runtime):
+    sender = runtime.register("claude", "Sender")
+    receiver = runtime.register("codex", "Receiver")
+    unrelated = runtime.register("claude", "Other")
+    thread = runtime.open(sender, receiver[0])
+    slot = runtime.home / "agent-sessions" / "2.1" / (receiver[0].replace(":", "-", 1) + ".json")
+    record = json.loads(slot.read_bytes())
+    record.update({"started": utc(7200), "last-scan": utc(7200)})
+    slot.write_text(json.dumps(record))
+    for expected, state in (("thread-idle", "idle"), ("orphaned", "retired")):
+        if state == "retired":
+            runtime.retire(receiver)
+        result = runtime.call("watch", "--minutes", 0, actor=sender)
+        assert result.returncode == 0, result.stderr
+        notices = [json.loads(line) for line in result.stdout.splitlines()]
+        assert [
+            (n.get("thread"), n.get("address"), n.get("state"))
+            for n in notices
+            if n["event"] == expected
+        ] == [(thread, receiver[0], state)]
+        other = runtime.call("watch", "--minutes", 0, actor=unrelated)
+        assert other.returncode == 0 and thread not in other.stdout
+
+
+def test_recovery_preserves_unexpected_journal_bytes_and_unknown_match(runtime):
+    thread, sender, replacement, _ = historical_scoped_thread(runtime)
+    status = runtime.orphan_status(thread, sender)
+    result = runtime.successor(
+        thread, sender, replacement[0], status["history"], crash=("orphans", "after-prepare")
+    )
+    assert result.returncode == CRASH
+    (path,) = (runtime.home / "transactions").glob("thread-*/pending/manifest.json")
+    saved = path.read_bytes()
+    journal = json.loads(saved)
+    recovery = ("thread", "recover", thread, "--transaction", journal["id"], "--operator-confirmed")
+
+    # Read each broken 2.1 envelope through the CLI and ensure the original mail stays intact.
+    for corrupt_blob in (
+        {"base64": "%", "sha256": "0" * 64},
+        {"base64": "YWJj", "sha256": "0" * 64},
+        None,
+    ):
+        altered = json.loads(saved)
+        altered["opening"]["bytes"] = corrupt_blob
+        evidence = json.dumps(altered).encode()
+        path.write_bytes(evidence)
+        refused = runtime.call(*recovery, actor=sender)
+        assert refused.returncode != 0 and path.read_bytes() == evidence
+        assert not list((runtime.home / "messages").glob("*__successor-*"))
+    path.write_bytes(saved)
+    wrong = runtime.call(
+        "thread", "recover", thread, "--transaction", "f" * 32, "--operator-confirmed", actor=sender
+    )
+    assert wrong.returncode != 0 and path.read_bytes() == saved
+    assert runtime.data(*recovery, actor=sender)["history"] == status["history"]

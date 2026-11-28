@@ -595,7 +595,6 @@ def test_cleaned_same_second_thread_keeps_its_close_identity(messaging, monkeypa
     def open_and_close():
         thread = invoke(
             "open",
-            "--global",
             "--to",
             receiver[0],
             "--topic",

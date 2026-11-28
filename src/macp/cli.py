@@ -1,4 +1,4 @@
-"""Manage MACP messages, session registrations, and repository ownership."""
+"""Manage MACP messages, session registrations, and message routing."""
 
 from __future__ import annotations
 
@@ -22,13 +22,22 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
-from macp import PROTOCOL_VERSION as PROTOCOL
-from macp import __version__, claude_session, codex_session, orphans, projects, routing, session_ids
+from macp import (
+    PROTOCOL_VERSION,
+    WIRE_VERSION,
+    __version__,
+    claude_session,
+    codex_session,
+    orphans,
+    registry,
+    routing,
+    session_ids,
+)
 from macp.host import host_identity
-from macp.project_store import KEY as PROJECT_KEY
-from macp.project_store import ProjectError
-from macp.project_store import load as load_json
 from macp.session_ids import HostBinding, Reservation, SessionIdError, TitleObservation
+from macp.storage import KEY as PROJECT_KEY
+from macp.storage import Actor, StorageError
+from macp.storage import load as load_json
 
 AGENT = r"(?:claude|codex)"
 LEGACY_SEAT = r"[A-Z0-9]{1,8}"
@@ -263,7 +272,7 @@ class Message:
             advertised_version = version(macp)
             if advertised_version < (2,):
                 project = None
-            if advertised_version > version(PROTOCOL):
+            if advertised_version > version(WIRE_VERSION):
                 return cls(path.name, name_sender, "", "", None, None, body, macp, project=project)
             fields = read_fields(header)
             modern = advertised_version == (2, 1)
@@ -462,7 +471,7 @@ class Thread:
         if (
             opening is not None
             and key is not None
-            and (opening.issue or version(opening.macp) > version(PROTOCOL))
+            and (opening.issue or version(opening.macp) > version(WIRE_VERSION))
         ):
             raise Refused("invalid repository association on the opening message")
         if any(item.project is not None and item.project != key for item in messages):
@@ -718,7 +727,7 @@ class Macp:
                 continue
             try:
                 row = self.registry_entry(path)
-            except (Refused, ProjectError, UnicodeError, SessionIdError):
+            except (Refused, StorageError, UnicodeError, SessionIdError):
                 continue
             if row is not None:
                 records.append((path, row))
@@ -817,6 +826,12 @@ class Macp:
             raise Displaced(f"registration for {address} is idle; renew it before acting", "idle")
         return record
 
+    def thread_actor(self, address: str, token: str) -> Actor:
+        registration = registry.Registration.parse(address, self.current(address, token))
+        if not registration.live(now()):
+            raise Refused("thread disposition requires a live messaging participant")
+        return registration.actor
+
     def current_watch_record(
         self, address: str, token: str, *, allow_ended: bool = False
     ) -> Record:
@@ -889,7 +904,7 @@ class Macp:
                 try:
                     if self.route_status(route.address) in {"live", "idle"}:
                         reservations.append(route)
-                except (Refused, ProjectError, UnicodeError, SessionIdError):
+                except (Refused, StorageError, UnicodeError, SessionIdError):
                     # Bad registration state affects this route, not other known titles.
                     continue
         return [
@@ -950,15 +965,14 @@ class Macp:
     def register(self, args: argparse.Namespace) -> None:
         address: str = args.address
         if args.token is not None:
-            if args.project or args.test_only or args.detect_host or args.host_session is not None:
+            if args.test_only or args.detect_host or args.host_session is not None:
                 raise Refused("authenticated renewal changes only the title and last-scan")
             self.renew_registration(address, args.token, args.title)
             token = args.token
         else:
             if not re.fullmatch(AGENT, address):
                 raise Refused("new registration requires --as with a bare agent")
-            directory = Path(args.project).expanduser() if args.project else Path.cwd()
-            binding = self.registration_binding(args, directory)
+            binding = self.registration_binding(args, Path.cwd())
             observation = None
             if binding is not None:
                 with self.locked():
@@ -966,11 +980,8 @@ class Macp:
                         self.require_current()
                     _, binding = self.hosted_reservation(binding)
                 observation = self.observe_title(binding)
-            project = projects.resolve_project(directory)
-            if args.project and project is None:
-                raise Refused("--project must identify a Git repository")
             address, token = self.issue_registration(
-                address, args.title, binding, observation, project, args.test_only
+                address, args.title, binding, observation, args.test_only
             )
         if args.json:
             print(json.dumps({"address": address, "token": token}))
@@ -997,7 +1008,6 @@ class Macp:
         title: str | None,
         binding: HostBinding | None,
         observation: TitleObservation | None,
-        project: projects.RepoIdentity | None,
         test_only: bool,
     ) -> tuple[str, str]:
         with self.locked():
@@ -1037,7 +1047,7 @@ class Macp:
                 "address": route.address,
                 "agent": agent,
                 "name": display,
-                "macp": PROTOCOL,
+                "macp": WIRE_VERSION,
                 "started": stamp,
                 "last-scan": stamp,
                 "liveness": "1",
@@ -1045,10 +1055,6 @@ class Macp:
                 "token": token,
                 "test-only": "true" if test_only else "false",
             }
-            if project is not None:
-                record["project"] = project.key
-                projects.prepare_project(self, project)
-                projects.record_activity(self, record, project.key)
             session_ids.write_reservation(self.root, route, exclusive=known is None)
             self.write_record(self.record_file(record), record)
             return route.address, token
@@ -1084,7 +1090,7 @@ class Macp:
                         record = self.registry_entry(
                             self.record_path(route.address), allow_newer=True
                         )
-                        if record is None or version(record["macp"]) <= version(PROTOCOL):
+                        if record is None or version(record["macp"]) <= version(WIRE_VERSION):
                             raise
                         state = "unsupported"
                         unsupported[route.address] = record["macp"]
@@ -1178,14 +1184,6 @@ class Macp:
     def body(self, args: argparse.Namespace) -> str:
         return Path(args.body_file).read_text(encoding="utf-8").rstrip("\n")
 
-    def record_thread_activity(
-        self, thread: Thread, messages: list[Message], record: Record
-    ) -> str | None:
-        key = thread.project(messages)
-        if key is not None:
-            projects.record_activity(self, record, key)
-        return key
-
     def require_message_route(self, thread: Thread) -> list[Message]:
         if orphans.blocks_thread(self.root, thread.path.name.removesuffix(".closed")):
             raise Refused("thread routing is blocked by an orphan disposition")
@@ -1215,7 +1213,7 @@ class Macp:
             ("From", sender),
             ("To", recipient),
             ("Re", reference),
-            ("MACP", PROTOCOL),
+            ("MACP", WIRE_VERSION),
             ("Type", kind),
             ("Complete", completion(kind)),
             ("Sent", utc(moment)),
@@ -1235,12 +1233,6 @@ class Macp:
             raise Refused("--to-agent requires --to-title")
         topic = checked_slug(args.topic)
         body = self.body(args)
-        identity = None
-        if not args.global_message:
-            directory = Path(args.project).expanduser() if args.project else Path.cwd()
-            identity = projects.resolve_project(directory)
-            if args.project and identity is None:
-                raise Refused("--project must identify a Git repository")
         self.observe_actor(args.address, args.token)
         title_key = None
         if args.to_title is not None:
@@ -1269,9 +1261,6 @@ class Macp:
                     )
                 )
                 if not collision:
-                    if identity is not None:
-                        projects.prepare_project(self, identity)
-                        projects.record_activity(self, record, identity.key)
                     with tempfile.TemporaryDirectory(
                         prefix=INBOX_STAGE_PREFIX, dir=self.inbox
                     ) as staging:
@@ -1287,7 +1276,6 @@ class Macp:
                                 "—",
                                 "request",
                                 body,
-                                project=identity.key if identity is not None else None,
                                 sender_title=record["name"],
                                 recipient_title=self.title_of(target),
                             ),
@@ -1440,7 +1428,7 @@ class Macp:
                     raise Refused("request already has an answer")
             sender = self.named(record)
             recipient = initiator if role == "recipient" else self.claim_target(thread)
-            project = self.record_thread_activity(thread, messages, record)
+            project = thread.project(messages)
             print(
                 self.publish(
                     thread,
@@ -1476,7 +1464,7 @@ class Macp:
                 return
             sender = self.named(record)
             evidence = f"{sender} {fingerprint(args.token)} {record['liveness']} {utc(now())}\n"
-            self.record_thread_activity(thread, messages, record)
+            thread.project(messages)
             write_atomic(thread.path / "claimed-by", evidence, exclusive=True, durable=True)
 
     def release_claim(self, args: argparse.Namespace) -> None:
@@ -1500,7 +1488,7 @@ class Macp:
             digest = hashlib.sha256(evidence.encode()).hexdigest()
             if args.expect not in {evidence.strip(), digest}:
                 raise Refused("current claim does not match --expect")
-            self.record_thread_activity(thread, messages, record)
+            thread.project(messages)
             path.unlink()
 
     def close(self, args: argparse.Namespace) -> None:
@@ -1529,7 +1517,7 @@ class Macp:
                 sender = self.named(record)
                 opening = thread.modern_opening()
                 recipient = self.claim_target(thread)
-                project = self.record_thread_activity(thread, messages, record)
+                project = thread.project(messages)
                 self.publish(
                     thread,
                     messages,
@@ -1541,7 +1529,7 @@ class Macp:
                     project=project,
                 )
             else:
-                self.record_thread_activity(thread, messages, record)
+                thread.project(messages)
             thread.path.rename(self.inbox / closed_name)
 
     def clean(self, args: argparse.Namespace) -> None:
@@ -1589,13 +1577,13 @@ class Macp:
                     if not thread.closed and role == "initiator":
                         if os.path.lexists(thread.path.with_name(thread.path.name + ".closed")):
                             raise Refused("closed destination already exists")
-                        self.record_thread_activity(thread, messages, record)
+                        thread.project(messages)
                         thread.path.rename(thread.path.with_name(thread.path.name + ".closed"))
                     elif thread.closed and (
                         role == "recipient"
                         or (role == "initiator" and moment >= close.sent + timedelta(hours=1))
                     ):
-                        self.record_thread_activity(thread, messages, record)
+                        thread.project(messages)
                         name = thread.path.name.removesuffix(".closed")
                         if not thread.legacy and name.partition("__")[0] >= moment.strftime(
                             "%Y%m%dT%H%M%SZ"
@@ -1609,7 +1597,7 @@ class Macp:
                         ) as staging:
                             thread.path.rename(Path(staging) / "thread")
                         removed_threads.add(name)
-                except (OSError, Refused, ProjectError, UnicodeError, SessionIdError) as error:
+                except (OSError, Refused, StorageError, UnicodeError, SessionIdError) as error:
                     errors.append(f"{thread.path.name}: {error}")
             for path in self.state.glob("*.json"):
                 try:
@@ -1654,7 +1642,7 @@ class Macp:
             self.refresh_liveness(record)
             scanned_at = record["last-scan"]
             self.write_record(registry_path, record)
-            events = projects.release_events(self, record)
+            events: list[Event] = []
             timers: dict[str, str] = {}
             for thread in self.threads():
                 if not self.plausible_participant(thread, record):
@@ -1704,7 +1692,7 @@ class Macp:
                     self.scan_thread(thread, messages, role, events, timers)
                     if role != "unclaimed":
                         events.extend(orphans.events(self, record, thread))
-                except (OSError, Refused, ProjectError, UnicodeError, SessionIdError) as error:
+                except (OSError, Refused, StorageError, UnicodeError, SessionIdError) as error:
                     events.append(event("error", thread.path.name, reason=str(error)))
             self.check_watch_directory()
             state_path = self.state / registry_path.name
@@ -1718,7 +1706,7 @@ class Macp:
         if ":" not in address:
             return
         match = self.find_registration(address, allow_newer=True)
-        if match is not None and version(peer := match[1]["macp"]) > version(PROTOCOL):
+        if match is not None and version(peer := match[1]["macp"]) > version(WIRE_VERSION):
             events.append(event("version", message=address, actual=peer, source="registry"))
 
     def check_watch_directory(self) -> None:
@@ -1769,7 +1757,7 @@ class Macp:
         for _, record in self.records():
             try:
                 found = self.find_registration(self.named(record))
-            except (OSError, Refused, ProjectError, UnicodeError, SessionIdError):
+            except (OSError, Refused, StorageError, UnicodeError, SessionIdError):
                 continue
             if found is not None and "host-ended" not in found[1]:
                 registered.add(found[1]["generation"])
@@ -1794,7 +1782,7 @@ class Macp:
         closed = closing_message(thread, messages)
         if thread.closed:
             for item in messages:
-                if version(item.macp) > version(PROTOCOL):
+                if version(item.macp) > version(WIRE_VERSION):
                     events.append(
                         event("version", name, item.name, actual=item.macp, source="message")
                     )
@@ -1818,7 +1806,7 @@ class Macp:
             replies.setdefault(item.reference, []).append(item)
         for item in messages:
             own = side(thread, initiator, item.sender) == own_side
-            if version(item.macp) > version(PROTOCOL):
+            if version(item.macp) > version(WIRE_VERSION):
                 events.append(event("version", name, item.name, actual=item.macp, source="message"))
                 continue
             if item.issue:
@@ -1842,7 +1830,7 @@ class Macp:
                 reply
                 for reply in replies.get(item.name, [])
                 if not reply.issue
-                and version(reply.macp) <= version(PROTOCOL)
+                and version(reply.macp) <= version(WIRE_VERSION)
                 and side(thread, initiator, item.sender) != side(thread, initiator, reply.sender)
             ]
             ack = next((reply for reply in opposite if reply.is_reply("ack")), None)
@@ -1959,7 +1947,7 @@ class Macp:
                     flush=True,
                 )
                 return 1
-            except (OSError, Refused, ProjectError, UnicodeError, ValueError) as error:
+            except (OSError, Refused, StorageError, UnicodeError, ValueError) as error:
                 print(
                     json.dumps(event("error", message=args.address, reason=str(error))), flush=True
                 )
@@ -2125,7 +2113,9 @@ class Parser(argparse.ArgumentParser):
 
 def parser() -> Parser:
     cli = Parser(description=__doc__)
-    cli.add_argument("--version", action="version", version=f"macp {__version__} (MACP {PROTOCOL})")
+    cli.add_argument(
+        "--version", action="version", version=f"macp {__version__} (MACP {PROTOCOL_VERSION})"
+    )
     commands = cli.add_subparsers(dest="command", required=True)
 
     def add(name: str, *, address: bool = True, token: bool = True, thread: bool = False) -> Parser:
@@ -2136,19 +2126,15 @@ def parser() -> Parser:
             command.add_argument(
                 "--as",
                 dest="address",
-                type=address_argument if name in {"register", "who"} else canonical_argument,
-                required=name != "who",
+                type=address_argument if name == "register" else canonical_argument,
+                required=True,
             )
         if token:
             command.add_argument("--token", required=name != "register")
         return command
 
-    who = add("who", token=False)
-    who.add_argument("--project")
-    who.add_argument("--json", action="store_true")
     register = add("register")
     register.add_argument("--title")
-    register.add_argument("--project")
     register.add_argument("--test-only", action="store_true")
     register.add_argument("--json", action="store_true")
     host = register.add_mutually_exclusive_group()
@@ -2165,9 +2151,6 @@ def parser() -> Parser:
     opening.add_argument("--json", action="store_true")
     opening.add_argument("--topic", required=True)
     opening.add_argument("--body-file", required=True)
-    opening_scope = opening.add_mutually_exclusive_group()
-    opening_scope.add_argument("--project")
-    opening_scope.add_argument("--global", dest="global_message", action="store_true")
     send = add("send", thread=True)
     send.add_argument("--re", required=True)
     send.add_argument("--type", required=True, choices=sorted(OPENERS | {"answer", "progress"}))
@@ -2189,7 +2172,6 @@ def parser() -> Parser:
     watch_duration.add_argument("--minutes", default=60, type=minutes_argument)
     watch_duration.add_argument("--host-pid", type=pid_argument)
     watch.add_argument("--until-event", action="store_true")
-    projects.add_commands(commands)
     routing.add_commands(commands)
     orphans.add_commands(commands)
     return cli
@@ -2199,22 +2181,13 @@ def main() -> int:
     args = parser().parse_args()
     root = Path(os.environ.get("MACP_HOME", "~/.macp")).expanduser()
     try:
-        if (
-            args.command not in {"who", "active", "repo", "migrate", "routing", "thread"}
-            and root.is_symlink()
-        ):
+        if args.command not in {"routing", "thread"} and root.is_symlink():
             root = Path(os.path.realpath(root))
         macp = Macp(root)
         if args.command == "routing":
             return routing.run(macp, args)
         if args.command == "thread":
             return orphans.run(macp, args)
-        if args.command == "who":
-            return projects.who(macp, args)
-        if args.command in {"active", "repo", "migrate"}:
-            if args.action != "status":
-                macp.require_current()
-            return projects.run(macp, args)
         if args.command in {"send", "ack", "claim", "release-claim", "close", "clean"}:
             macp.observe_actor(args.address, args.token)
         commands: dict[str, Callable[[], int | None]] = {
@@ -2239,7 +2212,7 @@ def main() -> int:
         return 3 if args.command == "watch" and (args.host_pid or args.until_event) else 1
     except (
         Refused,
-        ProjectError,
+        StorageError,
         codex_session.SessionError,
         claude_session.SessionError,
         OSError,

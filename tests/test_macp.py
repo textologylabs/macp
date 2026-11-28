@@ -103,7 +103,6 @@ class MacpTests(unittest.TestCase):
     def open(self, origin, target, topic="protocol-review"):
         name = self.call(
             "open",
-            "--global",
             "--to",
             target,
             "--topic",
@@ -520,7 +519,6 @@ sys.exit(cli.main())
         alpha, _ = self.users()
         result = self.call(
             "open",
-            "--global",
             "--to",
             "codex.BB",
             "--topic",
@@ -710,7 +708,7 @@ sys.exit(cli.main())
         self.assertFalse(lock.exists())
         refreshed = json.loads(path.read_text())
         self.assertEqual(refreshed["started"], started)
-        self.assertEqual(refreshed["macp"], PROTOCOL_VERSION)
+        self.assertEqual(refreshed["macp"], "2.1")
         self.assertIn("BETA", self.call("sessions").stdout)
         old = utc(clock() - timedelta(hours=25))
         self.change_registration(beta, started=old, **{"last-scan": old})
@@ -786,26 +784,6 @@ sys.exit(cli.main())
         self.assert_refused(self.call("claim", bare, session=beta, check=False), "regular file")
         self.assertEqual(self.text.read_text(), BODY + "\n")
 
-    def test_who_reports_active_agent_outside_a_repository(self):
-        _, beta = self.users()
-        configured = self.call(
-            "active",
-            "set",
-            "--agent",
-            "codex",
-            "--expect-revision",
-            "0",
-            "--operator-confirmed",
-            session=beta,
-        )
-        self.assertEqual(json.loads(configured.stdout)["active_agent"], "codex")
-        before = (self.home / "active-agent.json").read_bytes()
-        output = self.call("who", "--as", beta[0]).stdout.lower()
-        self.assertIn("active", output)
-        self.assertIn("codex", output)
-        self.assertEqual((self.home / "active-agent.json").read_bytes(), before)
-        self.assertFalse((self.home / "projects").exists())
-
     def test_invalid_input_is_refused_in_one_line(self):
         alpha, beta = self.users()
         self.assert_refused(
@@ -851,23 +829,6 @@ sys.exit(cli.main())
             self.call("watch", "--minutes", "NaN", session=beta, check=False), "between 0 and 60"
         )
 
-    def test_bad_unrelated_registry_entry_does_not_hide_active_status(self):
-        alpha, _ = self.users()
-        self.call(
-            "active",
-            "set",
-            "--agent",
-            "claude",
-            "--expect-revision",
-            "0",
-            "--operator-confirmed",
-            session=alpha,
-        )
-        (self.registry / "2.1" / ("codex-" + "f" * 32 + ".json")).write_text("{broken")
-        status = json.loads(self.call("active", "status", "--json").stdout)
-        self.assertEqual(status["active_agent"], "claude")
-        self.assertEqual(status["revision"], 1)
-
     def test_rename_before_messaging_preserves_id_token_and_started(self):
         alpha, beta = self.users()
         source = self.registration_path(alpha)
@@ -883,7 +844,6 @@ sys.exit(cli.main())
         self.call("register", "--title", "Renamed", session=alpha)
         ambiguous = self.call(
             "open",
-            "--global",
             "--to-title",
             "RENAMED",
             "--to-agent",
@@ -911,7 +871,7 @@ sys.exit(cli.main())
         result = self.call("watch", "--minutes", "0", session=beta, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["event"], "displaced")
-        self.change_registration(beta, macp=PROTOCOL_VERSION)
+        self.change_registration(beta, macp="2.1")
         (self.home / "state").touch()
         result = self.call("watch", "--minutes", "0", session=beta, check=False)
         self.assertEqual(result.returncode, 1)

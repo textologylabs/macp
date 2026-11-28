@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "macp"
 dynamic = ["version"]
-description = "File-based messaging and handover coordination for coding agents"
+description = "File-based messaging between coding agent sessions"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -68,4 +68,5 @@ patch = ["subprocess"]
 
 [tool.coverage.report]
 fail_under = 90
+precision = 2
 show_missing = true
