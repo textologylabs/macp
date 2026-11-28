@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120" viewBox="0 0 400 120" role="img" aria-label="macp_">
+<title>MACP: Multi-Agent Cooperation Protocol</title>
+<polyline points="44,30 18,60 44,90" fill="none" stroke="#7D9BFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="76,30 102,60 76,90" fill="none" stroke="#F4A066" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="55" cy="60" r="8" fill="#F4A066"/>
+<circle cx="65" cy="60" r="8" fill="#7D9BFF" fill-opacity="0.85"/>
+<text x="136" y="84" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700" font-size="72" letter-spacing="-3" fill="#F7F7F5">macp<tspan fill="#F4A066">_</tspan></text>
+</svg>
