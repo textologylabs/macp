@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Separate the global active agent from guarded ownership of individual Git repositories.
+- Discover repositories through Git common directories and support per-session work claims in several repositories.
+- Add cooperative, reconstructed, and direct repository handovers with scoped activity and recovery.
+- Migrate stable 1.x homes while protecting existing repositories under the legacy owner by default.
+- Retain named and bare-agent messaging, one-shot watch batches, host lifetime and cursor delivery.
+- Preserve local host sessions across renames with live aliases and optional Codex title discovery.
+
+## 1.3.0
+
 - Add `macp seat assume` for an operator-confirmed global take-over when the outgoing agent and its writers have stopped.
 - Archive verified partial handovers when recovering an abandoned cooperative release.
 - Allow explicitly confirmed outgoing sessions to keep watching while guarding against later write activity.
