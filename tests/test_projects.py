@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -99,6 +100,7 @@ class Sandbox:
             MACP_HOME=str(self.home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"
         )
         self.tokens = set()
+        self.titles = {}
         self.claude = self.register("claude:alpha")
         self.codex = self.register("codex:alpha")
 
@@ -137,14 +139,39 @@ class Sandbox:
             pytest.fail("CLI exposed a registration token", pytrace=False)
         return Command(result.returncode, result.stdout, result.stderr)
 
-    def register(self, address, *, project=None):
-        title = address.split(":", 1)[1].replace("-", " ")
+    def register(self, label, *, project=None):
+        agent, name = label.split(":", 1)
+        title = self.titles.get(label, name.replace("-", " "))
         options = ("--project", project) if project else ()
-        token = self.call("register", "--as", address, "--title", title, *options).success().strip()
-        if not re.fullmatch(r"[a-f0-9]{32}", token):
-            pytest.fail("Registration did not return a token", pytrace=False)
+        issued = self.call("register", "--as", agent, "--title", title, "--json", *options).data()
+        address, token = issued["address"], issued["token"]
+        if not re.fullmatch(rf"{agent}:[a-f0-9]{{32}}", address) or not re.fullmatch(
+            r"[a-f0-9]{32}", token
+        ):
+            pytest.fail("Registration did not return a 2.1 identity", pytrace=False)
         self.tokens.add(token)
+        self.titles[address] = title
         return Session(address, token)
+
+    def rotate_fixture_generation(self, actor):
+        """Stage the same registered ID with a replacement generation to exercise old claims."""
+        path = self.record_path(actor)
+        record = json.loads(path.read_text())
+        token = secrets.token_hex(16)
+        started = (
+            datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        )
+        record.update(
+            token=token,
+            generation=hashlib.sha256(token.encode()).hexdigest(),
+            started=started,
+            liveness="1",
+            **{"last-scan": started},
+        )
+        record.pop("host-ended", None)
+        path.write_text(json.dumps(record) + "\n")
+        self.tokens.add(token)
+        return Session(actor.address, token)
 
     def git(self, *args, cwd=None):
         result = subprocess.run(
@@ -234,26 +261,18 @@ class Sandbox:
         )
 
     def record_path(self, actor):
-        (path,) = (
-            candidate
-            for candidate in (self.home / "agent-sessions").iterdir()
-            if candidate.is_file()
-            and not candidate.name.startswith(".")
-            and f"token: {actor.token}" in candidate.read_text().splitlines()
-        )
+        slot = actor.address.replace(":", "-", 1) + ".json"
+        path = self.home / "agent-sessions" / "2.1" / slot
+        if json.loads(path.read_text()).get("token") != actor.token:
+            pytest.fail("Fixture does not hold the current registration", pytrace=False)
         return path
 
     def age_registration(self, actor, *, instant=None):
         path = self.record_path(actor)
         older = instant or utc_before(7200)
-        lines = path.read_text().splitlines()
-        updated = [
-            f"{line.split(':', 1)[0]}: {older}"
-            if line.startswith(("started:", "last-scan:"))
-            else line
-            for line in lines
-        ]
-        path.write_text("\n".join(updated) + "\n")
+        record = json.loads(path.read_text())
+        record.update(started=older, **{"last-scan": older})
+        path.write_text(json.dumps(record) + "\n")
 
     def watch(self, actor, *args, **options):
         result = self.call("watch", *args, actor=actor, **options)
@@ -585,7 +604,7 @@ def test_release_lapses_notifies_outgoing_and_cannot_be_revived(runtime, loss):
     if loss == "stale":
         runtime.age_registration(runtime.codex)
     elif loss == "displaced":
-        incoming = runtime.register(runtime.codex.address)
+        incoming = runtime.rotate_fixture_generation(runtime.codex)
     else:
         code, events = runtime.watch(runtime.codex, "--host-pid", 1234, driver=HOST_LOSS_DRIVER)
         assert code == 4 and events[-1]["event"] == "host-exited"
@@ -601,7 +620,7 @@ def test_release_lapses_notifies_outgoing_and_cannot_be_revived(runtime, loss):
         runtime.call("register", actor=runtime.codex).success()
         incoming = runtime.codex
     elif loss == "host":
-        runtime.call("register", actor=runtime.codex).refusal("host", "generation")
+        runtime.call("register", actor=runtime.codex).refusal("host", "generation", "displaced")
         incoming = runtime.register(runtime.codex.address)
     runtime.take(project, "cooperative", incoming).refusal("release", "lapsed", "revision")
     runtime.claim(project).success()
@@ -621,7 +640,7 @@ def test_claim_ends_when_named_registration_loses_liveness(runtime, ending):
     elif ending == "unregister":
         runtime.call("unregister", actor=runtime.claude).success()
     elif ending == "displaced":
-        returned = runtime.register(runtime.claude.address)
+        returned = runtime.rotate_fixture_generation(runtime.claude)
     else:
         code, events = runtime.watch(runtime.claude, "--host-pid", 1234, driver=HOST_LOSS_DRIVER)
         assert code == 4 and events[-1]["event"] == "host-exited"
@@ -761,11 +780,12 @@ def test_later_nonwatch_scoped_activity_cannot_be_overridden(runtime, operation)
 
 
 @pytest.mark.parametrize("method", ["direct", "reconstruct"])
-def test_same_name_replacement_in_another_project_does_not_block_transfer(runtime, method):
+def test_same_title_registration_in_another_project_does_not_block_transfer(runtime, method):
     target = runtime.init("stopped-claim")
     other = runtime.init("replacement-registration")
     runtime.claim(target).success()
-    cutoff = stop_writer(runtime, target)
+    age_writer(runtime, target, seconds=7200)
+    cutoff = utc_before(30)
     historical = activity_file(runtime, target, runtime.claude)
     original = historical.read_bytes()
 
@@ -788,10 +808,11 @@ def test_same_name_replacement_in_another_project_does_not_block_transfer(runtim
 
 
 @pytest.mark.parametrize("unregister", [False, True], ids=["registered", "unregistered"])
-def test_same_name_replacement_in_target_project_leaves_durable_blocker(runtime, unregister):
+def test_same_title_registration_in_target_project_leaves_durable_blocker(runtime, unregister):
     target = runtime.init("replacement-in-target")
     runtime.claim(target).success()
-    cutoff = stop_writer(runtime, target)
+    age_writer(runtime, target, seconds=7200)
+    cutoff = utc_before(30)
     replacement = runtime.register(runtime.claude.address, project=target)
     if replacement.token == runtime.claude.token:
         pytest.fail("Replacement kept the previous registration generation", pytrace=False)
@@ -1050,7 +1071,7 @@ def test_legacy_migration_preserves_evidence_and_defaults_without_scanning_proje
     assert note.read_bytes() == legacy_message
     code, events = runtime.watch(runtime.codex, "--minutes", 0)
     assert code == 0
-    assert any(item["event"] == "untyped" and item["thread"] == thread for item in events)
+    assert not any(item.get("thread") == thread for item in events)
 
     unknown_birth = birthtime(None)
     status = runtime.repo(project, "status", "--json", driver=unknown_birth).data()

@@ -8,6 +8,8 @@
 - Migrate stable 1.x homes while protecting existing repositories under the legacy owner by default.
 - Retain named and bare-agent messaging, one-shot watch batches, host lifetime and cursor delivery.
 - Preserve local host sessions across renames with live aliases and optional Codex title discovery.
+- Route messages by stable session IDs and resolve display titles without re-registering.
+- Allow mail to idle IDs. Add operator-confirmed orphan handling and a guarded 2.0 routing cutover.
 
 ## 1.3.0
 
