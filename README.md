@@ -11,7 +11,7 @@ Usually one agent carries a repository’s work forward. It can send a peer the 
 
 ## Install
 
-From a checkout containing MACP 2.2, run the following on macOS or Linux with Python 3.10–3.14.
+From a checkout containing MACP 2.2.1, run the following on macOS or Linux with Python 3.10–3.14.
 
 ```sh
 uv tool install .
@@ -19,6 +19,8 @@ macp --version
 ```
 
 Use the same private `MACP_HOME` in both sessions. Register each conversation once, keep its credential private, and list the available recipients with `macp sessions`. The setup guide includes a scratch exercise that sends a request and receives an answer.
+
+Use `macp threads` to see which conversations are open, who is involved and what needs a reply. The list shows current chat titles. Add `--closed` to include closed threads still in the mailbox, or `--json` for the full routing addresses. [Browse a review thread](docs/common-scenarios.md#ask-a-peer-to-review-a-change)
 
 - [Setup, host registration and upgrades](docs/setup.md)
 - [Common scenarios and troubleshooting](docs/common-scenarios.md)

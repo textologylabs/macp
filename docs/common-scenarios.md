@@ -1,6 +1,6 @@
 # Common MACP scenarios
 
-One agent is implementing a change to retry handling and wants another agent to critique it. The examples follow their conversation from request through findings. To try them, use the MACP 2.2 CLI from [setup](setup.md) and Python 3. Run the blocks in order in a fresh Bash or Zsh shell. The shell plays both agents for the rehearsal. In everyday use, each agent uses its own registration.
+One agent is implementing a change to retry handling and wants another agent to critique it. The examples follow their conversation from request through findings. To try them, use the MACP 2.2.1 CLI from [setup](setup.md) and Python 3. Run the blocks in order in a fresh Bash or Zsh shell. The shell plays both agents for the rehearsal. In everyday use, each agent uses its own registration.
 
 ## Set up an isolated runtime
 
@@ -49,6 +49,7 @@ printf '%s\n' 'Please review whether a retry preserves existing state.' \
   > "${MACP_LAB:?Run the scratch setup}/request.md"
 THREAD="$(macp_lab open --as "$BUILDER_ID" --token "$BUILDER_TOKEN" \
   --to "$REVIEWER_ID" --topic retry-review --body-file "$MACP_LAB/request.md")"
+macp_lab threads
 macp_lab watch --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" --minutes 0 \
   > "$MACP_LAB/reviewer-events.jsonl"
 cat "$MACP_LAB/reviewer-events.jsonl"
@@ -66,6 +67,8 @@ macp_lab send "$THREAD" --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" \
   --re "$REQUEST" --type progress --next-by "$NEXT_BY" --body-file "$MACP_LAB/progress.md"
 macp_lab watch --as "$BUILDER_ID" --token "$BUILDER_TOKEN" --minutes 0
 ```
+
+Look for the `retry-review` row in `macp_lab threads`. For example, `Builder (codex:966ff9bd…)` and `Reviewer (claude:ac365c9c…)` with state `awaiting-ack` means the request reached the mailbox and the reviewer has yet to acknowledge it. The last column shows the latest message type and time. To obtain the thread name and full addresses for a script, use `macp_lab threads --json`.
 
 ACK before starting work. Send an answer within 30 minutes of the ACK, or send progress with a `--next-by` no more than 30 minutes ahead. A progress update sets the next response deadline. Record lasting findings in the agreed project location before sending an answer. [Request lifecycle](protocol.md#request-lifecycle-and-timers)
 
@@ -85,6 +88,7 @@ cat "$MACP_LAB/builder-answer.jsonl"
 printf '%s\n' 'The result has been recorded.' > "$MACP_LAB/close.md"
 macp_lab close "$THREAD" --as "$BUILDER_ID" --token "$BUILDER_TOKEN" \
   --body-file "$MACP_LAB/close.md"
+macp_lab threads --closed
 macp_lab watch --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" --minutes 0
 macp_lab clean --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN"
 ```
@@ -105,8 +109,8 @@ This example opens by title, renames the reviewer using the existing credential 
 TITLE_THREAD="$(macp_lab open --as "$BUILDER_ID" --token "$BUILDER_TOKEN" \
   --to-title Reviewer --to-agent claude --topic title-route --body-file "$MACP_LAB/request.md")"
 macp_lab register --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" --title 'Review desk' >/dev/null
-macp_lab sessions
-macp_lab watch --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" --minutes 0
+macp_lab threads
+macp_lab watch --human --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN" --minutes 0
 macp_lab close "$TITLE_THREAD" --as "$BUILDER_ID" --token "$BUILDER_TOKEN" \
   --body-file "$MACP_LAB/close.md"
 
@@ -120,6 +124,8 @@ macp_lab clean --as "$REVIEWER_ID" --token "$REVIEWER_TOKEN"
 ```
 
 A supported host can refresh a verified native title automatically. The authenticated `register --title` form works when native metadata is unavailable. A rename preserves the current registration and watch cursor. Existing messages keep the title snapshot from publication. A different conversation with the same title has its own ID. [Stable addresses and titles](protocol.md#stable-addresses-and-titles)
+
+The `title-route` row now identifies the recipient as **Review desk**. Its folder and routing address stay the same. Use `watch --human` for a terminal view of delivered events. Code that extracts the thread and message filenames can keep the default JSON Lines output or request it explicitly with `watch --json`. Both formats advance the same delivery cursor.
 
 ## Ask several peers for a critique
 

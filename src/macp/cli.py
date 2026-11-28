@@ -189,7 +189,11 @@ def read_regular(path: Path) -> str:
         return input_file.read().decode()
 
 
-def read_header(path: Path) -> bytes:
+class OverviewHeaderLimit(Exception):
+    """The display budget ended before the header separator or EOF."""
+
+
+def read_header(path: Path, *, overview: bool = False) -> bytes:
     with open_regular(path) as input_file:
         lines = []
         remaining = OPENING_HEADER_LIMIT
@@ -198,6 +202,12 @@ def read_header(path: Path) -> bytes:
             if line in {b"\n", b"\r\n"}:
                 break
             remaining -= len(line)
+        if (
+            overview
+            and remaining == 0
+            and os.fstat(input_file.fileno()).st_size > OPENING_HEADER_LIMIT
+        ):
+            raise OverviewHeaderLimit
         return b"".join(lines)
 
 
@@ -255,13 +265,15 @@ class Message:
     recipient_title: str | None = None
 
     @classmethod
-    def read(cls, path: Path) -> Message:
+    def read(cls, path: Path, *, headers_only: bool = False) -> Message:
         name_sender, _ = message_name(path.name)
         macp = "1.0"
         body = ""
         project = None
         try:
-            contents = read_regular(path)
+            contents = (
+                read_header(path, overview=True).decode() if headers_only else read_regular(path)
+            )
             header, separator, body = contents.replace("\r\n", "\n").partition("\n\n")
             advertised = re.search(r"(?m)^MACP:[ \t]*([^\n]+)", header)
             if advertised:
@@ -411,15 +423,22 @@ class Thread:
         stamp = self.path.name.partition("__")[0]
         return self.path / f"{stamp}__{self.origin}__1.md"
 
-    def opening(self) -> Message | None:
+    def opening(self, *, headers_only: bool = False) -> Message | None:
         if self.legacy:
-            return next((item for item in self.messages() if item.reference in {"—", "-"}), None)
+            return next(
+                (
+                    item
+                    for item in self.messages(headers_only=headers_only)
+                    if item.reference in {"—", "-"}
+                ),
+                None,
+            )
         path = self.opening_path()
         if not os.path.lexists(path):
             return None
-        return Message.read(path)
+        return Message.read(path, headers_only=headers_only)
 
-    def protocol(self) -> str:
+    def protocol(self, *, overview: bool = False) -> str:
         if self.legacy:
             opening = self.opening()
             return opening.macp if opening else ""
@@ -428,7 +447,9 @@ class Thread:
             return ""
         advertised = {
             match[1].strip()
-            for match in re.finditer(rb"(?m)^MACP:[ \t]*([^\r\n]*)", read_header(path))
+            for match in re.finditer(
+                rb"(?m)^MACP:[ \t]*([^\r\n]*)", read_header(path, overview=overview)
+            )
         }
         if not advertised:
             return "1.0"
@@ -440,9 +461,9 @@ class Thread:
         if self.legacy or not re.fullmatch(CANONICAL, self.origin) or self.protocol() != "2.1":
             raise Refused("current routing requires a 2.1 opening")
 
-    def modern_opening(self) -> Message:
+    def modern_opening(self, *, headers_only: bool = False) -> Message:
         self.require_modern_protocol()
-        opening = self.opening()
+        opening = self.opening(headers_only=headers_only)
         if opening is None:
             raise Refused("current routing requires a 2.1 opening")
         if opening.issue:
@@ -478,14 +499,14 @@ class Thread:
             raise Refused("message Project key differs from the opening message")
         return key
 
-    def messages(self) -> list[Message]:
+    def messages(self, *, headers_only: bool = False) -> list[Message]:
         messages = []
         with os.scandir(self.path) as entries:
             for entry in sorted(entries, key=lambda item: item.name):
                 if entry.name.startswith(".") or not entry.name.endswith(".md"):
                     continue
                 try:
-                    message = Message.read(Path(entry.path))
+                    message = Message.read(Path(entry.path), headers_only=headers_only)
                 except (FileNotFoundError, Refused, UnicodeError):
                     # A malformed filename or unreadable header cannot identify a peer.
                     continue
@@ -493,9 +514,9 @@ class Thread:
                     messages.append(message)
         return messages
 
-    def modern_messages(self) -> list[Message]:
-        opening = self.modern_opening()
-        messages = self.messages()
+    def modern_messages(self, *, headers_only: bool = False) -> list[Message]:
+        opening = self.modern_opening(headers_only=headers_only)
+        messages = self.messages(headers_only=headers_only)
         stored_names = {item.name for item in messages}
         result = []
         for item in messages:
@@ -523,6 +544,49 @@ class Thread:
                     item = replace(item, issue="message conflicts with its thread routing")
             result.append(item)
         return result
+
+    @property
+    def topic(self) -> str:
+        name = self.path.name.removesuffix(".closed")
+        return name.split("-", 4)[-1] if self.legacy else name.rsplit("__", 1)[1]
+
+    def summary(self) -> tuple[str, str | None, str | None]:
+        """Inspect only typed headers. Historical prose has no reliable delivery state."""
+        state = "closed" if self.closed else "historical"
+        if self.legacy or not re.fullmatch(CANONICAL, self.origin):
+            return state, None, None
+        try:
+            protocol = version(self.protocol(overview=True))
+            if protocol != version(WIRE_VERSION):
+                if protocol > version(WIRE_VERSION):
+                    return "unsupported", None, None
+                return state, None, None
+            messages = self.modern_messages(headers_only=True)
+            if any(version(item.macp) > version(WIRE_VERSION) for item in messages):
+                return "unsupported", None, None
+            if not messages or any(item.issue for item in messages):
+                return "malformed", None, None
+            # Wire timestamps have second precision. Files are published individually
+            # under the registry lock; use their modification times to break ties.
+            last = max(
+                messages,
+                key=lambda m: (
+                    m.sent or datetime.min.replace(tzinfo=timezone.utc),
+                    m.kind == "close",
+                    (self.path / m.name).stat(follow_symlinks=False).st_mtime_ns,
+                    message_name(m.name)[1],
+                    m.name,
+                ),
+            )
+            if not self.closed:
+                state = (
+                    "closing" if closing_message(self, messages) else pending_state(self, messages)
+                )
+            return state, last.kind, utc(last.sent) if last.sent else None
+        except OverviewHeaderLimit:
+            return "header-too-large", None, None
+        except (OSError, Refused, UnicodeError, ValueError):
+            return "malformed", None, None
 
     def includes_sender(self, sender: str) -> bool:
         if self.legacy:
@@ -1111,6 +1175,56 @@ class Macp:
             if row["address"] in unsupported:
                 columns[-1] += f" (MACP {unsupported[row['address']]})"
             print("\t".join(columns))
+
+    def display_title(self, address: str) -> str | None:
+        if not re.fullmatch(CANONICAL, address):
+            return None
+        try:
+            return self.title_of(address)
+        except (OSError, SessionIdError, StorageError):
+            # An unreadable display label cannot change the route or hide its mail.
+            return None
+
+    def list_threads(self, args: argparse.Namespace) -> None:
+        rows = []
+        titles: dict[str, str | None] = {}
+        with registry.read_locked(self):
+            for thread in self.threads():
+                if thread.closed and not args.closed:
+                    continue
+                state, last_type, last_at = thread.summary()
+                # A historical slug may look identical to a current 32-hex route.
+                # Only validated 2.1 message headers establish its identity.
+                if last_type is not None:
+                    for address in (thread.origin, thread.target):
+                        if address not in titles:
+                            titles[address] = self.display_title(address)
+                rows.append(
+                    {
+                        "thread": thread.path.name,
+                        "topic": thread.topic,
+                        "opened_at": display_timestamp(thread.path.name),
+                        "from": thread.origin,
+                        "from_title": titles.get(thread.origin) if last_type else None,
+                        "to": thread.target,
+                        "to_title": titles.get(thread.target) if last_type else None,
+                        "state": state,
+                        "last_type": last_type,
+                        "last_at": last_at,
+                    }
+                )
+        rows.sort(
+            key=lambda r: (r["last_at"] or r["opened_at"] or "", r["thread"] or ""), reverse=True
+        )
+        if args.json:
+            print(json.dumps(rows))
+            return
+        print("Opened (UTC)\tTopic\tFrom\tTo\tState\tLast message (UTC)")
+        for row in rows:
+            origin = display_address(str(row["from"]), row["from_title"])
+            target = display_address(str(row["to"]), row["to_title"])
+            last = f"{row['last_type']} {row['last_at']}" if row["last_at"] else "—"
+            print(f"{row['opened_at']}\t{row['topic']}\t{origin}\t{target}\t{row['state']}\t{last}")
 
     def matches(self, address: str, record: Record) -> bool:
         return address == self.named(record)
@@ -1870,6 +1984,37 @@ class Macp:
             else:
                 scan_deadline(name, item, opposite, ack, answers_to_questions, events, timers)
 
+    def print_watch_event(self, item: Event, args: argparse.Namespace) -> None:
+        if not getattr(args, "human", False):
+            print(json.dumps(item), flush=True)
+            return
+        text = str(item["event"])
+        if item.get("type"):
+            text += " " + str(item["type"])
+        message = str(item.get("message", ""))
+        if item.get("thread"):
+            thread = Thread.at(Path(str(item["thread"])))
+            origin, target = thread.origin, thread.target
+            if message:
+                sender, _ = message_name(message)
+                if sender != origin:
+                    origin, target = sender, origin
+            text += (
+                f"  {thread.topic}  {display_address(origin, self.display_title(origin))}"
+                f" → {display_address(target, self.display_title(target))}"
+            )
+        elif re.fullmatch(CANONICAL, message):
+            text += "  " + display_address(message, self.display_title(message))
+        for flag in ("replay", "claim_required"):
+            if item.get(flag):
+                text += "  " + flag.replace("_", " ")
+        if item.get("stage") == "unfinished":
+            text += "  unfinished"
+        for key in ("notice", "reason", "issue", "due", "actual"):
+            if item.get(key):
+                text += "  " + "".join(c if c.isprintable() else " " for c in str(item[key]))
+        print(f"{utc(now())}  {text}", flush=True)
+
     def watch_poll(self, args: argparse.Namespace, generation: str, first: bool) -> bool | None:
         # Observe the exact participant outside the writer lock, before allocating cursor state.
         self.observe_actor(args.address, args.token, allow_stale=True)
@@ -1890,7 +2035,7 @@ class Macp:
                     item = {**item, "replay": True}
                 else:
                     continue
-                print(json.dumps(item), flush=True)
+                self.print_watch_event(item, args)
                 emitted.add(event_id)
             if fresh or poll.cursor is None or poll.cursor.timers != poll.timers:
                 # The registry lock is free while stdout may block. Only flushed IDs reach disk.
@@ -1926,7 +2071,7 @@ class Macp:
                     if current is None or (host_started is not None and current != host_started):
                         if host_started is not None:
                             self.end_watch_host(args)
-                        print(json.dumps(event("host-exited", pid=host_pid)), flush=True)
+                        self.print_watch_event(event("host-exited", pid=host_pid), args)
                         return 4
                     host_started = current
                 fresh = self.watch_poll(args, generation, first_poll)
@@ -1935,30 +2080,57 @@ class Macp:
             except BrokenPipeError:
                 raise
             except Displaced as error:
-                print(
-                    json.dumps(
-                        event(
-                            "displaced",
-                            message=args.address,
-                            reason=error.reason,
-                            detail=str(error),
-                        )
+                self.print_watch_event(
+                    event(
+                        "displaced", message=args.address, reason=error.reason, detail=str(error)
                     ),
-                    flush=True,
+                    args,
                 )
                 return 1
             except (OSError, Refused, StorageError, UnicodeError, ValueError) as error:
-                print(
-                    json.dumps(event("error", message=args.address, reason=str(error))), flush=True
+                self.print_watch_event(
+                    event("error", message=args.address, reason=str(error)), args
                 )
                 return 3 if opt_in else 1
             if args.until_event and fresh:
                 return 0
             remaining = None if end is None else end - time.monotonic()
             if remaining is not None and remaining <= 0:
-                print(json.dumps(event("timeout", notice=WATCH_NOTICE)), flush=True)
+                self.print_watch_event(event("timeout", notice=WATCH_NOTICE), args)
                 return 124 if opt_in else 0
             time.sleep(POLL_SECONDS if remaining is None else min(POLL_SECONDS, remaining))
+
+
+def display_address(address: str, title: str | None) -> str:
+    if not re.fullmatch(CANONICAL, address):
+        return address
+    agent, identity = address.split(":")
+    short = f"{agent}:{identity[:8]}…"
+    return f"{title} ({short})" if title else short
+
+
+def display_timestamp(name: str) -> str:
+    stamp = name[:16]
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[9:11]}:{stamp[11:13]}:{stamp[13:]}"
+
+
+def pending_state(thread: Thread, messages: list[Message]) -> str:
+    """An unanswered opener needs an ACK or an answer even if newer asks have settled."""
+    replies: dict[str, set[str | None]] = {}
+    by_name = {m.name: m for m in messages}
+    for reply in messages:
+        request = by_name.get(reply.reference)
+        if request and (request.sender == thread.origin) != (reply.sender == thread.origin):
+            replies.setdefault(request.name, set()).add(reply.kind)
+    state = "open"
+    for request in messages:
+        if request.kind in OPENERS:
+            kinds = replies.get(request.name, set())
+            if "answer" not in kinds:
+                if "ack" not in kinds:
+                    return "awaiting-ack"
+                state = "awaiting-answer"
+    return state
 
 
 def side(thread: Thread, initiator: str, address: str) -> str:
@@ -2143,6 +2315,9 @@ def parser() -> Parser:
     add("unregister")
     sessions = add("sessions", address=False, token=False)
     sessions.add_argument("--json", action="store_true")
+    threads = add("threads", address=False, token=False)
+    threads.add_argument("--closed", action="store_true", help="also include closed threads")
+    threads.add_argument("--json", action="store_true", help="show metadata with full routing IDs")
     opening = add("open")
     target = opening.add_mutually_exclusive_group(required=True)
     target.add_argument("--to", type=address_argument)
@@ -2168,6 +2343,9 @@ def parser() -> Parser:
     close.add_argument("--operator-confirmed", action="store_true")
     add("clean")
     watch = add("watch")
+    output = watch.add_mutually_exclusive_group()
+    output.add_argument("--human", action="store_true", help="show readable titles and topics")
+    output.add_argument("--json", action="store_true", help="emit JSON Lines (default)")
     watch_duration = watch.add_mutually_exclusive_group()
     watch_duration.add_argument("--minutes", default=60, type=minutes_argument)
     watch_duration.add_argument("--host-pid", type=pid_argument)
@@ -2181,7 +2359,7 @@ def main() -> int:
     args = parser().parse_args()
     root = Path(os.environ.get("MACP_HOME", "~/.macp")).expanduser()
     try:
-        if args.command not in {"routing", "thread"} and root.is_symlink():
+        if args.command not in {"routing", "thread", "threads"} and root.is_symlink():
             root = Path(os.path.realpath(root))
         macp = Macp(root)
         if args.command == "routing":
@@ -2194,6 +2372,7 @@ def main() -> int:
             "register": lambda: macp.register(args),
             "unregister": lambda: macp.unregister(args),
             "sessions": lambda: macp.sessions(args),
+            "threads": lambda: macp.list_threads(args),
             "open": lambda: macp.open(args),
             "send": lambda: macp.send(args),
             "ack": lambda: macp.send(args),

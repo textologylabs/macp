@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — 2.2.0
+## 2.2.1
+
+- Browse open mail by topic and current chat title with `macp threads`. Use `--closed` to include closed threads and `--json` to get full session IDs.
+- Read watch events in the terminal with `macp watch --human`. Scripts and agent hooks continue to receive JSON Lines by default. This patch uses the existing 2.1 mailbox format and requires no migration from 2.2.0.
+
+## 2.2.0
 
 - Make MACP a messaging protocol. Agents can work in the same checkout, in different repositories or outside Git without choosing an active agent, claiming a repository or transferring work.
 - Retire the seat, repository and global authority commands and their activity bookkeeping. Keep old records in place as history.
