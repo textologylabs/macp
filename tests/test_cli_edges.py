@@ -7,7 +7,7 @@ import subprocess
 import time
 
 import pytest
-from test_projects import CLI, activity_file
+from test_projects import CLI, activity_file, age_writer, stopped_take, utc_before
 from test_projects import runtime as runtime
 
 
@@ -25,6 +25,41 @@ def test_explicit_project_link_rejects_a_non_repository(runtime):
         actor=runtime.claude,
     ).refusal("git repository")
     assert not (runtime.home / "messages").exists()
+
+
+def test_token_refresh_does_not_veto_a_stopped_writer_transfer(runtime):
+    project = runtime.init("refresh-liveness-only")
+    writer = runtime.register("claude:writer", project=project)
+    runtime.claim(project, writer).success()
+    age_writer(runtime, project, writer)
+    cutoff = utc_before(30)
+    marker = activity_file(runtime, project, writer)
+    before = marker.read_bytes()
+
+    runtime.call("register", actor=writer).success()
+    assert marker.read_bytes() == before
+    stopped_take(runtime, project, cutoff, "--stopped-session", writer.address).success()
+    assert runtime.status(project)["owner"] == "codex"
+
+
+def test_token_refresh_keeps_global_mail_available_with_damaged_repo_activity(runtime):
+    project = runtime.init("damaged-activity")
+    recipient = runtime.register("codex:reviewer", project=project)
+    runtime.age_registration(recipient)
+    record = runtime.record_path(recipient)
+    marker = activity_file(runtime, project, recipient)
+    damaged = b"{damaged evidence\n"
+    marker.write_bytes(damaged)
+
+    runtime.call("register", actor=recipient).success()
+    assert "liveness: 2" in record.read_text().splitlines()
+    assert marker.read_bytes() == damaged
+    thread, request = runtime.open(runtime.claude, recipient.address, "--global")
+    code, events = runtime.watch(recipient, "--until-event", "--minutes", 0)
+    assert code == 0
+    assert [(event["event"], event["thread"], event["message"]) for event in events] == [
+        ("request", thread, request)
+    ]
 
 
 def test_malformed_opening_scope_cannot_downgrade_a_reply_to_global(runtime):

@@ -1234,7 +1234,25 @@ def _migrate(store: Store, args: argparse.Namespace, actor: Actor) -> Json:
     return _active_status(store)
 
 
+def _may_recover(macp: Macp, actor: Actor, recorder: Actor, *, repository: bool) -> bool:
+    if recorder.same_registration(actor):
+        return True
+    if not repository or recorder.agent != actor.agent:
+        return False
+    original = _actor_registration(macp, recorder)
+    if original is None:
+        return True
+    if original.actor.liveness < recorder.liveness:
+        raise ProjectError("recorded registration liveness epoch moved backwards")
+    return (
+        original.ended
+        or original.scanned < _now() - LIVE_FOR
+        or original.actor.liveness > recorder.liveness
+    )
+
+
 def _recover(
+    macp: Macp,
     store: Store,
     args: argparse.Namespace,
     actor: Actor,
@@ -1256,12 +1274,20 @@ def _recover(
     pending = store.pending(scope)
     if pending is None:
         completed = store.completed(scope, transaction)
-        if completed is not None and completed.same_registration(actor):
+        if completed is not None and _may_recover(
+            macp, actor, completed, repository=identity is not None
+        ):
+            if identity is not None and _known_identity(store, identity) is None:
+                raise ProjectError("completed transaction is missing its repository identity")
             return
         raise ProjectError("no matching scoped transaction to recover")
     if pending.id != transaction:
         raise ProjectError("pending transaction does not match the requested ID")
-    if not pending.actor.same_registration(actor):
+    if not _may_recover(macp, actor, pending.actor, repository=identity is not None):
+        if identity is not None and actor.agent == pending.actor.agent:
+            raise ProjectError(
+                "the recorded registration is still live; only it may recover this transaction"
+            )
         raise ProjectError(
             "only the recorded registration generation and role may recover this transaction"
         )
@@ -1423,7 +1449,7 @@ def run(macp: Macp, args: argparse.Namespace) -> int:
         actor, record = _actor(macp, args)
         if args.action == "recover":
             scope = "active" if identity is None else f"repo-{identity.key}"
-            _recover(store, args, actor, scope, identity)
+            _recover(macp, store, args, actor, scope, identity)
             result = (
                 _active_status(store) if identity is None else _repo_status(macp, store, identity)
             )

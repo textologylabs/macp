@@ -80,7 +80,7 @@ The authenticated mutation forms use `--as ADDR --token K` for the caller's curr
 | `macp repo release --to ADDR --expect-revision R [--handover REF]` | Record the current owner's cooperative release and references for this repository. |
 | `macp repo cancel-release --expect-revision R` | Cancel the current owner's untaken cooperative release. |
 | `macp repo take --method METHOD --expect-revision R --operator-confirmed` | Commit the operator's repository-specific choice. Use the verified cooperative release or a stopped-writer cutoff, with named watch exceptions where applicable. |
-| `macp repo recover --transaction ID --operator-confirmed` | Resume the scoped journal for its authorized actor role. Report any discrepancy that needs operator reconciliation. |
+| `macp repo recover --transaction ID --operator-confirmed` | Resume the scoped journal with its recorded registration or an eligible live replacement of the same agent. |
 | `macp active recover --transaction ID --operator-confirmed` | Resume the active-agent or migration journal. |
 | `macp migrate --expect-revision 0 --operator-confirmed` | Adopt a stable 1.x runtime after accounting for its legacy writers. |
 
@@ -92,7 +92,11 @@ Use the MACP root lock for short checks, preparation and publication. Repository
 
 A guarded mutation stages its exact preimages, actor, next revision and intended files, then publishes a durable pending record before changing guarded state. Recovery accepts only recorded preimages or intended results and completes the same journal. Unknown bytes or contradictory state cause read-only diagnostics within the affected scope. Retry of a committed operation returns its existing result at the matching revision. Active-agent revisions and repository ownership revisions advance independently. Failed checks cannot allocate ownership or overwrite evidence.
 
-Pending authority for a repository pauses writes there. Other repos remain available for their verified owners. A pending active-agent update pauses that choice while repository ownership stays readable. Report the pending operation and any damaged evidence together when both are known. A damaged repository, registry or activity record does not make unrelated repositories read-only. If the required actor can no longer recover a prepared operation, preserve its journal for the operator to reconcile.
+Pending authority for a repository pauses writes there. Other repos remain available for their verified owners. A pending active-agent update pauses that choice while repository ownership stays readable. Report the pending operation and any damaged evidence together when both are known. A damaged repository, registry or activity record does not make unrelated repositories read-only.
+
+A live recorded registration can recover its own repository journal. Once that registration generation has ended, expired, or been displaced, another current live registration of the same agent can run `macp repo recover --transaction ID --operator-confirmed` for that repository. This applies the transaction exactly as prepared and keeps the original actor in the journal and completion receipt. Active-agent and migration recovery still require the recorded registration.
+
+If recovery reports an unexpected file state, pause writers in the affected scope. Save a private copy of its pending journal and the affected files. Use the diagnostic to identify the mismatched file. Restore only a preimage or intended result verified against the journal and a trusted backup, then retry the same transaction. Preserve the journal and keep the scope paused if the bytes cannot be verified.
 
 ## 6. Migration from 1.0 or 1.3
 
@@ -107,7 +111,7 @@ A repository whose common directory was created after migration starts unowned. 
 - Resolve the same key from a main worktree, a linked worktree and their subdirectories. Distinguish a clone, a submodule and a non-repo directory. Exercise identity drift and two agents racing to make the first write.
 - Change the active agent with two differently owned repositories. Confirm that the inactive agent can still write its own repo. Give one named registration work claims in two repositories. Hand over one and verify the other claim and its activity remain independent.
 - Exercise conversational, reconstructed and direct handovers. Check live claims, wrong actor or target, stale revision, bad UTC, later non-watch activity, named watchers, changed registration generation and activity in a different repo. Verify a crashed session's claim clears on host loss or stale liveness without operator cleanup. Verify an untaken release can be cancelled or can lapse, notifies the outgoing owner and stays expired after the target returns.
-- Interrupt each durable publication boundary for an active-agent change and a repository transfer. Verify exact recovery, no double owner, monotonic scoped revisions, and read-only diagnostics in the affected scope.
+- Interrupt each durable publication boundary for an active-agent change and a repository transfer. Verify exact recovery, no double owner, monotonic scoped revisions, and read-only diagnostics in the affected scope. Verify that a replacement can recover only after the original registration loses liveness, and that symlinked guarded directories are refused.
 - Rehearse migration from both supported legacy layouts. Verify old evidence and threads remain readable, an existing legacy-owned repo prompts the other agent, a new repo is claimed on first authorized write, and legacy writers are retired.
 - Rename a host-bound session with an open thread and live repository claims. Verify both addresses, cursor continuity, stopped-writer evidence, collisions, stale aliases and an independent name with no host ID. Verify auto-registration uses the exact calling thread in the local index.
 - Rerun the messaging and watch tests, Ruff, strict mypy, at least 90% coverage and the macOS/Linux Python 3.10–3.14 CI matrix.
@@ -173,7 +177,7 @@ Repository release or claim loss can add a scoped watch event alongside ordinary
 
 ### 8.7. Registry
 
-A registry file uses the agent and name slug. Keep each token private. A same-token refresh keeps its original start time and marks any interruption in liveness before updating the last scan. An optional `host-session` field stores an opaque identity locally. Route messages using registered names. A newer registration displaces the old generation. `macp unregister` ends the current registration and its claims. An expired or displaced generation cannot take ownership on an old cooperative release.
+A registry file uses the agent and name slug. Keep each token private. A same-token refresh keeps its original start time and marks any interruption in liveness before updating the last scan. Refresh does not record repository activity. An optional `host-session` field stores an opaque identity locally. Route messages using registered names. A newer registration displaces the old generation. `macp unregister` ends the current registration and its claims. An expired or displaced generation cannot take ownership on an old cooperative release.
 
 Use `macp register --as ADDR --title TITLE [--project DIR] [--host-session ID]` to register. Registering a different name for a live registration of the same agent and host identity updates its primary name and keeps the old name as an alias. The token, original start, liveness generation, work claims, activity and watcher cursor carry over. This metadata change does not count as project activity. A proposed name held by another live registration is refused. A stale, displaced or retired registration no longer exposes its aliases. A new name supplied without a host identity follows ordinary registration rules.
 

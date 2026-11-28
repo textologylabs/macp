@@ -695,13 +695,10 @@ class Macp:
             if not os.path.lexists(self.record_path(slot)):
                 return slot
 
-    def refresh_registration(
-        self, record: Record, title: str | None, moment: datetime, *, host_metadata: bool = False
-    ) -> str:
+    def refresh_registration(self, record: Record, title: str | None, moment: datetime) -> str:
         source = self.record_file(record)
         previous = self.named(record)
         live = self.registration_live(record, moment)
-        title_changed = title is not None and title != record["name"]
         aliases = self.aliases(record) if live else []
         self.refresh_liveness(record, moment)
         if title is not None:
@@ -734,12 +731,6 @@ class Macp:
                 else:
                     record["storage"] = slot
 
-        scope = record.get("project")
-        metadata = host_metadata or ("host-session" in record and title_changed)
-        if not metadata and scope is not None and record.get("macp") == PROTOCOL:
-            if not re.fullmatch(PROJECT_KEY, scope):
-                raise Refused("invalid registered repository scope")
-            projects.record_activity(self, record, scope)
         self.write_record(destination, record)
         if destination != source:
             try:
@@ -786,7 +777,7 @@ class Macp:
                 occupied = self.find_registration(named)
                 prior = self.host_registration(agent, host, moment) if host is not None else None
                 if prior is not None and self.registration_live(prior[1], moment):
-                    named = self.refresh_registration(prior[1], title, moment, host_metadata=True)
+                    named = self.refresh_registration(prior[1], title, moment)
                     token = prior[1]["token"]
                 else:
                     if (

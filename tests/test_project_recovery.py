@@ -5,7 +5,14 @@ import hashlib
 import json
 
 import pytest
-from test_projects import CRASH, LEGACY_SEAT, crash_at, legacy_evidence
+from test_projects import (
+    CRASH,
+    HOST_LOSS_DRIVER,
+    LEGACY_SEAT,
+    age_writer,
+    crash_at,
+    legacy_evidence,
+)
 from test_projects import runtime as runtime
 
 
@@ -267,6 +274,100 @@ def test_completion_receipt_cannot_be_rebound_to_another_registration(runtime):
     receipt.write_bytes(original)
     recovered = runtime.recover(runtime.claude, pending).data()
     assert recovered["active_agent"] == "codex" and recovered["revision"] == 1
+
+
+@pytest.mark.parametrize("recorder", ["host-ended", "stale", "live"])
+def test_takeover_recovery_requires_recorded_actor_or_stopped_same_agent(runtime, recorder):
+    project = runtime.init("takeover-with-replacement")
+    runtime.claim(project).success()
+    runtime.release(project).success()
+    offered = runtime.status(project)
+    stopped = runtime.take(project, "cooperative", driver=crash_at("after-prepare"))
+    assert stopped.code == CRASH, (stopped.out, stopped.err)
+    pending = runtime.status(project)["pending"]
+    assert pending and pending["operation"] == "take"
+    journal = staged_path(runtime, f"repo-{offered['project']}")
+    original_journal = journal.read_bytes()
+    ownership = runtime.ownership_path(project)
+    original_owner = ownership.read_bytes()
+
+    if recorder == "host-ended":
+        code, events = runtime.watch(runtime.codex, "--host-pid", 1234, driver=HOST_LOSS_DRIVER)
+        assert code == 4 and events[-1]["event"] == "host-exited"
+        assert any(
+            line.startswith("host-ended:")
+            for line in runtime.record_path(runtime.codex).read_text().splitlines()
+        )
+    elif recorder == "stale":
+        age_writer(runtime, project, runtime.codex, seconds=7200)
+
+    replacement = runtime.register("codex:recovery")
+    assert runtime.status(project)["pending"] == pending
+    runtime.recover(runtime.claude, pending, project).refusal("actor", "registration", "agent")
+    assert journal.read_bytes() == original_journal and ownership.read_bytes() == original_owner
+    if recorder == "live":
+        runtime.recover(replacement, pending, project).refusal("live", "recorded", "active")
+        assert journal.read_bytes() == original_journal and ownership.read_bytes() == original_owner
+        recovery_actor = runtime.codex
+    else:
+        recovery_actor = replacement
+
+    recovered = runtime.recover(recovery_actor, pending, project).data()
+    assert recovered["owner"] == "codex" and recovered["revision"] == offered["revision"] + 1
+    assert recovered["release"] is None and recovered["pending"] is None
+    assert not journal.exists()
+    receipt = journal.parents[1] / "receipts" / f"{pending['id']}.json"
+    assert json.loads(receipt.read_bytes()) == json.loads(original_journal)["actor"]
+    assert runtime.recover(recovery_actor, pending, project).data() == recovered
+
+
+def test_project_with_symlinked_claims_refuses_mutation_and_keeps_other_project_available(runtime):
+    target = runtime.init("unsafe-claims")
+    other = runtime.init("unrelated")
+    runtime.set_active("claude").success()
+    active = runtime.active()
+    key = runtime.status(target)["project"]
+    ledger = runtime.home / "projects" / key
+    ledger.mkdir(parents=True)
+    destination = runtime.directory / "outside-claims"
+    destination.mkdir()
+    sentinel = destination / ".retained"
+    retained = b"Unrelated evidence outside the guarded ledger\n"
+    sentinel.write_bytes(retained)
+    link = ledger / "claims"
+    link.symlink_to(destination, target_is_directory=True)
+
+    status = runtime.status(target)
+    assert status["owner"] is None and status["pending"] is None
+    assert "symlink" in status["diagnostic"] and "claims" in status["diagnostic"]
+    refusal = runtime.claim(target, revision=0)
+    refusal.refusal("symlink")
+    assert "claims" in refusal.err + refusal.out
+    assert list(ledger.iterdir()) == [link] and link.is_symlink()
+    assert not (runtime.home / "transactions" / f"repo-{key}").exists()
+    assert list(destination.iterdir()) == [sentinel] and sentinel.read_bytes() == retained
+    assert runtime.active() == active
+    assert runtime.claim(other, runtime.codex).data()["owner"] == "codex"
+
+
+def test_symlinked_transaction_directory_refuses_both_authority_scopes(runtime):
+    project = runtime.init("unsafe-transactions")
+    destination = runtime.directory / "outside-transactions"
+    destination.mkdir()
+    sentinel = destination / ".retained"
+    retained = b"Unrelated evidence outside the transaction directory\n"
+    sentinel.write_bytes(retained)
+    link = runtime.home / "transactions"
+    link.symlink_to(destination, target_is_directory=True)
+
+    assert "transactions" in runtime.active()["diagnostic"]
+    assert "transactions" in runtime.status(project)["diagnostic"]
+    runtime.set_active("claude", revision=0).refusal("symlink")
+    runtime.claim(project, revision=0).refusal("symlink")
+    assert not (runtime.home / "active-agent.json").exists()
+    assert not (runtime.home / "projects").exists()
+    assert link.is_symlink()
+    assert list(destination.iterdir()) == [sentinel] and sentinel.read_bytes() == retained
 
 
 def test_recovered_expiry_only_notifies_after_its_repository_change_commits(runtime):
