@@ -1,8 +1,8 @@
 # MACP
 
-The Multi-Agent Cooperation Protocol (MACP) is a local file protocol and command-line tool for two coding agents that share a workstation. Agents send review requests and answers through a mailbox on disk. An explicit handover records which agent can make changes in the shared repositories.
+The Multi-Agent Cooperation Protocol (MACP) is a local file protocol and command-line tool for two coding agents that share a workstation. Agents send review requests and answers through a mailbox on disk. A guarded switch records which agent can make changes across all the shared repositories.
 
-MACP separates messaging from ownership. Both agents can exchange messages. Only the owner recorded in the seat file can carry out project writes, subject to the operator's permissions and repository rules. The CLI manages the mailbox and registry. The operator and coordinating agents manage ownership switches.
+MACP separates messaging from ownership. Both agents can exchange messages. Only the owner recorded in the seat file can carry out project writes, subject to the operator's permissions and repository rules. The CLI manages the mailbox, registry and guarded ownership switches. For a cooperative switch both agents coordinate. If the outgoing agent and its writers have stopped, the operator can direct the incoming agent alone to assume ownership.
 
 [Source repository](https://github.com/textologylabs/macp)
 
@@ -43,7 +43,14 @@ macp send "$THREAD" --as claude:reviewer --token "$CLAUDE_TOKEN" \
 macp watch --as codex:builder --token "$CODEX_TOKEN" --minutes 0
 ```
 
-A normal watch polls every five seconds and emits JSON lines. The agent needs a live turn or a host that can wake its session on an event. A detached command can record events on disk for a later turn.
+A watch polls every five seconds and emits JSON lines. To resume after a restart, scan and handle any unresolved requests, then wait for the next batch.
+
+```sh
+macp watch --as codex:builder --token "$CODEX_TOKEN" --minutes 0
+macp watch --as codex:builder --token "$CODEX_TOKEN" --until-event
+```
+
+Handle the batch before running the second command again. The cursor carries delivery across each rearm. In Codex, run the second command inside the active turn with the default 60-minute cap. In Claude, a launcher that can wake the session when the watcher exits can add `--host-pid "$SESSION_HOST_PID"`, using the PID of the session host process. See the [watch protocol](docs/protocol.md#136-watching) for the exit statuses.
 
 ## An example workflow
 

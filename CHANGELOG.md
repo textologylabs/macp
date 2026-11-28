@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add `macp seat assume` for an operator-confirmed global take-over when the outgoing agent and its writers have stopped.
+- Archive verified partial handovers when recovering an abandoned cooperative release.
+- Allow explicitly confirmed outgoing sessions to keep watching while guarding against later write activity.
+- Reuse guarded revisions, handover receipts and crash recovery for assumed switches.
+- Add one-shot and host-bound watches with per-registration delivery across restarts.
+
+## 1.2.0
+
 - Add guarded ownership transitions with frozen rosters and revision checks.
 - Generate and verify handovers, preserve unread material exactly, and record filing receipts before removing handovers.
 - Archive and abort a switch before take-over, and recover interrupted mutations from their journal.

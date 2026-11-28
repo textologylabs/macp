@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -32,9 +33,10 @@ OPENERS = {"request", "question"}
 TYPES = OPENERS | {"ack", "progress", "answer", "close"}
 WATCH_NOTICE = "Stopped watching messages. Type 'check messages' to resume."
 POLL_SECONDS = 5.0
+RETIRED_THREAD_SUFFIX = ".reserved.tmp"
 
 Record = dict[str, str]
-Event = dict[str, str | bool | None]
+Event = dict[str, str | int | bool | None]
 
 
 class Refused(Exception):
@@ -323,6 +325,59 @@ class Thread:
         raise Refused("thread has an invalid claim")
 
 
+@dataclass(frozen=True)
+class WatchCursor:
+    generation: str
+    delivered: set[str]
+    timers: dict[str, str]
+
+    @classmethod
+    def read(cls, path: Path) -> WatchCursor | None:
+        if not path.exists() and not path.is_symlink():
+            return None
+        try:
+            data = json.loads(read_regular(path))
+        except json.JSONDecodeError as error:
+            raise Refused("watch state is not valid JSON") from error
+        if isinstance(data, dict):
+            if data.keys() == {"token", "timers"}:
+                # Old state did not record delivery. Nothing in it can seed the cursor.
+                return None
+            if data.keys() == {"schema", "generation", "delivered", "timers"}:
+                schema, generation = data["schema"], data["generation"]
+                delivered, timers = data["delivered"], data["timers"]
+                if (
+                    type(schema) is int
+                    and schema == 1
+                    and isinstance(generation, str)
+                    and re.fullmatch(r"[a-f0-9]{64}", generation)
+                    and isinstance(delivered, list)
+                    and all(isinstance(item, str) for item in delivered)
+                    and isinstance(timers, dict)
+                    and all(isinstance(value, str) for value in timers.values())
+                ):
+                    return cls(generation, set(delivered), timers)
+        raise Refused("watch state has malformed fields or an unsupported schema")
+
+    def write(self, path: Path) -> None:
+        fields = {
+            "schema": 1,
+            "generation": self.generation,
+            "delivered": sorted(self.delivered),
+            "timers": self.timers,
+        }
+        write_atomic(path, json.dumps(fields, sort_keys=True) + "\n")
+
+
+@dataclass(frozen=True)
+class WatchPoll:
+    registration: str
+    scanned_at: str
+    events: list[Event]
+    timers: dict[str, str]
+    cursor: WatchCursor | None
+
+
 class Macp:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -447,9 +502,15 @@ class Macp:
                 destination = self.record_path(self.named(record))
                 if destination != source and self.registry_entry(destination):
                     raise Refused("cannot rename a registration over an existing name")
+                switches.record_agent_activity(self, self.named(record))
                 record["last-scan"] = utc(now(), precise=True)
                 self.write_record(destination, record)
                 if destination != source:
+                    try:
+                        self.move_watch_cursor(source.name, destination.name, args.token)
+                    except (OSError, Refused, UnicodeError):
+                        destination.unlink()
+                        raise
                     source.unlink()
                 return
 
@@ -464,6 +525,7 @@ class Macp:
             existing = self.registry_entry(path)
             if existing and read_utc(existing.get("started")) >= started:
                 raise Displaced(f"displaced by a newer {named}")
+            switches.record_agent_activity(self, named)
             token = secrets.token_hex(16)
             self.write_record(
                 path,
@@ -480,6 +542,12 @@ class Macp:
                 },
             )
         print(token)
+
+    def move_watch_cursor(self, source: str, destination: str, token: str) -> None:
+        path = self.state / (source + ".json")
+        cursor = WatchCursor.read(path)
+        if cursor is not None and cursor.generation == hashlib.sha256(token.encode()).hexdigest():
+            path.replace(self.state / (destination + ".json"))
 
     def sessions(self) -> None:
         print("No.\tAgent\tName\tSeat\tProject\tLast scan (UTC)\tStatus")
@@ -650,10 +718,16 @@ class Macp:
                 name = f"{stamp}__{sender}__{target}__{topic}"
                 self.inbox.mkdir(parents=True, exist_ok=True)
                 destination = self.inbox / name
-                collision = os.path.lexists(destination) or os.path.lexists(
-                    self.inbox / (name + ".closed")
+                collision = any(
+                    os.path.lexists(path)
+                    for path in (
+                        destination,
+                        self.inbox / (name + ".closed"),
+                        self.inbox / f".{name}{RETIRED_THREAD_SUFFIX}",
+                    )
                 )
                 if not collision:
+                    switches.record_agent_activity(self, self.named(record))
                     with tempfile.TemporaryDirectory(prefix=".macp-", dir=self.inbox) as staging:
                         path = Path(staging) / "thread"
                         path.mkdir()
@@ -761,6 +835,7 @@ class Macp:
             recipient = initiator if role == "recipient" else thread.target
             if role == "initiator" and claim and claim[1] is not None:
                 recipient = claim[0]
+            switches.record_agent_activity(self, self.named(record))
             print(self.publish(thread, messages, sender, recipient, args.re, kind, body, next_by))
 
     def claim(self, args: argparse.Namespace) -> None:
@@ -782,6 +857,7 @@ class Macp:
                     return
                 raise Refused("thread is already claimed")
             sender = self.envelope_address(args.address, record)
+            switches.record_agent_activity(self, self.named(record))
             write_atomic(
                 thread.path / "claimed-by", f"{sender} {args.token} {utc(now())}\n", exclusive=True
             )
@@ -802,6 +878,7 @@ class Macp:
                 return
             if (claim[1] or claim[0]) != args.expect:
                 raise Refused("current claim does not match --expect")
+            switches.record_agent_activity(self, self.named(record))
             (thread.path / "claimed-by").unlink()
 
     def close(self, args: argparse.Namespace) -> None:
@@ -824,21 +901,27 @@ class Macp:
             messages = thread.messages()
             if self.role(thread, messages, record) != "initiator":
                 raise Refused("only the initiator may close the thread")
-            if not closing_message(thread, messages):
+            closing = closing_message(thread, messages)
+            if closing is None:
                 sender = self.participant_address(
                     thread, args.address, record, "initiator", thread.initiator(messages)
                 )
                 opening = next((item for item in messages if item.reference in {"—", "-"}), None)
                 if opening is None:
                     raise Refused("thread is missing its opening message")
+                switches.record_agent_activity(self, self.named(record))
                 self.publish(thread, messages, sender, thread.target, opening.name, "close", body)
+            else:
+                switches.record_agent_activity(self, self.named(record))
             thread.path.rename(self.inbox / closed_name)
 
     def clean(self, args: argparse.Namespace) -> None:
         with self.locked():
             record = self.current(args.address, args.token)
+            switches.record_agent_activity(self, self.named(record))
             moment = now()
             errors = []
+            removed_threads: set[str] = set()
             cutoff = moment.timestamp() - timedelta(hours=24).total_seconds()
             for folder in (self.inbox, self.registry, self.state):
                 try:
@@ -861,10 +944,19 @@ class Macp:
                         role == "recipient"
                         or (role == "initiator" and moment >= close.sent + timedelta(hours=1))
                     ):
+                        name = thread.path.name.removesuffix(".closed")
+                        if not thread.legacy and name.partition("__")[0] >= moment.strftime(
+                            "%Y%m%dT%H%M%SZ"
+                        ):
+                            # Keep a cleaned name from being reallocated in the same second.
+                            reservation = self.inbox / f".{name}{RETIRED_THREAD_SUFFIX}"
+                            if not os.path.lexists(reservation):
+                                write_atomic(reservation, "", exclusive=True)
                         with tempfile.TemporaryDirectory(
                             prefix=".macp-", dir=self.inbox
                         ) as staging:
                             thread.path.rename(Path(staging) / "thread")
+                        removed_threads.add(name)
                 except (OSError, Refused, UnicodeError) as error:
                     errors.append(f"{thread.path.name}: {error}")
             for path, entry in self.records():
@@ -878,21 +970,47 @@ class Macp:
                     errors.append(f"{path.name}: {error}")
             for path in self.state.glob("*.json"):
                 try:
-                    if re.fullmatch(rf"{AGENT}-{SLUG}", path.stem) and (
-                        not (self.registry / path.stem).exists() and path.lstat().st_mtime < cutoff
-                    ):
+                    if not re.fullmatch(rf"{AGENT}-{SLUG}", path.stem):
+                        continue
+                    if not (self.registry / path.stem).exists() and path.lstat().st_mtime < cutoff:
                         path.unlink()
-                except OSError as error:
+                    elif removed_threads:
+                        self.prune_watch_cursor(path, removed_threads)
+                except (OSError, Refused, UnicodeError) as error:
                     errors.append(f"{path.name}: {error}")
+            try:
+                self.prune_delivery_locks(cutoff)
+            except OSError as error:
+                errors.append(f"watch delivery locks: {error}")
             if errors:
                 raise Refused(f"clean skipped {len(errors)} item(s): {errors[0]}")
 
-    def scan(self, args: argparse.Namespace) -> list[Event]:
+    @staticmethod
+    def prune_watch_cursor(path: Path, removed_threads: set[str]) -> None:
+        cursor = WatchCursor.read(path)
+        if cursor is None:
+            return
+        delivered = {
+            event_id
+            for event_id in cursor.delivered
+            if event_thread(event_id) not in removed_threads
+        }
+        timers = {
+            event_id: due
+            for event_id, due in cursor.timers.items()
+            if event_thread(event_id) not in removed_threads
+        }
+        updated = WatchCursor(cursor.generation, delivered, timers)
+        if updated != cursor:
+            updated.write(path)
+
+    def scan(self, args: argparse.Namespace, generation: str) -> WatchPoll:
         with self.locked():
             record = self.current(args.address, args.token, refreshing=True)
             self.check_seat_winner(record, refreshing=True)
             registry_path = self.record_path(self.named(record))
-            record["last-scan"] = utc(now(), precise=True)
+            scanned_at = utc(now(), precise=True)
+            record["last-scan"] = scanned_at
             self.write_record(registry_path, record)
             events: list[Event] = []
             timers: dict[str, str] = {}
@@ -924,12 +1042,77 @@ class Macp:
                     agent, seat = thread.target.split(".", 1)
                     if self.seat_winner(agent, seat) is None:
                         events.append(event("seat-conflict", thread.path.name, seat=thread.target))
-            self.state.mkdir(parents=True, exist_ok=True)
+            if self.state.exists() and not self.state.is_dir():
+                raise Refused("watch state path is not a directory")
             state_path = self.state / (registry_path.name + ".json")
-            state = json.dumps({"token": args.token, "timers": timers}, sort_keys=True) + "\n"
-            if not state_path.is_file() or read_regular(state_path) != state:
-                write_atomic(state_path, state)
-            return events
+            cursor = WatchCursor.read(state_path)
+            if cursor is not None and cursor.generation != generation:
+                cursor = None
+            return WatchPoll(registry_path.name, scanned_at, events, timers, cursor)
+
+    def save_watch_poll(
+        self, args: argparse.Namespace, generation: str, poll: WatchPoll, delivered: set[str]
+    ) -> None:
+        with self.locked():
+            try:
+                record = self.current(args.address, args.token, refreshing=True)
+            except Displaced as error:
+                if error.reason != "name" or ":" not in args.address:
+                    raise
+                renamed = [
+                    entry
+                    for _, entry in self.records()
+                    if entry.get("token") == args.token and entry["agent"] == agent_of(args.address)
+                ]
+                if len(renamed) != 1:
+                    raise
+                # A title refresh can rename a registration while its stdout is flushing.
+                record = self.current(self.named(renamed[0]), args.token, refreshing=True)
+            self.check_seat_winner(record, refreshing=True)
+            self.state.mkdir(parents=True, exist_ok=True)
+            registration = self.record_path(self.named(record)).name
+            path = self.state / (registration + ".json")
+            cursor = WatchCursor.read(path)
+            if cursor is not None and cursor.generation == generation:
+                delivered = delivered | cursor.delivered
+                same_poll = (
+                    registration == poll.registration and record.get("last-scan") == poll.scanned_at
+                )
+                timers = poll.timers if same_poll else cursor.timers
+            else:
+                timers = poll.timers
+            updated = WatchCursor(generation, delivered, timers)
+            if updated != cursor:
+                updated.write(path)
+
+    @contextmanager
+    def delivery_lock(self, generation: str) -> Iterator[bool]:
+        """Serialize delivery for one generation without holding the registry lock."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        path = self.state / f".watch-{generation}.lock"
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+            else:
+                yield True
+        finally:
+            os.close(fd)
+
+    def prune_delivery_locks(self, cutoff: float) -> None:
+        registered = {
+            hashlib.sha256(token.encode()).hexdigest()
+            for _, record in self.records()
+            if (token := record.get("token"))
+        }
+        for path in self.state.glob(".watch-*.lock"):
+            match = re.fullmatch(r"\.watch-([a-f0-9]{64})\.lock", path.name)
+            if match and match[1] not in registered and path.lstat().st_mtime < cutoff:
+                with self.delivery_lock(match[1]) as acquired:
+                    if acquired:
+                        path.unlink(missing_ok=True)
 
     @staticmethod
     def scan_thread(
@@ -1033,12 +1216,52 @@ class Macp:
             else:
                 scan_deadline(name, item, opposite, ack, answers_to_questions, events, timers)
 
+    def watch_poll(self, args: argparse.Namespace, generation: str, first: bool) -> bool | None:
+        with self.locked():
+            # Validate before allocating state for a generation, including a contended poll.
+            record = self.current(args.address, args.token, refreshing=True)
+            self.check_seat_winner(record, refreshing=True)
+        with self.delivery_lock(generation) as acquired:
+            if not acquired:
+                return None
+            poll = self.scan(args, generation)
+            known = poll.cursor.delivered if poll.cursor is not None else set()
+            emitted: set[str] = set()
+            fresh: set[str] = set()
+            for item in poll.events:
+                event_id = str(item["id"])
+                if event_id in emitted:
+                    continue
+                if event_id not in known:
+                    fresh.add(event_id)
+                elif first and unresolved_event(item):
+                    item = {**item, "replay": True}
+                else:
+                    continue
+                print(json.dumps(item), flush=True)
+                emitted.add(event_id)
+            if fresh or poll.cursor is None or poll.cursor.timers != poll.timers:
+                # The registry lock is free while stdout may block. Only flushed IDs reach disk.
+                self.save_watch_poll(args, generation, poll, fresh)
+            return bool(fresh)
+
     def watch(self, args: argparse.Namespace) -> int:
-        end = time.monotonic() + args.minutes * 60
-        seen: set[str] = set()
+        host_pid: int | None = args.host_pid
+        minutes: float = args.minutes
+        opt_in = host_pid is not None or args.until_event
+        end = None if host_pid is not None else time.monotonic() + minutes * 60
+        generation = hashlib.sha256(args.token.encode()).hexdigest()
+        first_poll = True
         while True:
             try:
-                events = self.scan(args)
+                if host_pid is not None and not pid_exists(host_pid):
+                    print(json.dumps(event("host-exited", pid=host_pid)), flush=True)
+                    return 4
+                fresh = self.watch_poll(args, generation, first_poll)
+                if fresh is not None:
+                    first_poll = False
+            except BrokenPipeError:
+                raise
             except Displaced as error:
                 print(
                     json.dumps(
@@ -1056,17 +1279,14 @@ class Macp:
                 print(
                     json.dumps(event("error", message=args.address, reason=str(error))), flush=True
                 )
-                return 1
-            for item in events:
-                event_id = str(item["id"])
-                if event_id not in seen:
-                    print(json.dumps(item), flush=True)
-                    seen.add(event_id)
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                print(json.dumps(event("timeout", notice=WATCH_NOTICE)), flush=True)
+                return 3 if opt_in else 1
+            if args.until_event and fresh:
                 return 0
-            time.sleep(min(POLL_SECONDS, remaining))
+            remaining = None if end is None else end - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                print(json.dumps(event("timeout", notice=WATCH_NOTICE)), flush=True)
+                return 124 if opt_in else 0
+            time.sleep(POLL_SECONDS if remaining is None else min(POLL_SECONDS, remaining))
 
     def who(self, args: argparse.Namespace) -> None:
         unclear = "Unclear: the seat file is missing or unreadable. Nobody is driving until you resolve it."
@@ -1204,11 +1424,14 @@ def event(
     message: str = "",
     *,
     stage: str | None = None,
-    **fields: str | bool | None,
+    **fields: str | int | bool | None,
 ) -> Event:
     parts = [thread, message, kind]
     if stage:
         parts.append(stage)
+    if kind in {"version", "malformed", "untyped"} or (kind == "error" and thread):
+        evidence = json.dumps(fields, sort_keys=True).encode()
+        parts.append(hashlib.sha256(evidence).hexdigest())
     result = {"event": kind, "id": "/".join(parts), **fields}
     if stage:
         result["stage"] = stage
@@ -1217,6 +1440,26 @@ def event(
     if message:
         result["message"] = message
     return result
+
+
+def event_thread(event_id: str) -> str:
+    return event_id.partition("/")[0].removesuffix(".closed")
+
+
+def unresolved_event(item: Event) -> bool:
+    return item["event"] in {"request", "owed"} or (
+        item["event"] == "close" and item.get("stage") == "unfinished"
+    )
+
+
+def pid_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def scan_deadline(
@@ -1304,6 +1547,16 @@ def minutes_argument(value: str) -> float:
     return minutes
 
 
+def pid_argument(value: str) -> int:
+    try:
+        pid = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("expected a positive OS PID") from error
+    if not 0 < pid <= 2**31 - 1:
+        raise argparse.ArgumentTypeError("expected a positive OS PID")
+    return pid
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.exit(2, f"{self.prog}: {message}\n")
@@ -1353,7 +1606,10 @@ def parser() -> Parser:
     close.add_argument("--body-file", required=True)
     add("clean")
     watch = add("watch")
-    watch.add_argument("--minutes", default=60, type=minutes_argument)
+    watch_duration = watch.add_mutually_exclusive_group()
+    watch_duration.add_argument("--minutes", default=60, type=minutes_argument)
+    watch_duration.add_argument("--host-pid", type=pid_argument)
+    watch.add_argument("--until-event", action="store_true")
     switches.add_commands(commands)
     return cli
 
@@ -1361,20 +1617,10 @@ def parser() -> Parser:
 def main() -> int:
     args = parser().parse_args()
     root = Path(os.environ.get("MACP_HOME", "~/.macp")).expanduser()
-    macp = Macp(root)
-    commands: dict[str, Callable[[], int | None]] = {
-        "register": lambda: macp.register(args),
-        "sessions": macp.sessions,
-        "open": lambda: macp.open(args),
-        "send": lambda: macp.send(args),
-        "ack": lambda: macp.send(args),
-        "claim": lambda: macp.claim(args),
-        "release-claim": lambda: macp.release_claim(args),
-        "close": lambda: macp.close(args),
-        "clean": lambda: macp.clean(args),
-        "watch": lambda: macp.watch(args),
-    }
     try:
+        if args.command not in {"who", "seat", "handover", "switch"} and root.is_symlink():
+            root = Path(os.path.realpath(root))
+        macp = Macp(root)
         if args.command == "who":
             with switches.shared_lock(macp):
                 diagnostic = switches.who_diagnostic(macp)
@@ -1385,7 +1631,25 @@ def main() -> int:
             return 0
         if args.command in {"seat", "handover", "switch"}:
             return switches.run(macp, args)
+        commands: dict[str, Callable[[], int | None]] = {
+            "register": lambda: macp.register(args),
+            "sessions": macp.sessions,
+            "open": lambda: macp.open(args),
+            "send": lambda: macp.send(args),
+            "ack": lambda: macp.send(args),
+            "claim": lambda: macp.claim(args),
+            "release-claim": lambda: macp.release_claim(args),
+            "close": lambda: macp.close(args),
+            "clean": lambda: macp.clean(args),
+            "watch": lambda: macp.watch(args),
+        }
         return commands[args.command]() or 0
+    except BrokenPipeError:
+        # Discard buffered stdout so Python will not try to flush the broken pipe on exit.
+        if sys.__stdout__ is not None and sys.stdout is sys.__stdout__:
+            with open(os.devnull, "wb") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 3 if args.command == "watch" and (args.host_pid or args.until_event) else 1
     except (Refused, switches.SwitchError, OSError, UnicodeError, ValueError) as error:
         print(f"macp: {error}", file=sys.stderr)
         return 1
