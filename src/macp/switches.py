@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import urlsplit
 
+from macp import PROTOCOL_VERSION
+
 if TYPE_CHECKING:
     from .cli import Macp
 
@@ -35,6 +37,7 @@ LEGACY_UTC = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9
 TAG = rf"MACP switch [0-9]+ · {SEAT}(?: · [^\r\n]+)?"
 CONTROL = "switches/control.json"
 PENDING = "switches/pending"
+ACTIVITY_SCHEMA = 1
 TARGET = re.compile(
     rf"seat|handover/{SEAT}\.md|switches/(?:control\.json|[0-9]+/"
     rf"(?:manifest\.json|roster|baseline/{SEAT}\.md|releases/{SEAT}\.json|receipts/{SEAT}\.json))"
@@ -531,13 +534,28 @@ class Journal:
         if not roster:
             raise SwitchError("pending transaction has no roster")
         archive = Archive.parse(obj["archive"]) if obj["archive"] is not None else None
-        if (action == "abort") != (archive is not None):
+        number = _integer(obj["number"])
+        if action == "assume":
+            if len(changes) < 2 or changes[-2].name != "seat" or changes[-2].before is None:
+                raise SwitchError("pending assumption has no original seat")
+            previous = Seat.parse(changes[-2].before)
+            if previous.phase == "releasing":
+                if (
+                    archive is None
+                    or previous.number >= number
+                    or archive.files["seat"] != previous.raw
+                    or not archive.path.startswith(f"archive/switch-{previous.number}-abort-")
+                ):
+                    raise SwitchError("pending assumption lacks its interrupted release archive")
+            elif previous.phase != "owner" or archive is not None:
+                raise SwitchError("pending assumption has an invalid phase or archive")
+        elif (action == "abort") != (archive is not None):
             raise SwitchError("pending transaction archive does not match the command")
         return cls(
             identity,
             action,
             Actor.parse(obj["actor"]),
-            _integer(obj["number"]),
+            number,
             roster,
             changes,
             archive,
@@ -555,6 +573,10 @@ class Manifest:
     roster_digest: str
     roots: dict[str, Path]
     baseline: dict[str, str | None]
+    kind: str = "cooperative"
+    outgoing_stopped_at: str | None = None
+    watching_outgoing: tuple[str, ...] = ()
+    supersedes: int | None = None
 
     @classmethod
     def parse(cls, data: bytes) -> Manifest:
@@ -572,6 +594,7 @@ class Manifest:
                 "roots",
                 "baseline",
             },
+            optional={"kind", "outgoing_stopped_at", "watching_outgoing", "supersedes"},
         )
         outgoing, incoming = _string(value["outgoing"]), _string(value["incoming"])
         if (
@@ -583,7 +606,34 @@ class Manifest:
         actor = Actor.parse(value["coordinator"])
         previous = Seat.parse(_string(value["previous_seat"]).encode())
         prior = _integer(value["previous_switch"]) if value["previous_switch"] is not None else None
-        if actor.agent != outgoing or previous.phase != "owner" or previous.outgoing != outgoing:
+        kind = _string(value.get("kind", "cooperative"))
+        if kind not in {"cooperative", "assumed"}:
+            raise SwitchError("invalid switch kind")
+        stopped_at = None
+        watching: tuple[str, ...] = ()
+        supersedes = None
+        number = _integer(value["number"])
+        if kind == "assumed":
+            stopped_at = _string(value.get("outgoing_stopped_at"))
+            _time(stopped_at, canonical=True)
+            watching = tuple(_string(item) for item in _array(value.get("watching_outgoing", [])))
+            if len(set(watching)) != len(watching) or any(
+                not re.fullmatch(ADDRESS, name) or not name.startswith(outgoing + ":")
+                for name in watching
+            ):
+                raise SwitchError("invalid outgoing watchers in assumption manifest")
+            if "supersedes" in value:
+                supersedes = _integer(value["supersedes"])
+                if not previous.number < supersedes < number:
+                    raise SwitchError("invalid superseded switch number")
+        elif {"outgoing_stopped_at", "watching_outgoing", "supersedes"} & value.keys():
+            raise SwitchError("cooperative switch has assumption metadata")
+        coordinator_agent = incoming if kind == "assumed" else outgoing
+        if (
+            actor.agent != coordinator_agent
+            or previous.phase != "owner"
+            or previous.outgoing != outgoing
+        ):
             raise SwitchError("invalid recorded switch owner or coordinator")
         if prior is not None and prior != previous.number:
             raise SwitchError("invalid previous switch in manifest")
@@ -602,7 +652,7 @@ class Manifest:
         ):
             raise SwitchError("invalid frozen roster manifest")
         return cls(
-            _integer(value["number"]),
+            number,
             outgoing,
             incoming,
             actor,
@@ -611,22 +661,33 @@ class Manifest:
             _digest(value["roster_sha256"]),
             roots,
             baseline,
+            kind,
+            stopped_at,
+            watching,
+            supersedes,
         )
 
     def wire(self) -> bytes:
-        return _wire(
-            {
-                "number": self.number,
-                "outgoing": self.outgoing,
-                "incoming": self.incoming,
-                "coordinator": asdict(self.coordinator),
-                "previous_seat": self.previous_seat.raw.decode(),
-                "previous_switch": self.previous_switch,
-                "roster_sha256": self.roster_digest,
-                "roots": {seat: str(root) for seat, root in self.roots.items()},
-                "baseline": self.baseline,
-            }
-        )
+        data = {
+            "number": self.number,
+            "outgoing": self.outgoing,
+            "incoming": self.incoming,
+            "coordinator": asdict(self.coordinator),
+            "previous_seat": self.previous_seat.raw.decode(),
+            "previous_switch": self.previous_switch,
+            "roster_sha256": self.roster_digest,
+            "roots": {seat: str(root) for seat, root in self.roots.items()},
+            "baseline": self.baseline,
+        }
+        if self.kind == "assumed":
+            data.update(
+                kind=self.kind,
+                outgoing_stopped_at=self.outgoing_stopped_at,
+                watching_outgoing=list(self.watching_outgoing),
+            )
+            if self.supersedes is not None:
+                data["supersedes"] = self.supersedes
+        return _wire(data)
 
 
 @dataclass(frozen=True)
@@ -831,6 +892,118 @@ def _inactive_records(
     return observed
 
 
+def _activity(manager: Switches, agent: str) -> tuple[datetime, str] | None:
+    name = f"activity/{agent}"
+    try:
+        raw = manager.read(name)
+        if raw is None:
+            return None
+        marker = _object(_load(raw))
+        _fields(marker, {"address", "at", "schema"})
+        address = _string(marker["address"])
+        if (
+            not re.fullmatch(ADDRESS, address)
+            or not address.startswith(agent + ":")
+            or _integer(marker["schema"]) != ACTIVITY_SCHEMA
+        ):
+            raise SwitchError("invalid agent activity record")
+        return _time(_string(marker["at"])), address
+    except (SwitchError, OSError, UnicodeError, ValueError) as error:
+        raise SwitchError(f"{name}: {error}") from error
+
+
+def record_agent_activity(macp: Macp, address: str) -> None:
+    """Durably record an authenticated non-watch write attempt under the registry lock."""
+    if not re.fullmatch(ADDRESS, address):
+        raise SwitchError("agent activity requires a named registration")
+    agent = address.split(":", 1)[0]
+    manager = Switches(macp)
+    previous = _activity(manager, agent)
+    now = _now()
+    if previous is None or previous[0] < now:
+        marker = _wire(
+            {
+                "address": address,
+                "at": now.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+                "schema": ACTIVITY_SCHEMA,
+            }
+        )
+        _install(manager.path(f"activity/{agent}"), marker, macp.root, exclusive=previous is None)
+
+
+def _stopped_names(agent: str, requested: list[str]) -> set[str]:
+    names = set(requested)
+    if len(names) != len(requested):
+        raise SwitchError("repeated --stopped-session address")
+    if any(not re.fullmatch(ADDRESS, name) or not name.startswith(agent + ":") for name in names):
+        raise SwitchError("--stopped-session requires an exact outgoing named address")
+    return names
+
+
+def _outgoing_registrations(
+    macp: Macp,
+    agent: str,
+    stopped_at: str,
+    requested: list[str],
+) -> tuple[dict[str, dict[str, str]], tuple[str, ...]]:
+    """Check all outgoing roles. The ordinary registry listing skips malformed entries."""
+    cutoff = _time(stopped_at, canonical=True)
+    if cutoff > _now():
+        raise SwitchError("outgoing stop confirmation is in the future")
+    exceptions = _stopped_names(agent, requested)
+    latest_write = _activity(Switches(macp), agent)
+    quiet_tracking = latest_write is not None and latest_write[0] <= cutoff
+    by_seat: dict[str, dict[str, str]] = {}
+    names: set[str] = set()
+    tolerated: list[str] = []
+    blocked: list[str] = []
+    for path in sorted(macp.registry.iterdir()):
+        if not path.name.startswith(agent + "-"):
+            continue
+        record = macp.registry_entry(path)
+        if record is None or record.get("agent") != agent or not record.get("name"):
+            raise SwitchError("invalid outgoing registration")
+        address = macp.named(record)
+        if macp.record_path(address) != path:
+            raise SwitchError("outgoing registration filename and name disagree")
+        names.add(address)
+        seat = record.get("seat", "")
+        token = record.get("token", "")
+        scanned = record.get("last-scan", "")
+        if (
+            not re.fullmatch(r"[a-f0-9]{32}", token)
+            or (seat != "none" and not re.fullmatch(SEAT, seat))
+            or not record.get("project")
+            or record.get("test-only", "false") not in {"true", "false"}
+        ):
+            raise SwitchError("invalid outgoing registration")
+        started_time = _time(record.get("started", ""))
+        scanned_time = _time(scanned)
+        if scanned_time < started_time:
+            raise SwitchError("invalid outgoing registration: last-scan precedes start")
+        if started_time > cutoff:
+            blocked.append(address)
+        elif scanned_time > cutoff:
+            if address in exceptions and record.get("macp") == PROTOCOL_VERSION and quiet_tracking:
+                tolerated.append(address)
+            else:
+                blocked.append(address)
+        by_seat.setdefault(seat, {})[_sha(token.encode())] = scanned
+    if exceptions - names:
+        raise SwitchError("unknown outgoing --stopped-session address")
+    issues = []
+    if latest_write is not None and latest_write[0] > cutoff:
+        issues.append(f"outgoing non-watch activity after stop confirmation: {latest_write[1]}")
+    if blocked:
+        issues.append(
+            "outgoing registration started or scanned after stop confirmation: "
+            + ", ".join(blocked)
+        )
+    if issues:
+        raise SwitchError("; ".join(issues))
+    return by_seat, tuple(tolerated)
+
+
 @dataclass(frozen=True)
 class Proposal:
     seat: Seat
@@ -907,7 +1080,8 @@ class Switches:
             raise SwitchError("there is no guarded switch in progress")
         manifest = self.manifest(seat.number)
         if (
-            manifest.outgoing != seat.outgoing
+            manifest.kind != "cooperative"
+            or manifest.outgoing != seat.outgoing
             or manifest.incoming != seat.incoming
             or (seat.phase == "releasing" and manifest.coordinator.seat != seat.coordinator)
         ):
@@ -953,6 +1127,8 @@ class Switches:
             manifest.incoming,
         ):
             raise SwitchError("wrong switch number, seat or direction in handover")
+        if manifest.kind == "assumed" and header.inactive != manifest.outgoing_stopped_at:
+            raise SwitchError("assumed handover does not match the outgoing stop confirmation")
         value = Release.parse(record)
         if value.digest != _sha(data) or value.body_digest != _sha(data.partition(b"\n")[2]):
             raise SwitchError("handover content digest mismatch")
@@ -1018,6 +1194,10 @@ class Switches:
             states[name] = "received"
         return states
 
+    def verify_activity(self) -> None:
+        for agent in ("claude", "codex"):
+            _activity(self, agent)
+
     def describe(self) -> Json:
         info = _unknown_status()
         try:
@@ -1027,10 +1207,11 @@ class Switches:
             seat = self.seat()
             legacy = self.read(CONTROL) is None and seat.phase != "owner"
             control, _ = self.committed(seat, pending=pending is not None or legacy)
+            info.update(revision=control.revision, seat=seat.line, switch=seat.number)
+            self.verify_activity()
         except (SwitchError, OSError, UnicodeError, ValueError) as error:
             info["diagnostic"] = str(error)
             return info
-        info.update(revision=control.revision, seat=seat.line, switch=seat.number)
         if pending is not None:
             info["diagnostic"] = "pending switch transaction; read-only until recovery"
             return info
@@ -1040,6 +1221,10 @@ class Switches:
         try:
             if seat.phase == "owner":
                 info["releases"] = self.owner_releases(seat, control)
+                if control.current is not None:
+                    manifest = self.manifest(control.current)
+                    if manifest.kind == "assumed":
+                        info["watching_outgoing"] = list(manifest.watching_outgoing)
             else:
                 manifest = self.active(seat, control)
                 self.verify_set(manifest)
@@ -1206,6 +1391,7 @@ class Switches:
 
     def prepare(self, journal: Journal) -> None:
         _checkpoint("before-prepare")
+        record_agent_activity(self.macp, journal.actor.address)
         pending = self.path(PENDING)
         _mkdir(pending.parent, self.root)
         staged = Path(tempfile.mkdtemp(prefix=".switch-prepare-", dir=pending.parent))
@@ -1243,15 +1429,36 @@ class Switches:
             raise SwitchError("operation requires the recorded outgoing coordinator")
         self.authorize(actor, manifest.roots, unique=False)
 
-    def start(self, args: argparse.Namespace, actor: Actor, seat: Seat, control: Guard) -> Proposal:
-        _confirmed(args)
-        if seat.phase != "owner" or seat.outgoing != actor.agent:
-            raise SwitchError("release requires the current stable owner")
-        self.owner_releases(seat, control)
-        if args.to == actor.agent or args.coordinator != actor.seat:
-            raise SwitchError("wrong release destination or coordinator seat")
-        roster = self.require("roster")
+    def freeze_switch(
+        self,
+        actor: Actor,
+        seat: Seat,
+        control: Guard,
+        incoming: str,
+        stopped_at: str | None = None,
+        watching: tuple[str, ...] = (),
+        interrupted: Manifest | None = None,
+    ) -> tuple[Manifest, bytes, dict[str, bytes | None], list[Change]]:
+        changes: list[Change] = []
+        if interrupted is None:
+            self.owner_releases(seat, control)
+            roster = self.require("roster")
+            previous, previous_switch = seat, control.current
+        else:
+            self.verify_set(interrupted)
+            roster = self.frozen(interrupted)
+            previous, previous_switch = interrupted.previous_seat, interrupted.previous_switch
+            prefix = f"switches/{interrupted.number}"
+            frozen_manifest = self.require(f"{prefix}/manifest.json")
+            changes.extend(
+                (
+                    Change(f"{prefix}/manifest.json", frozen_manifest, frozen_manifest),
+                    Change(f"{prefix}/roster", roster, roster),
+                )
+            )
         roots = {name: value.repo for name, value in _roster(roster, resolve=True).items()}
+        if interrupted is not None and roots != interrupted.roots:
+            raise SwitchError("roster repositories changed since the interrupted release")
         self.authorize(actor, roots)
         if seat.coordinator is not None and seat.coordinator not in roots:
             raise SwitchError("prior coordinator is absent from the roster")
@@ -1261,12 +1468,27 @@ class Switches:
         for name in roots:
             data = self.read(f"handover/{name}.md")
             bases[name] = data
-            baseline[name] = _sha(data) if data else None
-            if data is not None:
+            baseline[name] = _sha(data) if data is not None else None
+            if interrupted is not None:
+                prefix = f"switches/{interrupted.number}"
+                record_name = f"{prefix}/releases/{name}.json"
+                record = self.read(record_name)
+                prior = self.predecessor(interrupted, name)
+                if record is not None:
+                    self.release_record(interrupted, name)
+                elif data != prior:
+                    raise SwitchError(f"conflicting handover in interrupted release: {name}")
+                changes.extend(
+                    (
+                        Change(record_name, record, record),
+                        Change(f"{prefix}/baseline/{name}.md", prior, prior),
+                    )
+                )
+            elif data is not None:
                 header = Header.parse(data, legacy=True)
                 if (
                     header.seat != name
-                    or header.incoming != actor.agent
+                    or header.incoming != seat.outgoing
                     or header.number > seat.number
                 ):
                     raise SwitchError(f"prior handover does not match stable seat {name}")
@@ -1274,28 +1496,109 @@ class Switches:
         number = high_water + 1
         manifest = Manifest(
             number,
-            actor.agent,
-            args.to,
+            seat.outgoing,
+            incoming,
             actor,
-            seat,
-            control.current,
+            previous,
+            previous_switch,
             _sha(roster),
             roots,
             baseline,
+            "assumed" if stopped_at is not None else "cooperative",
+            stopped_at,
+            watching,
+            interrupted.number if interrupted is not None else None,
         )
         self.verify_set(manifest)
         if self.path(f"switches/{number}").exists():
             raise SwitchError("next switch number already has retained state")
-        changes = [
-            Change(f"switches/{number}/roster", None, roster),
-            Change(f"switches/{number}/manifest.json", None, manifest.wire()),
-        ]
+        changes.extend(
+            (
+                Change(f"switches/{number}/roster", None, roster),
+                Change(f"switches/{number}/manifest.json", None, manifest.wire()),
+            )
+        )
         for name, data in bases.items():
-            changes.append(Change(f"handover/{name}.md", data, data))
             if data is not None:
                 changes.append(Change(f"switches/{number}/baseline/{name}.md", None, data))
+        return manifest, roster, bases, changes
+
+    def start(self, args: argparse.Namespace, actor: Actor, seat: Seat, control: Guard) -> Proposal:
+        _confirmed(args)
+        if seat.phase != "owner" or seat.outgoing != actor.agent:
+            raise SwitchError("release requires the current stable owner")
+        if args.to == actor.agent or args.coordinator != actor.seat:
+            raise SwitchError("wrong release destination or coordinator seat")
+        manifest, roster, bases, changes = self.freeze_switch(actor, seat, control, args.to)
+        number = manifest.number
+        changes.extend(Change(f"handover/{name}.md", data, data) for name, data in bases.items())
         after = _phase("releasing", number, actor.agent, args.to, actor.seat)
         return Proposal(after, number, number, number, roster, changes)
+
+    def assume(
+        self,
+        args: argparse.Namespace,
+        actor: Actor,
+        seat: Seat,
+        control: Guard,
+        body: bytes,
+    ) -> Proposal:
+        _confirmed(args)
+        if (
+            seat.phase not in {"owner", "releasing"}
+            or seat.outgoing == actor.agent
+            or (seat.phase == "releasing" and seat.incoming != actor.agent)
+        ):
+            raise SwitchError("assume requires the other owner or its matching releasing phase")
+        interrupted = self.active(seat, control) if seat.phase == "releasing" else None
+        if args.coordinator != actor.seat:
+            raise SwitchError("wrong assumption coordinator seat")
+        stopped_at = _string(args.outgoing_stopped_at)
+        registrations, watching = _outgoing_registrations(
+            self.macp,
+            seat.outgoing,
+            stopped_at,
+            args.stopped_session,
+        )
+        manifest, roster, bases, changes = self.freeze_switch(
+            actor,
+            seat,
+            control,
+            actor.agent,
+            stopped_at,
+            watching,
+            interrupted,
+        )
+        for name, prior in bases.items():
+            changes.extend(
+                self.render_handover(
+                    manifest,
+                    name,
+                    prior,
+                    body,
+                    b"[]",
+                    stopped_at,
+                    registrations.get(name, {}),
+                )
+            )
+        number = manifest.number
+        after = _phase("owner", number, actor.agent, coordinator=actor.seat)
+        archive = None
+        if interrupted is not None:
+            files = {
+                f"handover/{name}.md": data for name, data in bases.items() if data is not None
+            }
+            archive = self.archive_switch(
+                actor,
+                seat,
+                roster,
+                files,
+                [name for name, data in bases.items() if data is None],
+                [],
+                f"Interrupted cooperative release superseded by assumed switch {number}.",
+                superseded_by=number,
+            )
+        return Proposal(after, number, number, number, roster, changes, archive)
 
     def handover_write(
         self,
@@ -1328,14 +1631,36 @@ class Switches:
         prior = self.predecessor(manifest, target)
         if self.read(path) != prior:
             raise SwitchError("candidate conflicts with the frozen prior handover")
+        changes = self.render_handover(
+            manifest,
+            target,
+            prior,
+            inputs["body_file"],
+            inputs.get("filing_plan", b"[]"),
+            confirmed_at,
+            inactive,
+        )
+        return Proposal(
+            seat, seat.number, control.current, control.high_water, self.frozen(manifest), changes
+        )
+
+    def render_handover(
+        self,
+        manifest: Manifest,
+        target: str,
+        prior: bytes | None,
+        body: bytes,
+        plan: bytes,
+        confirmed_at: str | None,
+        inactive: dict[str, str] | None,
+    ) -> list[Change]:
         new_header = Header(
             manifest.number, target, manifest.outgoing, manifest.incoming, confirmed_at
         )
-        body = inputs["body_file"]
         body.decode("utf-8")
         if not body.strip():
             raise SwitchError("handover body must not be empty")
-        planned = _plan(inputs.get("filing_plan", b"[]"), manifest.roots, {new_header.tag})
+        planned = _plan(plan, manifest.roots, {new_header.tag})
         orig_digest = None
         orig_length = 0
         legacy: set[str] = set()
@@ -1365,10 +1690,10 @@ class Switches:
         release = Release(
             _sha(rendered), _sha(body), planned, legacy, inactive, orig_digest, orig_length
         )
-        changes = [Change(path, prior, rendered), Change(record_name, None, release.wire())]
-        return Proposal(
-            seat, seat.number, control.current, control.high_water, self.frozen(manifest), changes
-        )
+        return [
+            Change(f"handover/{target}.md", prior, rendered),
+            Change(f"switches/{manifest.number}/releases/{target}.json", None, release.wire()),
+        ]
 
     def ready_or_take_over(
         self,
@@ -1424,18 +1749,7 @@ class Switches:
         # Registry inactivity is a pre-takeover guard. After ownership is recorded,
         # the original outgoing session's registry activity cannot invalidate a receipt.
         name = f"handover/{actor.seat}.md"
-        raw = self.require(name)
-        header = Header.parse(raw)
-        if (header.number, header.seat, header.outgoing, header.incoming) != (
-            seat.number,
-            actor.seat,
-            manifest.outgoing,
-            manifest.incoming,
-        ):
-            raise SwitchError("handover is not addressed to this seat and committed switch")
-        release = Release.parse(self.require(f"switches/{seat.number}/releases/{actor.seat}.json"))
-        if release.digest != _sha(raw) or release.body_digest != _sha(raw.partition(b"\n")[2]):
-            raise SwitchError("handover content digest mismatch")
+        raw, release = self.release_record(manifest, actor.seat, check_activity=False)
         evidence = _receipt(
             inputs.get("receipt_file"),
             manifest,
@@ -1466,7 +1780,7 @@ class Switches:
         if not reason:
             raise SwitchError("abort requires a nonempty reason")
         roster = self.frozen(manifest)
-        files = {"seat": seat.raw, "roster": roster, "reason.txt": (reason + "\n").encode()}
+        files: dict[str, bytes] = {}
         changes: list[Change] = []
         absent = []
         preserved = []
@@ -1497,21 +1811,7 @@ class Switches:
                     continue
                 Release.parse(record)
             changes.append(Change(relative, current, prior))
-        files["manifest.json"] = _wire(
-            {
-                "switch": seat.number,
-                "actor": actor.address,
-                "seat": actor.seat,
-                "at": _stamp(),
-                "absent_handovers": absent,
-                "preserved_handovers": sorted(preserved),
-                "sha256": {name: _sha(data) for name, data in files.items()},
-            }
-        )
-        index = 1
-        while self.path(f"archive/switch-{seat.number}-abort-{index}").exists():
-            index += 1
-        archive = Archive(f"archive/switch-{seat.number}-abort-{index}", files)
+        archive = self.archive_switch(actor, seat, roster, files, absent, preserved, reason)
         return Proposal(
             manifest.previous_seat,
             seat.number,
@@ -1521,6 +1821,41 @@ class Switches:
             changes,
             archive,
         )
+
+    def archive_switch(
+        self,
+        actor: Actor,
+        seat: Seat,
+        roster: bytes,
+        handovers: dict[str, bytes],
+        absent: list[str],
+        preserved: list[str],
+        reason: str,
+        *,
+        superseded_by: int | None = None,
+    ) -> Archive:
+        files = {
+            **handovers,
+            "seat": seat.raw,
+            "roster": roster,
+            "reason.txt": (reason + "\n").encode(),
+        }
+        evidence = {
+            "switch": seat.number,
+            "actor": actor.address,
+            "seat": actor.seat,
+            "at": _stamp(),
+            "absent_handovers": sorted(absent),
+            "preserved_handovers": sorted(preserved),
+            "sha256": {name: _sha(data) for name, data in files.items()},
+        }
+        if superseded_by is not None:
+            evidence["superseded_by"] = superseded_by
+        files["manifest.json"] = _wire(evidence)
+        index = 1
+        while self.path(f"archive/switch-{seat.number}-abort-{index}").exists():
+            index += 1
+        return Archive(f"archive/switch-{seat.number}-abort-{index}", files)
 
     def replace_coordinator(
         self,
@@ -1560,6 +1895,8 @@ class Switches:
         action: str = args.action
         if action == "release":
             return self.start(args, actor, seat, control)
+        if action == "assume":
+            return self.assume(args, actor, seat, control, inputs["body_file"])
         if args.switch != seat.number:
             raise SwitchError(f"switch number does not match current switch {seat.number}")
         if action == "receive":
@@ -1674,6 +2011,7 @@ class Switches:
             {key: item.repo for key, item in _roster(pending.roster, resolve=True).items()},
             unique=False,
         )
+        record_agent_activity(self.macp, actor.address)
         if self.veto(pending.number, identity) is not None:
             self.cancel_vetoed(pending, actor, None)
             return "cancelled"
@@ -1874,7 +2212,16 @@ def _revision_argument(value: str) -> int:
     return int(value)
 
 
-MUTATIONS = {"release", "write", "ready", "take-over", "receive", "abort", "replace-coordinator"}
+MUTATIONS = {
+    "release",
+    "assume",
+    "write",
+    "ready",
+    "take-over",
+    "receive",
+    "abort",
+    "replace-coordinator",
+}
 
 
 def add_commands(commands: argparse._SubParsersAction[ParserT]) -> None:
@@ -1903,6 +2250,11 @@ def add_commands(commands: argparse._SubParsersAction[ParserT]) -> None:
     release = mutation(seat, "release", number=False)
     release.add_argument("--to", choices=["claude", "codex"], required=True)
     release.add_argument("--coordinator", type=_seat_argument, required=True)
+    assume = mutation(seat, "assume", number=False)
+    assume.add_argument("--coordinator", type=_seat_argument, required=True)
+    assume.add_argument("--outgoing-stopped-at", required=True)
+    assume.add_argument("--stopped-session", action="append", default=[])
+    assume.add_argument("--body-file", required=True)
     mutation(seat, "ready")
     mutation(seat, "take-over").add_argument("--coordinator", type=_seat_argument, required=True)
     write = mutation(handover, "write")
@@ -1942,9 +2294,8 @@ def who_diagnostic(macp: Macp) -> str | None:
     """Return a read-only diagnosis if guarded state cannot safely be used."""
     manager = Switches(macp)
     try:
-        if manager.pending() is not None:
-            return "Pending switch transaction; read-only until recovery."
-        if manager.read(CONTROL) is None:
+        if manager.read(CONTROL) is None and manager.pending() is None:
+            manager.verify_activity()
             return None  # Preserve readable 1.0/1.1 ownership status.
         status = manager.describe()
         diagnosis = status.get("diagnostic")

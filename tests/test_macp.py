@@ -337,13 +337,12 @@ for args in [
         thread, first = self.open(alpha, beta[0])
         path = self.inbox / thread / first
         self.change_header(path, "Sent", utc(clock() - timedelta(minutes=5) + timedelta(seconds=1)))
-        _, early = self.start_watch(alpha, fast=True)
-        self.assertEqual(self.event_of(early, "no-ack-5", timeout=3)["message"], first)
+        _, events = self.start_watch(alpha, fast=True)
+        self.assertEqual(self.event_of(events, "no-ack-5", timeout=3)["message"], first)
         self.change_header(
             path, "Sent", utc(clock() - timedelta(minutes=30) + timedelta(seconds=1))
         )
-        _, late = self.start_watch(alpha, fast=True)
-        event = self.event_of(late, "missed", timeout=3)
+        event = self.event_of(events, "missed", timeout=3)
         self.assertEqual((event["message"], event["reason"]), (first, "ACK due"))
         self.assertEqual(
             [item.name for item in path.parent.iterdir() if item.suffix == ".md"], [first]
@@ -581,14 +580,14 @@ sys.exit(cli.main())
         alpha, beta = self.users()
         thread, first = self.open(alpha, beta[0])
         message = self.inbox / thread / first
-        self.change_header(message, "MACP", "1.3.0")
+        self.change_header(message, "MACP", "1.4.0")
         self.change_header(message, "Type", "future-command")
         self.change_header(self.registry / "claude-alpha", "macp", "1.10")
         events = self.scan(beta)
         versions = {
             (item["source"], item["actual"]) for item in events if item["event"] == "version"
         }
-        self.assertEqual(versions, {("message", "1.3.0"), ("registry", "1.10")})
+        self.assertEqual(versions, {("message", "1.4.0"), ("registry", "1.10")})
         self.assertFalse(any(item["event"] == "request" for item in events))
         self.change_header(message, "MACP", "2")
         self.assertIn("2", {item.get("actual") for item in self.scan(beta)})
@@ -597,13 +596,16 @@ sys.exit(cli.main())
             self.call("--version").stdout.strip(), f"macp {__version__} (MACP {PROTOCOL_VERSION})"
         )
 
-    def test_12_watch_accepts_11_typed_messages(self):
+    def test_watch_accepts_supported_older_typed_messages(self):
         alpha, beta = self.users()
-        thread, first = self.open(alpha, beta[0])
-        self.change_header(self.inbox / thread / first, "MACP", "1.1")
-        inbound = [event for event in self.scan(beta) if event["event"] == "request"]
-        self.assertEqual([event["message"] for event in inbound], [first])
-        self.ack(beta, thread, first)
+        for protocol in ("1.1", "1.2"):
+            with self.subTest(protocol=protocol):
+                topic = f"compatibility-{protocol.replace('.', '-')}"
+                thread, first = self.open(alpha, beta[0], topic)
+                self.change_header(self.inbox / thread / first, "MACP", protocol)
+                inbound = [event for event in self.scan(beta) if event["event"] == "request"]
+                self.assertEqual([event["message"] for event in inbound], [first])
+                self.ack(beta, thread, first)
 
     def test_bad_headers_are_reported_until_a_reply_references_them(self):
         alpha, beta = self.users()
