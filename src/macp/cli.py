@@ -1,4 +1,4 @@
-"""Read the MACP seat and manage its messages and session registry."""
+"""Manage MACP messages, session registrations, and guarded switches."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from macp import PROTOCOL_VERSION as PROTOCOL
-from macp import __version__
+from macp import __version__, switches
 
 AGENT = r"(?:claude|codex)"
 SEAT = r"[A-Z0-9]{1,8}"
@@ -1354,6 +1354,7 @@ def parser() -> Parser:
     add("clean")
     watch = add("watch")
     watch.add_argument("--minutes", default=60, type=minutes_argument)
+    switches.add_commands(commands)
     return cli
 
 
@@ -1362,7 +1363,6 @@ def main() -> int:
     root = Path(os.environ.get("MACP_HOME", "~/.macp")).expanduser()
     macp = Macp(root)
     commands: dict[str, Callable[[], int | None]] = {
-        "who": lambda: macp.who(args),
         "register": lambda: macp.register(args),
         "sessions": macp.sessions,
         "open": lambda: macp.open(args),
@@ -1375,8 +1375,18 @@ def main() -> int:
         "watch": lambda: macp.watch(args),
     }
     try:
+        if args.command == "who":
+            with switches.shared_lock(macp):
+                diagnostic = switches.who_diagnostic(macp)
+                if diagnostic:
+                    print(diagnostic)
+                else:
+                    macp.who(args)
+            return 0
+        if args.command in {"seat", "handover", "switch"}:
+            return switches.run(macp, args)
         return commands[args.command]() or 0
-    except (Refused, OSError, UnicodeError, ValueError) as error:
+    except (Refused, switches.SwitchError, OSError, UnicodeError, ValueError) as error:
         print(f"macp: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
