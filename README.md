@@ -11,6 +11,8 @@ Both agents can exchange messages and review work. MACP discovers repositories u
 
 [Source repository](https://github.com/textologylabs/macp)
 
+Read the [setup guide](docs/setup.md) to install and configure MACP, and see [common scenarios](docs/common-scenarios.md) for message exchanges, repository handovers, and recovery.
+
 ## Install
 
 MACP requires Python 3.10–3.14 and macOS or Linux. Use Git for repository discovery. The Python package has no third-party runtime dependencies. From a checkout:
