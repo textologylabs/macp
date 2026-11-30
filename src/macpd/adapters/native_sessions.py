@@ -37,14 +37,19 @@ class Candidate:
 
     @property
     def id(self) -> str:
-        value = "\0".join((self.host, self.path, self.session_id))
+        parts: tuple[str, ...] = (self.host, self.path, self.session_id)
+        if self.host == "kiro":
+            parts += (self.workspace,)
+        value = "\0".join(parts)
         return hashlib.sha256(value.encode()).hexdigest()
 
     @property
     def surface(self) -> str:
-        return {"codex": "Codex session transcript", "claude": "Claude Code session transcript"}[
-            self.host
-        ]
+        return {
+            "codex": "Codex session transcript",
+            "claude": "Claude Code session transcript",
+            "kiro": "Kiro CLI conversation store",
+        }[self.host]
 
     def private_record(self) -> dict[str, Any]:
         return asdict(self)
@@ -252,12 +257,7 @@ def discover(home: Path) -> tuple[list[Candidate], list[dict[str, str]]]:
             )[:24]
 
     candidates = []
-    unavailable = [
-        {
-            "host": "kiro",
-            "reason": "Kiro pairing requires a verified exact-session transcript. This preview has no verified Kiro collection surface.",
-        }
-    ]
+    unavailable: list[dict[str, str]] = []
     for host, paths in (("codex", codex_paths()), ("claude", claude_paths())):
         found: dict[str, Candidate | None] = {}
         for path in islice((path for path in paths if path.suffix == ".jsonl"), 48):
@@ -280,6 +280,21 @@ def discover(home: Path) -> tuple[list[Candidate], list[dict[str, str]]]:
                     "reason": "Open a local conversation and send a first message. No readable exact session was found at the default host location.",
                 }
             )
+    from . import kiro_host
+
+    try:
+        kiro_candidates = kiro_host.discover(home)
+    except (OSError, ValueError):
+        kiro_candidates = []
+    if kiro_candidates:
+        candidates.extend(kiro_candidates)
+    else:
+        unavailable.append(
+            {
+                "host": "kiro",
+                "reason": "Sign in to Kiro CLI, open a conversation in the intended workspace, and send a first prompt. No readable exact session was found in the supported local Kiro store.",
+            }
+        )
     return candidates, unavailable
 
 
@@ -293,6 +308,10 @@ def _selected(candidate: Candidate) -> Iterator[tuple[BinaryIO, int]]:
 
 
 def boundary(candidate: Candidate) -> int:
+    if candidate.host == "kiro":
+        from . import kiro_host
+
+        return kiro_host.boundary(candidate)
     with _selected(candidate) as (_, size):
         return size
 
@@ -361,6 +380,10 @@ def _claude_answer(
 
 
 def response(candidate: Candidate, offset: int, prompt: str, marker: str) -> str | None:
+    if candidate.host == "kiro":
+        from . import kiro_host
+
+        return kiro_host.response(candidate, offset, prompt, marker)
     with _selected(candidate) as (file, size):
         if size < offset:
             raise ValueError("The selected transcript was truncated")

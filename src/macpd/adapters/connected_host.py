@@ -95,7 +95,13 @@ def deliver(host: str, session_id: str, project: str | Path, prompt: str) -> Non
         result = subprocess.run(
             _command(host, binary, session_id),
             cwd=workspace,
-            env={"HOME": str(_home()), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
+            env={
+                "HOME": str(_home()),
+                "USER": pwd.getpwuid(os.getuid()).pw_name,
+                "LOGNAME": pwd.getpwuid(os.getuid()).pw_name,
+                "PATH": "/usr/bin:/bin",
+                "LANG": "en_US.UTF-8",
+            },
             input=prompt_bytes,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
