@@ -14,7 +14,7 @@ def test_scoped_codex_identity_survives_rename_and_distinguishes_same_title(tmp_
     home.mkdir()
     install = home / "codex"
     install.touch()
-    result, = discover((PACKAGE,), {"macp.codex": (install,)})
+    (result,) = discover((PACKAGE,), {"macp.codex": (install,)})
     assert result.state == "detected"
     assert result.manifest.host_kind == "codex"
     assert "idle-activation" not in result.manifest.capabilities

@@ -344,7 +344,7 @@ def _codex_answer(rows: Iterator[dict[str, Any]], prompt: str, marker: str) -> s
 
 
 def _claude_answer(
-    rows: Iterator[dict[str, Any]], candidate: Candidate, prompt: str, marker: str
+    rows: Iterator[dict[str, Any]], candidate: Candidate, prompt: str, marker: str | None
 ) -> str | None:
     chain: set[str] = set()
     for row in rows:
@@ -372,17 +372,22 @@ def _claude_answer(
         ):
             chain.add(uid)
             answer = _text(value.get("content"), "text").strip()
-            if value.get("stop_reason") == "end_turn" and (
-                answer == marker or answer.startswith(marker + "\n")
+            if (
+                value.get("stop_reason") == "end_turn"
+                and answer
+                and (marker is None or answer == marker or answer.startswith(marker + "\n"))
             ):
                 return answer
     return None
 
 
-def response(candidate: Candidate, offset: int, prompt: str, marker: str) -> str | None:
+def response(candidate: Candidate, offset: int, prompt: str, marker: str | None) -> str | None:
+    if candidate.host != "claude" and marker is None:
+        raise ValueError("A reply marker is required on this host")
     if candidate.host == "kiro":
         from . import kiro_host
 
+        assert marker is not None
         return kiro_host.response(candidate, offset, prompt, marker)
     with _selected(candidate) as (file, size):
         if size < offset:
@@ -398,7 +403,7 @@ def response(candidate: Candidate, offset: int, prompt: str, marker: str) -> str
         rows = _rows(file, size, start=offset)
         answer = (
             _codex_answer(rows, prompt, marker)
-            if candidate.host == "codex"
+            if candidate.host == "codex" and marker is not None
             else _claude_answer(rows, candidate, prompt, marker)
         )
         return answer if answer and len(answer.encode("utf-8")) <= MAX_REPLY_BYTES else None

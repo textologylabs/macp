@@ -13,11 +13,11 @@ PACKAGE = Path(__file__).resolve().parents[2] / "adapters" / "kiro"
 def test_kiro_detection_and_read_only_steering_repair_then_remove(tmp_path):
     candidate = tmp_path / "bin" / "kiro-cli"
     evidence = {"macp.kiro": (candidate,)}
-    result, = discover((PACKAGE,), evidence)
+    (result,) = discover((PACKAGE,), evidence)
     assert result.state == "available"
     candidate.parent.mkdir()
     candidate.touch()
-    result, = discover((PACKAGE,), evidence)
+    (result,) = discover((PACKAGE,), evidence)
     assert result.state == "detected"
     assert result.manifest.host_kind == "kiro"
     assert result.manifest.capabilities == {"register", "collect", "receipt", "reply"}
@@ -144,7 +144,7 @@ def test_kiro_rejects_ambiguous_or_nonprovider_answers(kiro_store, new_turns):
     home, write = kiro_store
     workspace = home / "selected"
     write(workspace, _SESSION, [])
-    candidate, = kiro_host.discover(home)
+    (candidate,) = kiro_host.discover(home)
     offset = kiro_host.boundary(candidate)
     write(workspace, _SESSION, new_turns)
     assert kiro_host.response(candidate, offset, _PROMPT, _MARKER) is None
@@ -156,7 +156,7 @@ def test_kiro_rejects_mismatched_metadata_and_replaced_store(kiro_store):
     home, write = kiro_store
     selected = home / "selected"
     path = write(selected, _SESSION, [])
-    candidate, = kiro_host.discover(home)
+    (candidate,) = kiro_host.discover(home)
     write(selected, _SESSION, [], embedded_id=_OTHER)
     assert kiro_host.discover(home) == []
     with pytest.raises(ValueError, match="attributed"):
@@ -175,7 +175,7 @@ def test_kiro_home_override_must_be_absolute_private_and_canonical(kiro_store, m
     config = home / ".kiro"
     config.chmod(0o700)
     monkeypatch.setenv("KIRO_HOME", str(config))
-    candidate, = kiro_host.discover(home / "unused")
+    (candidate,) = kiro_host.discover(home / "unused")
     assert candidate.session_id == _SESSION
     config.chmod(0o755)
     assert kiro_host.discover(home) == []

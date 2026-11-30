@@ -34,10 +34,11 @@ def _root(home: Path) -> Path:
     if override is None:
         return home / ".kiro"
     root = Path(override)
+    if not root.is_absolute():
+        raise PermissionError("Unsafe Kiro configuration directory")
     info = root.lstat()
     if (
-        not root.is_absolute()
-        or root.resolve(strict=True) != root
+        root.resolve(strict=True) != root
         or not stat.S_ISDIR(info.st_mode)
         or info.st_uid != os.getuid()
         or info.st_mode & 0o077
@@ -141,7 +142,7 @@ def _completed_replies(conversation: dict[str, Any]) -> dict[str, str]:
         ids = turn.get("message_ids")
         if (
             turn.get("end_reason") == "UserTurnEnd"
-            and "Ok" in _object(turn.get("result"))
+            and set(_object(turn.get("result"))) == {"Ok"}
             and isinstance(ids, list)
             and len(ids) >= 2
             and _session_id(ids[0])
