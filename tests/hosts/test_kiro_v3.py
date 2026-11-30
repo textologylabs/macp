@@ -1,7 +1,7 @@
 import json
-import sqlite3
 from pathlib import Path
 from runpy import run_path
+from uuid import NAMESPACE_OID, uuid5
 
 import pytest
 
@@ -48,50 +48,70 @@ _PROMPT = "Approved pairing challenge: crowd-2f08c1"
 _MARKER = "crowd-2f08c1"
 
 
-def _kiro_turn(prompt, reply, *, message_id="provider-message"):
-    return {
-        "user": {"content": {"Prompt": {"prompt": prompt}}},
-        "assistant": {"Response": {"content": reply, "message_id": message_id}},
-    }
-
-
-def _write_kiro_turns(db_path, workspace, session_id, turns, *, embedded_id=None):
-    value = {"conversation_id": embedded_id or session_id, "history": turns}
-    with sqlite3.connect(db_path) as db:
-        db.execute(
-            """INSERT OR REPLACE INTO conversations_v2
-               (key, conversation_id, value, created_at, updated_at)
-               VALUES (?, ?, ?, 10, 20)""",
-            (str(workspace), session_id, json.dumps(value)),
+def _kiro_turn(index, prompt, answer, *, success=True, provider=True):
+    user_id = str(uuid5(NAMESPACE_OID, f"prompt-{index}"))
+    answer_id = str(uuid5(NAMESPACE_OID, f"reply-{index}"))
+    rows = [
+        {
+            "version": "v1",
+            "kind": kind,
+            "data": {"message_id": ident, "content": [{"kind": "text", "data": text}]},
+        }
+        for kind, ident, text in (
+            ("Prompt", user_id, prompt),
+            ("AssistantMessage" if provider else "ToolResult", answer_id, answer),
         )
+    ]
+    meta = {
+        "end_reason": "UserTurnEnd" if success else "Interrupted",
+        "result": {"Ok": None} if success else {"Err": None},
+        "message_ids": [user_id, answer_id],
+    }
+    return rows, meta
 
 
 @pytest.fixture
-def kiro_store(tmp_path):
+def kiro_store(tmp_path, monkeypatch):
+    monkeypatch.delenv("KIRO_HOME", raising=False)
     home = tmp_path.resolve()
-    path = home / "Library" / "Application Support" / "kiro-cli" / "data.sqlite3"
-    path.parent.mkdir(parents=True)
-    with sqlite3.connect(path) as db:
-        db.execute(
-            """CREATE TABLE conversations_v2 (
-                key TEXT NOT NULL, conversation_id TEXT NOT NULL, value TEXT NOT NULL,
-                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-                PRIMARY KEY (key, conversation_id)
-            )"""
+    store = home / ".kiro" / "sessions" / "cli"
+    store.mkdir(parents=True)
+
+    def write(workspace, session_id, turns, *, embedded_id=None):
+        path = store / f"{session_id}.jsonl"
+        rows = [row for turn, _ in turns for row in turn]
+        path.write_text("".join(f"{json.dumps(row)}\n" for row in rows))
+        path.chmod(0o600)
+        meta = path.with_suffix(".json")
+        meta.write_text(
+            json.dumps(
+                {
+                    "session_id": session_id,
+                    "cwd": str(workspace),
+                    "session_state": {
+                        "version": "v1",
+                        "rts_model_state": {"conversation_id": embedded_id or session_id},
+                        "conversation_metadata": {
+                            "user_turn_metadatas": [header for _, header in turns],
+                        },
+                    },
+                }
+            )
         )
-        db.execute("CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT)")
-    path.chmod(0o600)
-    return home, path
+        meta.chmod(0o600)
+        return path
+
+    return home, write
 
 
 def test_kiro_discovery_and_exact_reply_across_fresh_reads(kiro_store):
     from macpd.adapters import native_sessions
 
-    home, db = kiro_store
+    home, write = kiro_store
     selected, other = home / "selected", home / "other"
-    old_turn = _kiro_turn(_PROMPT, _MARKER)
-    _write_kiro_turns(db, selected, _SESSION, [old_turn])
-    _write_kiro_turns(db, other, _OTHER, [old_turn])
+    old_turn = _kiro_turn(0, _PROMPT, _MARKER)
+    write(selected, _SESSION, [old_turn])
+    write(other, _OTHER, [old_turn])
     candidates, unavailable = native_sessions.discover(home)
     assert "kiro" not in {item["host"] for item in unavailable}
     candidate = next(item for item in candidates if item.session_id == _SESSION)
@@ -100,49 +120,108 @@ def test_kiro_discovery_and_exact_reply_across_fresh_reads(kiro_store):
     assert candidate.title == "Kiro conversation"
 
     offset = native_sessions.boundary(candidate)
-    assert offset == 1
+    assert offset > 0
     assert native_sessions.response(candidate, offset, _PROMPT, _MARKER) is None
-    _write_kiro_turns(db, other, _OTHER, [old_turn, old_turn])
-    _write_kiro_turns(db, selected, _SESSION, [old_turn, _kiro_turn("unrelated", _MARKER)])
+    write(other, _OTHER, [old_turn, _kiro_turn(1, _PROMPT, _MARKER)])
+    write(selected, _SESSION, [old_turn, _kiro_turn(2, "unrelated", _MARKER)])
     assert native_sessions.response(candidate, offset, _PROMPT, _MARKER) is None
-    _write_kiro_turns(db, selected, _SESSION, [old_turn, _kiro_turn(_PROMPT, _MARKER + "\nReady.")])
+    write(selected, _SESSION, [old_turn, _kiro_turn(3, _PROMPT, _MARKER + "\nReady.")])
     assert native_sessions.response(candidate, offset, _PROMPT, _MARKER) == _MARKER + "\nReady."
 
 
 @pytest.mark.parametrize(
     "new_turns",
     [
-        [_kiro_turn(_PROMPT, _MARKER, message_id=None)],
-        [_kiro_turn(_PROMPT, _MARKER + "-incorrect")],
-        [_kiro_turn(_PROMPT, _MARKER), _kiro_turn(_PROMPT, _MARKER)],
-        [{"user": {"content": {"Prompt": {"prompt": _PROMPT}}}, "assistant": {"ToolUse": {}}}],
+        [_kiro_turn(1, _PROMPT, _MARKER, success=False)],
+        [_kiro_turn(1, _PROMPT, _MARKER, provider=False)],
+        [_kiro_turn(1, _PROMPT, _MARKER + "-incorrect")],
+        [_kiro_turn(1, _PROMPT, _MARKER), _kiro_turn(2, _PROMPT, _MARKER)],
     ],
 )
 def test_kiro_rejects_ambiguous_or_nonprovider_answers(kiro_store, new_turns):
     from macpd.adapters import kiro_host
 
-    home, db = kiro_store
+    home, write = kiro_store
     workspace = home / "selected"
-    _write_kiro_turns(db, workspace, _SESSION, [])
+    write(workspace, _SESSION, [])
     candidate, = kiro_host.discover(home)
     offset = kiro_host.boundary(candidate)
-    _write_kiro_turns(db, workspace, _SESSION, new_turns)
+    write(workspace, _SESSION, new_turns)
     assert kiro_host.response(candidate, offset, _PROMPT, _MARKER) is None
 
 
-def test_kiro_rejects_mismatched_duplicate_and_replaced_store(kiro_store):
+def test_kiro_rejects_mismatched_metadata_and_replaced_store(kiro_store):
     from macpd.adapters import kiro_host
 
-    home, db = kiro_store
+    home, write = kiro_store
     selected = home / "selected"
-    _write_kiro_turns(db, selected, _SESSION, [])
+    path = write(selected, _SESSION, [])
     candidate, = kiro_host.discover(home)
-    _write_kiro_turns(db, home / "other", _SESSION, [])
+    write(selected, _SESSION, [], embedded_id=_OTHER)
     assert kiro_host.discover(home) == []
-    _write_kiro_turns(db, selected, _SESSION, [], embedded_id=_OTHER)
     with pytest.raises(ValueError, match="attributed"):
         kiro_host.boundary(candidate)
-    db.rename(db.with_suffix(".old"))
-    db.touch(mode=0o600)
+    path.rename(path.with_suffix(".old"))
+    write(selected, _SESSION, [])
     with pytest.raises(PermissionError, match="replaced"):
         kiro_host.boundary(candidate)
+
+
+def test_kiro_home_override_must_be_absolute_private_and_canonical(kiro_store, monkeypatch):
+    from macpd.adapters import kiro_host
+
+    home, write = kiro_store
+    write(home / "selected", _SESSION, [])
+    config = home / ".kiro"
+    config.chmod(0o700)
+    monkeypatch.setenv("KIRO_HOME", str(config))
+    candidate, = kiro_host.discover(home / "unused")
+    assert candidate.session_id == _SESSION
+    config.chmod(0o755)
+    assert kiro_host.discover(home) == []
+    config.chmod(0o700)
+    alias = home / "alias"
+    alias.symlink_to(config, target_is_directory=True)
+    monkeypatch.setenv("KIRO_HOME", str(alias))
+    assert kiro_host.discover(home) == []
+    monkeypatch.setenv("KIRO_HOME", ".kiro")
+    assert kiro_host.discover(home) == []
+
+
+def test_kiro_stream_attests_only_exact_plain_text_completion():
+    from macpd.adapters.kiro_host import stream_response
+
+    events = [
+        {"type": "runStarted", "data": {"engine": "v2", "payloadSchema": "acp"}},
+        {
+            "type": "sessionUpdate",
+            "data": {
+                "sessionId": _SESSION,
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": _MARKER},
+                },
+            },
+        },
+        {
+            "type": "runFinished",
+            "data": {
+                "sessionId": _SESSION,
+                "status": "success",
+                "stopReason": "end_turn",
+                "finalTextTruncated": False,
+                "finalText": _MARKER,
+            },
+        },
+    ]
+
+    def encode():
+        return "\n".join(map(json.dumps, events)).encode()
+
+    assert stream_response(encode(), _SESSION) == _MARKER
+    assert stream_response(encode(), _OTHER) is None
+    events[-1]["data"]["finalTextTruncated"] = True
+    assert stream_response(encode(), _SESSION) is None
+    events[-1]["data"]["finalTextTruncated"] = False
+    events[1]["data"]["update"]["content"]["text"] = "mismatch"
+    assert stream_response(encode(), _SESSION) is None
