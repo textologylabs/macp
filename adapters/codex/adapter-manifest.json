@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 1,
+  "id": "macp.codex",
+  "version": "0.1.0",
+  "hostKind": "codex",
+  "wire": [{"major": 3, "minMinor": 0, "maxMinor": 0}],
+  "entrypoint": "adapter.py",
+  "capabilities": ["register", "collect", "receipt", "reply"]
+}

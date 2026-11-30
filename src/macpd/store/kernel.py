@@ -883,6 +883,66 @@ class Store:
                     identifier(endpoint),
                 )
 
+    def ensure_direct_endpoint(self, endpoint: str, conversation: str, topic: str) -> str:
+        """Provision a credential that can only participate in this private direct."""
+        endpoint, conversation, topic = map(identifier, (endpoint, conversation, topic))
+        human = self.workspace.human.endpoint_id
+        existing = self.row(
+            """SELECT e.kind, e.scope, c.kind AS conversation_kind, c.state, t.id AS topic
+               FROM endpoints AS e
+               LEFT JOIN conversations AS c ON c.id = e.scope
+               LEFT JOIN topics AS t ON t.conversation = c.id AND t.id = ?
+               WHERE e.id = ?""",
+            topic,
+            endpoint,
+        )
+        if existing is None:
+            with self.write():
+                self.run(
+                    "INSERT INTO endpoints VALUES (?, 'agent', 0, 0, ?)", endpoint, conversation
+                )
+                self.run("INSERT INTO credential_grants VALUES (?, 0, NULL)", endpoint)
+                self.run(
+                    "INSERT INTO conversations(id, kind, name) VALUES (?, 'direct', ?)",
+                    conversation,
+                    conversation,
+                )
+                self.run("INSERT INTO topics(id, conversation) VALUES (?, ?)", topic, conversation)
+                for participant in (human, endpoint):
+                    self.run(
+                        "INSERT INTO membership VALUES (?, ?, 1, 1, 1, 0)",
+                        conversation,
+                        participant,
+                    )
+        elif (
+            existing["kind"] != "agent"
+            or existing["scope"] != conversation
+            or existing["conversation_kind"] != "direct"
+            or existing["topic"] != topic
+            or existing["state"] != "open"
+            or any(
+                self.member(participant, conversation) is None for participant in (human, endpoint)
+            )
+        ):
+            raise missing()
+        token = load_credentials(self.workspace.path).get(endpoint)
+        grant = self.row("SELECT verifier FROM credential_grants WHERE endpoint = ?", endpoint)
+        assert grant is not None
+        if token is not None and hmac.compare_digest(verifier(token), grant["verifier"] or ""):
+            return token
+        replacement = self.rotate(endpoint, revoke=False)
+        assert replacement is not None
+        return replacement
+
+    def disconnect_direct_endpoint(self, endpoint: str, conversation: str) -> None:
+        """Fence the scoped endpoint and both members' access to this direct."""
+        owner = self.row("SELECT kind, scope FROM endpoints WHERE id = ?", endpoint)
+        if owner is None or owner["kind"] != "agent" or owner["scope"] != conversation:
+            raise missing()
+        with self.write():
+            self.run("UPDATE membership SET active = 0 WHERE conversation = ?", conversation)
+        self.rotate(endpoint, revoke=True)
+
 
 def _gap() -> WireError:
     return WireError(409, "receipt_gap", "An outstanding delivery has not been collected.")

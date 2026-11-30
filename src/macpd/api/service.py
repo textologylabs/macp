@@ -484,6 +484,14 @@ class Service:
         with self._store.condition:
             self._store.add_direct(conversation_id, topic_id, participants)
 
+    def ensure_direct_endpoint(self, endpoint_id: str, conversation_id: str, topic_id: str) -> str:
+        with self._store.condition:
+            return self._store.ensure_direct_endpoint(endpoint_id, conversation_id, topic_id)
+
+    def disconnect_direct_endpoint(self, endpoint_id: str, conversation_id: str) -> None:
+        with self._store.condition:
+            self._store.disconnect_direct_endpoint(endpoint_id, conversation_id)
+
 
 def _remove_socket_directory(path: Path) -> None:
     # Remove only the owned directory if empty. Preserve any unexpected entry.

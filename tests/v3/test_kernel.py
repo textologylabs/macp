@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import pytest
 
@@ -951,3 +952,50 @@ def test_invalid_wire_offers_and_payloads_do_not_mutate_workspace(workspace):
         error(human.call("GET", history(workspace) + "?limit=101"), 400, "invalid_request")
         assert human.call("GET", history(workspace))[1]["messages"] == []
         assert human.call("POST", "/v3/messages", post(workspace, expectedVersion=1.0))[0] == 201
+
+
+def test_native_endpoint_only_accesses_its_own_direct_and_disconnect_fences_it(workspace):
+    endpoint, conversation, topic = "native-agent", "native-direct", "native-topic"
+    dest = {"kind": "direct", "conversationId": conversation, "topicId": topic}
+    route = f"/v3/conversations/direct/{conversation}/topics/{topic}/messages"
+    with start_service(workspace) as service:
+        secret = service.ensure_direct_endpoint(endpoint, conversation, topic)
+        assert service.ensure_direct_endpoint(endpoint, conversation, topic) == secret
+        with closing(client(service, workspace.human)) as human:
+            human.negotiate()
+            status, original = human.call(
+                "POST",
+                "/v3/messages",
+                {**post(workspace, "native-ask"), "destination": dest, "mentions": []},
+            )
+            assert status == 201
+    with start_service(bootstrap_workspace(workspace.path)) as service:
+        assert service.ensure_direct_endpoint(endpoint, conversation, topic) == secret
+        with (
+            closing(Client(service.socket_path, secret)) as agent,
+            closing(client(service, workspace.human)) as human,
+        ):
+            assert agent.negotiate()["endpointId"] == endpoint
+            human.negotiate()
+            error(agent.call("GET", history(workspace)), 404, "not_found")
+            status, _ = agent.call(
+                "POST",
+                "/v3/messages",
+                {
+                    **post(workspace, "native-answer"),
+                    "destination": dest,
+                    "mentions": [],
+                    "intent": "send",
+                    "replyTo": original["messageId"],
+                },
+            )
+            assert status == 201
+            status, page = human.call("GET", route)
+            assert status == 200
+            assert [row["senderEndpointId"] for row in page["messages"]] == [
+                workspace.human.endpoint_id,
+                endpoint,
+            ]
+            service.disconnect_direct_endpoint(endpoint, conversation)
+            error(agent.call("GET", route), 401, "unauthorized")
+            error(human.call("GET", route), 404, "not_found")
