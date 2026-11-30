@@ -3,7 +3,7 @@
 from macpd.receipts import HOLD_SCHEMA
 from macpd.rooms.schema import COORDINATION_SCHEMA
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = (
     """
@@ -83,6 +83,5 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 """
     + COORDINATION_SCHEMA
+    + HOLD_SCHEMA
 )
-
-SCHEMA += HOLD_SCHEMA

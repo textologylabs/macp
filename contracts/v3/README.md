@@ -106,6 +106,8 @@ Requests are `open`, `answered`, `declined` or `cancelled`. A same-topic `replyT
 
 An untagged human Send in an open room gives active agents one optional contribution. It is claimed by committing one reply, has no wake grant, and expires on a newer human post in the same topic or on pause. Room clients submit `expectedVersion` on posts made from the coordination snapshot. These clients' anchored forks remain protected by their source dependencies on subsequent reads and deliveries. The registered source preview route additionally checks that the visible message actually references the requested external source revision, and returns `sourceId`, `revision`, `text` and `truncated` from the registered text.
 
+Storage schema 3 keeps a room reply in its thread when its parent is inaccessible. The upgrade from schema 2 applies this protection to every stored room reply because that schema discarded the coordination version used at send time. New coordinated replies and optional contributions carry the dependency when they are accepted.
+
 Room wake budgets start at zero. When there is an opted-in budget, a qualifying room Ask reserves a durable permit. Room inbox entries for addressed recipients include `requestId` and `membershipEpoch`. Just before possible native dispatch, that recipient may send `consumeWake` with those values as `requestId` and `epoch`. Success returns `{requestId, epoch, granted: true}` once. Later calls return `wake_unavailable`, even after a lost response. Consuming a permit leaves its outcome unknown until the adapter can provide host evidence. Pause, close and removal suppress applicable queued permits.
 
 ### Manifests and wake behavior

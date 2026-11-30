@@ -6,6 +6,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 
+import pytest
 from test_kernel import Client, client, error, history, inbox, post
 from test_kernel import workspace as workspace
 
@@ -553,7 +554,10 @@ def test_management_authority_does_not_cross_rooms(workspace):
 
 
 def test_v1_upgrade_backfills_existing_requests_without_resending(workspace):
-    asked = post(workspace, key="v1-request")
+    asked = {
+        **post(workspace, key="v1-request"),
+        "mentions": [agent.endpoint_id for agent in workspace.agents],
+    }
     with start_service(workspace) as service, closing(client(service, workspace.human)) as human:
         human.negotiate()
         status, receipt = human.call("POST", "/v3/messages", asked)
@@ -561,6 +565,7 @@ def test_v1_upgrade_backfills_existing_requests_without_resending(workspace):
     with closing(sqlite3.connect(workspace.path / "messages.db")) as db:
         # Simulate the earlier schema after a committed M2 request.
         for table in (
+            "action_holds",
             "room_wakes",
             "optional_slots",
             "room_fork_sources",
@@ -580,12 +585,149 @@ def test_v1_upgrade_backfills_existing_requests_without_resending(workspace):
         human.negotiate()
         assert human.call("POST", "/v3/messages", asked) == (200, receipt)
         status, ledger = human.call("GET", "/v3/requests")
-        assert status == 200 and len(ledger["requests"]) == 1
-        assert ledger["requests"][0]["messageId"] == receipt["messageId"]
-        assert ledger["requests"][0]["state"] == "open"
+        assert status == 200 and len(ledger["requests"]) == 2
+        ids = {
+            request["recipientEndpointId"]: request["requestId"] for request in ledger["requests"]
+        }
+        assert len(set(ids.values())) == 2
+        assert all(
+            request["messageId"] == receipt["messageId"] and request["state"] == "open"
+            for request in ledger["requests"]
+        )
+        hold_route = f"/v3/action-holds/{workspace.human.endpoint_id}/migrated-hold"
+        hold = dict(
+            messageId=receipt["messageId"],
+            revision=1,
+            viewerEndpointId=workspace.agents[0].endpoint_id,
+            condition="seen",
+        )
+        assert human.call("POST", hold_route, hold)[1]["state"] == "pending"
+        assert (
+            human.call("GET", f"/v3/action-holds?messageId={receipt['messageId']}")[1]["holds"][0][
+                "actionId"
+            ]
+            == "migrated-hold"
+        )
+
         assert (
             roster(human.call("GET", coordination(workspace))[1], workspace.human.endpoint_id)[
                 "epoch"
             ]
             == 1
+        )
+    with closing(sqlite3.connect(workspace.path / "messages.db")) as db:
+        # Re-enter the v1 migration with data already backfilled, as a stale opener can do.
+        db.execute("PRAGMA user_version = 1")
+        db.commit()
+    with start_service(workspace) as service, closing(client(service, workspace.human)) as human:
+        human.negotiate()
+        status, ledger = human.call("GET", "/v3/requests")
+        assert status == 200
+        assert {
+            request["recipientEndpointId"]: request["requestId"] for request in ledger["requests"]
+        } == ids
+        assert human.call("GET", hold_route)[1]["state"] == "pending"
+
+
+@pytest.mark.parametrize("upgrade", [False, True], ids=["live", "schema-2"])
+@pytest.mark.parametrize("branch", ["directed", "optional", "ordinary"])
+def test_answer_and_descendants_require_parent_access_in_current_epoch(workspace, upgrade, branch):
+    scoped_id = "native-answer-observer"
+    with start_service(workspace) as service, ExitStack() as stack:
+        human, author = [
+            stack.enter_context(closing(client(service, endpoint)))
+            for endpoint in (workspace.human, workspace.agents[0])
+        ]
+        token = service.ensure_direct_endpoint(scoped_id, "observer-dm", "observer-private-topic")
+        service.add_consumer(scoped_id, "observer-consumer", scope="observer-dm")
+        scoped = stack.enter_context(closing(Client(service.socket_path, token)))
+        for peer in (human, author, scoped):
+            peer.negotiate()
+        assert command(human, workspace, "invite", endpointId=scoped_id, brief="Observe")[0] == 200
+        intent, mentions = {
+            "directed": ("ask", [workspace.agents[0].endpoint_id, scoped_id]),
+            "optional": ("send", []),
+            "ordinary": ("send", [scoped_id]),
+        }[branch]
+        status, question = send(
+            human,
+            workspace,
+            "prior-epoch-question",
+            version=2,
+            intent=intent,
+            mentions=mentions,
+        )
+        assert status == 201
+        parent = question["messageId"]
+        assert scoped.call("GET", f"/v3/messages/{parent}")[0] == 200
+        assert command(human, workspace, "remove", version=2, endpointId=scoped_id)[0] == 200
+        assert (
+            command(
+                human,
+                workspace,
+                "invite",
+                version=3,
+                key="reinvite-observer",
+                endpointId=scoped_id,
+                brief="Observe current questions",
+            )[0]
+            == 200
+        )
+        authority = {} if branch == "optional" else {"expectedVersion": 4}
+        contribution = {
+            **post(workspace, key="prior-epoch-answer", replyTo=parent, **authority),
+            "intent": "send",
+            "mentions": [],
+            "body": {"text": "An answer that reveals the earlier question"},
+        }
+        status, reply = author.call("POST", "/v3/messages", contribution)
+        assert status == 201
+        answer = reply["messageId"]
+        # A legacy write of the next reply must inherit the existing protection.
+        followup = {
+            **post(workspace, key="continuation", replyTo=answer),
+            "intent": "send",
+            "mentions": [],
+        }
+        status, newest = human.call("POST", "/v3/messages", followup)
+        assert status == 201
+        descendant = newest["messageId"]
+        status, public = send(
+            human,
+            workspace,
+            "new-epoch-root",
+            version=4,
+            intent="ask",
+            mentions=[scoped_id],
+            text="A current question",
+        )
+        assert status == 201
+        public_id = public["messageId"]
+
+    if upgrade:
+        with closing(sqlite3.connect(workspace.path / "messages.db")) as db:
+            db.execute("DELETE FROM room_fork_sources")
+            db.execute("DROP TABLE action_holds")
+            db.execute("PRAGMA user_version = 2")
+            db.commit()
+
+    with start_service(workspace) as service, ExitStack() as stack:
+        human = stack.enter_context(closing(client(service, workspace.human)))
+        human.negotiate()
+        scoped = stack.enter_context(closing(Client(service.socket_path, token)))
+        scoped.negotiate()
+        assert human.call("GET", f"/v3/messages/{answer}")[1]["replyTo"] == parent
+        assert human.call("GET", f"/v3/messages/{descendant}")[1]["replyTo"] == answer
+        for message in (parent, answer, descendant):
+            error(scoped.call("GET", f"/v3/messages/{message}"), 404, "not_found")
+        page = scoped.call("GET", history(workspace))[1]
+        assert [message["messageId"] for message in page["messages"]] == [public_id]
+        mailbox = scoped.call("GET", "/v3/inbox?consumerId=observer-consumer&after=0")[1]
+        assert [entry["message"]["messageId"] for entry in mailbox["entries"]] == [public_id]
+        assert scoped.call("GET", f"/v3/action-holds?messageId={public_id}") == (200, {"holds": []})
+        assert (
+            scoped.call(
+                "GET", "/v3/conversations/direct/observer-dm/topics/observer-private-topic/messages"
+            )[0]
+            == 200
         )

@@ -202,6 +202,8 @@ class _Connection(socketserver.StreamRequestHandler):
     def handle(self) -> None:
         while True:
             request_id = uuid4().hex
+            request: _Request | None = None
+            raw: bytes | None = None
             close = False
             try:
                 request = _request(self.rfile)
@@ -284,16 +286,16 @@ class _Connection(socketserver.StreamRequestHandler):
                 )
                 return
             except WireError as error:
-                # Errors raised before draining a body make this connection
-                # unsafe for another request.
-                if "request" not in locals() or "raw" not in locals():
+                if raw is None:
                     close = True
+                    if error.status == 401 and request is not None:
+                        # Drain only the framed, size-checked body. Closing while the
+                        # client is still sending it can hide the 401 behind a broken pipe.
+                        try:
+                            self.rfile.read(request.size)
+                        except OSError:
+                            return
                 self.error(error, request_id, close)
-            finally:
-                if "request" in locals():
-                    del request
-                if "raw" in locals():
-                    del raw
             if close:
                 return
 

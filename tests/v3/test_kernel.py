@@ -9,12 +9,14 @@ import socket
 import sqlite3
 import stat
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
 
 from macpd.api import DropResponse, bootstrap_workspace, start_service
+from macpd.store.kernel import Store
 
 _OFFER = {
     "supported": [{"major": 3, "minMinor": 0, "maxMinor": 0}],
@@ -141,6 +143,39 @@ def test_private_storage_and_connection_bound_negotiation(workspace):
         human.close()
         error(human.call("GET", history(workspace)), 401, "unauthorized")
     assert not service.socket_path.exists()
+
+
+def test_unauthorized_post_drains_a_split_request_before_closing(workspace, monkeypatch):
+    checking = threading.Event()
+    authenticate = Store.authenticate
+
+    def observe(store, token):
+        if token == "revoked-test-credential":
+            checking.set()
+        return authenticate(store, token)
+
+    monkeypatch.setattr(Store, "authenticate", observe)
+    raw = json.dumps(_OFFER).encode()
+    headers = (
+        "POST /v3/sessions HTTP/1.1\r\n"
+        "Host: macpd-local\r\n"
+        "Authorization: Bearer revoked-test-credential\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(raw)}\r\n\r\n"
+    ).encode()
+    with start_service(workspace) as service, closing(socket.socket(socket.AF_UNIX)) as peer:
+        peer.connect(str(service.socket_path))
+        peer.sendall(headers)
+        assert checking.wait(2)
+        peer.settimeout(0.25)
+        with pytest.raises(TimeoutError):
+            peer.recv(1)
+        peer.settimeout(2)
+        peer.sendall(raw)
+        with closing(http.client.HTTPResponse(peer)) as response:
+            response.begin()
+            error((response.status, json.loads(response.read())), 401, "unauthorized")
+            assert response.getheader("Connection") == "close"
 
 
 def test_commit_before_lost_response_and_restart(workspace):

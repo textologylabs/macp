@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from runpy import run_path
@@ -127,6 +128,13 @@ def test_kiro_discovery_and_exact_reply_across_fresh_reads(kiro_store):
     assert native_sessions.response(candidate, offset, _PROMPT, _MARKER) is None
     write(selected, _SESSION, [old_turn, _kiro_turn(3, _PROMPT, _MARKER + "\nReady.")])
     assert native_sessions.response(candidate, offset, _PROMPT, _MARKER) == _MARKER + "\nReady."
+    exact = hashlib.sha256(_PROMPT.encode()).hexdigest()
+    near = hashlib.sha256((_PROMPT + "\n").encode()).hexdigest()
+    assert (
+        native_sessions.response_by_digest(candidate, offset, exact, _MARKER)
+        == _MARKER + "\nReady."
+    )
+    assert native_sessions.response_by_digest(candidate, offset, near, _MARKER) is None
 
 
 @pytest.mark.parametrize(

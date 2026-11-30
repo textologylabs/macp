@@ -1,11 +1,12 @@
 """Exact identity and same-turn collection using anonymized native record shapes."""
 
+import hashlib
 import json
 from uuid import uuid4
 
 import pytest
 
-from macpd.adapters.native_sessions import boundary, discover, response
+from macpd.adapters.native_sessions import boundary, discover, response, response_by_digest
 
 
 def append(path, *rows):
@@ -131,3 +132,7 @@ def test_claude_ignores_sibling_sidechain_synthetic_and_unrelated_parent(tmp_pat
         claude_event(ident, "assistant", "marker\nreply", parent=attachment["uuid"]),
     )
     assert response(selected, offset, "prompt", "marker") == "marker\nreply"
+    exact = hashlib.sha256(b"prompt").hexdigest()
+    near = hashlib.sha256(b"prompt\n").hexdigest()
+    assert response_by_digest(selected, offset, exact, "marker") == "marker\nreply"
+    assert response_by_digest(selected, offset, near, "marker") is None

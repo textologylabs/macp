@@ -7,7 +7,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from itertools import islice
@@ -328,14 +328,18 @@ def _text(content: Any, block_type: str) -> str:
     )
 
 
-def _codex_answer(rows: Iterator[dict[str, Any]], prompt: str, marker: str) -> str | None:
+def _codex_answer(
+    rows: Iterator[dict[str, Any]],
+    matches: Callable[[str], bool],
+    marker: str,
+) -> str | None:
     authored = False
     for row in rows:
         value = _object(row.get("payload"))
         if row.get("type") != "response_item" or value.get("type") != "message":
             continue
         if value.get("role") == "user":
-            authored = _text(value.get("content"), "input_text") == prompt
+            authored = matches(_text(value.get("content"), "input_text"))
         if authored and value.get("role") == "assistant" and value.get("phase") == "final_answer":
             answer = _text(value.get("content"), "output_text").strip()
             if answer == marker or answer.startswith(marker + "\n"):
@@ -344,7 +348,10 @@ def _codex_answer(rows: Iterator[dict[str, Any]], prompt: str, marker: str) -> s
 
 
 def _claude_answer(
-    rows: Iterator[dict[str, Any]], candidate: Candidate, prompt: str, marker: str | None
+    rows: Iterator[dict[str, Any]],
+    candidate: Candidate,
+    matches: Callable[[str], bool],
+    marker: str | None,
 ) -> str | None:
     chain: set[str] = set()
     for row in rows:
@@ -360,7 +367,7 @@ def _claude_answer(
         parent = row.get("parentUuid")
         follows_prompt = _uuid(parent) and parent in chain
         if row.get("type") == "user" and value.get("role") == "user":
-            chain = {uid} if _text(value.get("content"), "text") == prompt else set()
+            chain = {uid} if matches(_text(value.get("content"), "text")) else set()
         elif row.get("type") == "attachment" and follows_prompt:
             chain.add(uid)
         elif (
@@ -382,13 +389,41 @@ def _claude_answer(
 
 
 def response(candidate: Candidate, offset: int, prompt: str, marker: str | None) -> str | None:
+    return _response(candidate, offset, lambda observed: observed == prompt, marker)
+
+
+def response_by_digest(
+    candidate: Candidate,
+    offset: int,
+    prompt_digest: str,
+    marker: str | None,
+) -> str | None:
+    """Use the same exact-turn evidence without retaining the original prompt text."""
+    if not re.fullmatch(r"[a-f0-9]{64}", prompt_digest):
+        raise ValueError("A SHA-256 prompt digest is required")
+
+    def matches(observed: str) -> bool:
+        try:
+            return hashlib.sha256(observed.encode("utf-8")).hexdigest() == prompt_digest
+        except UnicodeEncodeError:
+            return False
+
+    return _response(candidate, offset, matches, marker)
+
+
+def _response(
+    candidate: Candidate,
+    offset: int,
+    matches: Callable[[str], bool],
+    marker: str | None,
+) -> str | None:
     if candidate.host != "claude" and marker is None:
         raise ValueError("A reply marker is required on this host")
     if candidate.host == "kiro":
         from . import kiro_host
 
         assert marker is not None
-        return kiro_host.response(candidate, offset, prompt, marker)
+        return kiro_host.response_matching(candidate, offset, matches, marker)
     with _selected(candidate) as (file, size):
         if size < offset:
             raise ValueError("The selected transcript was truncated")
@@ -402,8 +437,8 @@ def response(candidate: Candidate, offset: int, prompt: str, marker: str | None)
                 offset += len(file.readline(size - offset))
         rows = _rows(file, size, start=offset)
         answer = (
-            _codex_answer(rows, prompt, marker)
+            _codex_answer(rows, matches, marker)
             if candidate.host == "codex" and marker is not None
-            else _claude_answer(rows, candidate, prompt, marker)
+            else _claude_answer(rows, candidate, matches, marker)
         )
         return answer if answer and len(answer.encode("utf-8")) <= MAX_REPLY_BYTES else None

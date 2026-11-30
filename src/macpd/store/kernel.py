@@ -485,14 +485,16 @@ class Store:
             and anchor["source"]["kind"] == "external"
             and (not room or bool(parent))
         )
+        optional_answer = self.rooms.advance_optional(principal, topic, payload, parent, message_id)
         self.rooms.save_fork(
             message_id,
-            parent.get("messageId"),
+            parent,
             anchor,
             step_sources,
             coordinated=expected is not None or external_fork,
+            protect_parent=room
+            and (expected is not None or request is not None or optional_answer),
         )
-        self.rooms.advance_optional(principal, topic, payload, parent, message_id)
         if request is not None and (not asking or request_action == "redirect"):
             self.rooms.resolve(
                 request, "cancelled" if request_action == "redirect" else "answered", message_id

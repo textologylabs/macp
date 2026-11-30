@@ -705,9 +705,9 @@ class RoomService:
         payload: Object,
         parent: Object,
         message: str,
-    ) -> None:
+    ) -> bool:
         if topic["kind"] != "room":
-            return
+            return False
         if principal.kind == "human":
             self.store.run(
                 "UPDATE optional_slots SET state = 'invalidated' WHERE topic = ? AND state = 'open'",
@@ -738,32 +738,31 @@ class RoomService:
                     message,
                     parent["messageId"],
                 )
+                return True
+        return False
 
     def save_fork(
         self,
         message: str,
-        parent: str | None,
+        parent: Object,
         anchor: Object | None,
         step_sources: tuple[Object, ...],
         *,
         coordinated: bool,
+        protect_parent: bool,
     ) -> None:
+        parent_id = parent.get("messageId")
         inherited = (
-            parent is not None
+            parent_id is not None
             and self.store.row(
                 "SELECT 1 FROM room_fork_sources WHERE message = ?",
-                parent,
+                parent_id,
             )
             is not None
         )
-        if inherited:
-            self.store.run(
-                """INSERT INTO room_fork_sources(message, source_topic, source_id, revision, kind)
-                   SELECT ?, source_topic, source_id, revision, kind FROM room_fork_sources WHERE message = ?""",
-                message,
-                parent,
-            )
         sources = step_sources
+        if parent_id is not None and (protect_parent or inherited):
+            sources += (dict(kind="message", messageId=parent_id, revision=parent["revision"]),)
         if anchor is not None and (coordinated or inherited):
             sources += (anchor["source"],)
         for source in sources:

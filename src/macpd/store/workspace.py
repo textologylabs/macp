@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA
+from macpd.receipts import HOLD_SCHEMA
+from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA, RESPONSE_ACCESS_BACKFILL
 
 from .private import private_directory, private_open, read_private, replace_private, writer_lock
 from .schema import SCHEMA, SCHEMA_VERSION
@@ -79,7 +80,7 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
     database.row_factory = sqlite3.Row
     try:
         version = database.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, SCHEMA_VERSION) and not (
+        if version not in (1, 2, SCHEMA_VERSION) and not (
             version == 0
             and initialize
             and database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
@@ -89,11 +90,16 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
             raise OSError("WAL is unavailable for this workspace")
         database.execute("PRAGMA synchronous=FULL")
         database.execute("PRAGMA foreign_keys=ON")
-        if version == 1:
+        if version in (1, 2):
+            migration = (
+                COORDINATION_SCHEMA + COORDINATION_BACKFILL
+                if version == 1
+                else RESPONSE_ACCESS_BACKFILL
+            )
             database.executescript(
                 "BEGIN IMMEDIATE;\n"
-                + COORDINATION_SCHEMA
-                + COORDINATION_BACKFILL
+                + migration
+                + HOLD_SCHEMA
                 + f"PRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
             )
         return database

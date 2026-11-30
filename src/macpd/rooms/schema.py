@@ -71,12 +71,15 @@ COORDINATION_BACKFILL = """
 INSERT INTO room_membership_epochs(room, endpoint, epoch, joined, left_at)
 SELECT m.conversation, m.endpoint, m.epoch, m.since, CASE WHEN m.active = 0 THEN
     (SELECT COALESCE(MAX(serial), 0) + 1 FROM messages) END
-FROM membership AS m JOIN conversations AS c ON c.id = m.conversation WHERE c.kind = 'room';
+FROM membership AS m JOIN conversations AS c ON c.id = m.conversation WHERE c.kind = 'room'
+ON CONFLICT(room, endpoint, epoch) DO NOTHING;
 INSERT INTO request_details(id, message, recipient, requester_epoch)
 SELECT lower(hex(randomblob(16))), o.message, o.recipient,
        CASE WHEN member.since <= m.serial THEN member.epoch ELSE 0 END
 FROM obligations AS o JOIN messages AS m ON m.id = o.message JOIN topics AS t ON t.id = m.topic
-JOIN membership AS member ON member.conversation = t.conversation AND member.endpoint = m.sender;
+JOIN membership AS member ON member.conversation = t.conversation AND member.endpoint = m.sender
+WHERE NOT EXISTS (SELECT 1 FROM request_details AS existing
+                  WHERE existing.message = o.message AND existing.recipient = o.recipient);
 WITH RECURSIVE external_chain(message, source_topic, source_id, revision) AS (
     SELECT m.id, m.topic, json_extract(m.payload, '$.sourceAnchor.source.sourceId'),
            json_extract(m.payload, '$.sourceAnchor.source.revision')
@@ -88,5 +91,28 @@ WITH RECURSIVE external_chain(message, source_topic, source_id, revision) AS (
     FROM messages AS child JOIN external_chain AS chain ON child.parent = chain.message
 )
 INSERT INTO room_fork_sources(message, source_topic, source_id, revision, kind)
-SELECT message, source_topic, source_id, revision, 'external' FROM external_chain;
+SELECT message, source_topic, source_id, revision, 'external' FROM external_chain WHERE true
+ON CONFLICT(message, source_id, revision, kind) DO NOTHING;
+"""
+
+# Schema 2 stripped expectedVersion from stored posts. Apply parent access to every
+# persisted room reply so a branch cannot become a visible root on a later membership epoch.
+RESPONSE_ACCESS_BACKFILL = """
+WITH RECURSIVE protected_messages(message, parent) AS (
+    SELECT reply.id, reply.parent FROM messages AS reply
+    JOIN topics AS t ON t.id = reply.topic JOIN conversations AS c ON c.id = t.conversation
+    WHERE c.kind = 'room' AND reply.parent IS NOT NULL
+), dependencies(message, source_topic, source_id, revision, kind) AS (
+    SELECT reply.message, parent.topic, parent.id,
+           CAST(json_extract(parent.payload, '$.revision') AS TEXT), 'message'
+    FROM protected_messages AS reply JOIN messages AS parent ON parent.id = reply.parent
+    UNION
+    SELECT reply.message, existing.source_topic, existing.source_id, existing.revision, existing.kind
+    FROM protected_messages AS reply JOIN room_fork_sources AS existing ON existing.message = reply.parent
+    UNION
+    SELECT reply.message, prior.source_topic, prior.source_id, prior.revision, prior.kind
+    FROM protected_messages AS reply JOIN dependencies AS prior ON prior.message = reply.parent
+)
+INSERT OR IGNORE INTO room_fork_sources(message, source_topic, source_id, revision, kind)
+SELECT message, source_topic, source_id, revision, kind FROM dependencies;
 """

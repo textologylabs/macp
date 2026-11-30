@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, TypeGuard
@@ -168,6 +168,15 @@ def _message(row: dict[str, Any]) -> tuple[str, str]:
 
 
 def response(candidate: Candidate, offset: int, prompt: str, marker: str) -> str | None:
+    return response_matching(candidate, offset, lambda observed: observed == prompt, marker)
+
+
+def response_matching(
+    candidate: Candidate,
+    offset: int,
+    matches: Callable[[str], bool],
+    marker: str,
+) -> str | None:
     """Collect a fresh reply linked to the exact prompt by the saved turn metadata."""
     with _selected(candidate) as (file, size, conversation):
         if not 0 <= offset <= size:
@@ -186,7 +195,7 @@ def response(candidate: Candidate, offset: int, prompt: str, marker: str) -> str
             ident, content = _message(row)
             if row.get("kind") == "Prompt":
                 expected = ""
-                if content == prompt:
+                if matches(content):
                     if matched_prompt:
                         return None
                     matched_prompt = True
