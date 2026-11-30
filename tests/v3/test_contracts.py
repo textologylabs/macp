@@ -1,0 +1,30 @@
+"""The normative MACP fixture corpus must have the same verdict on both runtimes."""
+
+import json
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "v3"
+SCHEMAS = {
+    path.stem: json.loads(path.read_text()) for path in (CONTRACTS / "schemas").glob("*.json")
+}
+CASES = json.loads((CONTRACTS / "fixtures.json").read_text())
+
+
+def test_complete_corpus():
+    assert SCHEMAS and CASES
+    assert len({case["name"] for case in CASES}) == len(CASES)
+    assert {case["schema"] for case in CASES} == set(SCHEMAS)
+    for name, schema in SCHEMAS.items():
+        assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+        Draft202012Validator.check_schema(schema)
+        assert {case["valid"] for case in CASES if case["schema"] == name} == {True, False}
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_contract_fixture(case):
+    validator = Draft202012Validator(SCHEMAS[case["schema"]], format_checker=FormatChecker())
+    errors = list(validator.iter_errors(case["value"]))
+    assert (not errors) is case["valid"], [error.message for error in errors]

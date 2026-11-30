@@ -10,3 +10,7 @@ __pycache__/
 htmlcov/
 build/
 dist/
+node_modules/
+.test-build/
+playwright-report/
+test-results/

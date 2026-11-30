@@ -1,0 +1,13 @@
+{
+  "name": "@textologylabs/macp-contracts",
+  "version": "3.0.0-preview.1",
+  "private": true,
+  "description": "MACP local messaging protocol schemas and conformance fixtures",
+  "license": "MIT",
+  "files": [
+    "schemas",
+    "fixtures.json",
+    "LICENSE",
+    "README.md"
+  ]
+}

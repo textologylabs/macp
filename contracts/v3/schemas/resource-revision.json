@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 resource-revision",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "enum": [
+        "room",
+        "topic",
+        "message"
+      ]
+    },
+    "resourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "kind",
+    "resourceId",
+    "revision"
+  ],
+  "additionalProperties": false
+}

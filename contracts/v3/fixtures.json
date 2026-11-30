@@ -1,0 +1,1431 @@
+[
+  {
+    "name": "session-request-offer",
+    "schema": "session-request",
+    "valid": true,
+    "value": {
+      "supported": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "capabilities": [
+        "events",
+        "guided-conversation"
+      ]
+    }
+  },
+  {
+    "name": "session-request-missing-range",
+    "schema": "session-request",
+    "valid": false,
+    "value": {
+      "supported": [],
+      "capabilities": [
+        "events",
+        "guided-conversation"
+      ]
+    }
+  },
+  {
+    "name": "session-request-identity-in-body",
+    "schema": "session-request",
+    "valid": false,
+    "value": {
+      "supported": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "capabilities": [
+        "events",
+        "guided-conversation"
+      ],
+      "endpointId": "forged"
+    }
+  },
+  {
+    "name": "session-response-agreement",
+    "schema": "session-response",
+    "valid": true,
+    "value": {
+      "version": {
+        "major": 3,
+        "minor": 0
+      },
+      "capabilities": [
+        "events"
+      ],
+      "serviceBuild": "3.0.0",
+      "generation": "gen-1",
+      "workspaceId": "d19b95dc-8f90-4446-bcff-27a594394c1c",
+      "endpointId": "endpoint-1",
+      "sessionId": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "consumerIds": [
+        "adapter-1"
+      ]
+    }
+  },
+  {
+    "name": "session-response-wrong-major",
+    "schema": "session-response",
+    "valid": false,
+    "value": {
+      "version": {
+        "major": 4,
+        "minor": 0
+      },
+      "capabilities": [
+        "events"
+      ],
+      "serviceBuild": "3.0.0",
+      "generation": "gen-1",
+      "workspaceId": "d19b95dc-8f90-4446-bcff-27a594394c1c",
+      "endpointId": "endpoint-1",
+      "sessionId": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "consumerIds": [
+        "adapter-1"
+      ]
+    }
+  },
+  {
+    "name": "message-post-plain",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1"
+      ],
+      "idempotencyKey": "send-1"
+    }
+  },
+  {
+    "name": "message-post-guided-start",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "1. Review the plan",
+        "guided": {
+          "kind": "start",
+          "mode": "drill",
+          "answersMessageId": "message-1",
+          "guideEndpointId": "agent-1",
+          "planId": "plan-1",
+          "revision": 1,
+          "source": {
+            "kind": "message",
+            "messageId": "message-1",
+            "revision": 1
+          },
+          "steps": [
+            {
+              "stepId": "step-1",
+              "text": "Review the plan",
+              "anchor": {
+                "source": {
+                  "kind": "message",
+                  "messageId": "message-1",
+                  "revision": 1
+                },
+                "start": 0,
+                "end": 15,
+                "quote": "Plan for today."
+              }
+            }
+          ]
+        }
+      },
+      "replyTo": "message-1",
+      "mentions": [],
+      "idempotencyKey": "send-2"
+    }
+  },
+  {
+    "name": "message-post-direct-send",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "direct",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [],
+      "idempotencyKey": "send-1"
+    }
+  },
+  {
+    "name": "message-post-direct-ask",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "direct",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [],
+      "idempotencyKey": "send-1"
+    }
+  },
+  {
+    "name": "message-post-first-sentence-question",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Which plan?"
+      },
+      "mentions": [
+        "agent-1"
+      ],
+      "idempotencyKey": "send-3",
+      "sourceAnchor": {
+        "source": {
+          "kind": "message",
+          "messageId": "message-1",
+          "revision": 1
+        },
+        "start": 0,
+        "end": 15,
+        "quote": "Plan for today."
+      },
+      "replyTo": "message-1"
+    }
+  },
+  {
+    "name": "message-post-second-sentence-question",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Which risks?"
+      },
+      "mentions": [
+        "agent-1"
+      ],
+      "idempotencyKey": "send-4",
+      "sourceAnchor": {
+        "source": {
+          "kind": "message",
+          "messageId": "message-1",
+          "revision": 1
+        },
+        "start": 16,
+        "end": 29,
+        "quote": "Review risks."
+      },
+      "replyTo": "message-1"
+    }
+  },
+  {
+    "name": "message-post-late-reply-inherits",
+    "schema": "message-post",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "The deployment plan."
+      },
+      "mentions": [],
+      "idempotencyKey": "send-5",
+      "replyTo": "question-1"
+    }
+  },
+  {
+    "name": "message-post-caller-claims-sender",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1"
+      ],
+      "idempotencyKey": "send-1",
+      "senderEndpointId": "agent-1"
+    }
+  },
+  {
+    "name": "message-post-unknown-intent",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "wake",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1"
+      ],
+      "idempotencyKey": "send-1"
+    }
+  },
+  {
+    "name": "message-post-duplicate-mentions",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1",
+        "agent-1"
+      ],
+      "idempotencyKey": "send-1"
+    }
+  },
+  {
+    "name": "message-post-guided-missing-fallback",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "guided": {
+          "kind": "start",
+          "mode": "drill",
+          "answersMessageId": "message-1",
+          "guideEndpointId": "agent-1",
+          "planId": "plan-1",
+          "revision": 1,
+          "source": {
+            "kind": "message",
+            "messageId": "message-1",
+            "revision": 1
+          },
+          "steps": [
+            {
+              "stepId": "step-1",
+              "text": "Review the plan",
+              "anchor": {
+                "source": {
+                  "kind": "message",
+                  "messageId": "message-1",
+                  "revision": 1
+                },
+                "start": 0,
+                "end": 15,
+                "quote": "Plan for today."
+              }
+            }
+          ]
+        }
+      },
+      "replyTo": "message-1",
+      "mentions": [],
+      "idempotencyKey": "send-2"
+    }
+  },
+  {
+    "name": "message-post-drill-unanchored",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "Plan",
+        "guided": {
+          "kind": "start",
+          "mode": "drill",
+          "answersMessageId": "message-1",
+          "guideEndpointId": "agent-1",
+          "planId": "plan-1",
+          "revision": 1,
+          "source": {
+            "kind": "message",
+            "messageId": "message-1",
+            "revision": 1
+          },
+          "steps": [
+            {
+              "stepId": "step-1",
+              "text": "Plan"
+            }
+          ]
+        }
+      },
+      "replyTo": "message-1",
+      "mentions": [],
+      "idempotencyKey": "send-2"
+    }
+  },
+  {
+    "name": "message-post-drill-empty",
+    "schema": "message-post",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "Plan",
+        "guided": {
+          "kind": "start",
+          "mode": "drill",
+          "answersMessageId": "message-1",
+          "guideEndpointId": "agent-1",
+          "planId": "plan-1",
+          "revision": 1,
+          "source": {
+            "kind": "message",
+            "messageId": "message-1",
+            "revision": 1
+          },
+          "steps": []
+        }
+      },
+      "replyTo": "message-1",
+      "mentions": [],
+      "idempotencyKey": "send-2"
+    }
+  },
+  {
+    "name": "message-accepted-commit",
+    "schema": "message-accepted",
+    "valid": true,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "topicPosition": 2,
+      "committedAt": "2026-11-30T12:00:00.000Z"
+    }
+  },
+  {
+    "name": "message-accepted-fake-wake",
+    "schema": "message-accepted",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "topicPosition": 2,
+      "committedAt": "2026-11-30T12:00:00.000Z",
+      "woken": true
+    }
+  },
+  {
+    "name": "message-committed",
+    "schema": "message",
+    "valid": true,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "topicPosition": 2,
+      "committedAt": "2026-11-30T12:00:00.000Z",
+      "senderEndpointId": "human-1",
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "message-late-first-sentence-reply",
+    "schema": "message",
+    "valid": true,
+    "value": {
+      "messageId": "reply-1",
+      "revision": 1,
+      "topicPosition": 5,
+      "committedAt": "2026-11-30T12:00:00.000Z",
+      "senderEndpointId": "agent-1",
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "send",
+      "body": {
+        "text": "The deployment plan."
+      },
+      "mentions": [],
+      "replyTo": "question-1",
+      "sourceAnchor": {
+        "source": {
+          "kind": "message",
+          "messageId": "message-1",
+          "revision": 1
+        },
+        "start": 0,
+        "end": 15,
+        "quote": "Plan for today."
+      }
+    }
+  },
+  {
+    "name": "message-missing-sender",
+    "schema": "message",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "topicPosition": 2,
+      "committedAt": "2026-11-30T12:00:00.000Z",
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "intent": "ask",
+      "body": {
+        "text": "Plan for today. Review risks."
+      },
+      "mentions": [
+        "agent-1"
+      ]
+    }
+  },
+  {
+    "name": "history-page-own-and-peer",
+    "schema": "history-page",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "The deployment plan."
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "history-page-empty",
+    "schema": "history-page",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": []
+    }
+  },
+  {
+    "name": "history-page-consumer-position",
+    "schema": "history-page",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "The deployment plan."
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ],
+      "confirmedThrough": 0
+    }
+  },
+  {
+    "name": "history-page-negative-cursor",
+    "schema": "history-page",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": -1,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "The deployment plan."
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-available",
+    "schema": "inbox-page",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 0,
+      "highWater": 1,
+      "nextAfter": 1,
+      "entries": [
+        {
+          "deliveryId": "delivery-1",
+          "position": 1,
+          "message": {
+            "messageId": "message-1",
+            "revision": 1,
+            "topicPosition": 2,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "human-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "ask",
+            "body": {
+              "text": "Plan for today. Review risks."
+            },
+            "mentions": [
+              "agent-1"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-suppressed",
+    "schema": "inbox-page",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 0,
+      "highWater": 1,
+      "nextAfter": 1,
+      "entries": []
+    }
+  },
+  {
+    "name": "inbox-page-late-first-sentence-reply",
+    "schema": "inbox-page",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 4,
+      "highWater": 5,
+      "nextAfter": 5,
+      "entries": [
+        {
+          "deliveryId": "delivery-5",
+          "position": 5,
+          "message": {
+            "messageId": "reply-1",
+            "revision": 1,
+            "topicPosition": 5,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "agent-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "send",
+            "body": {
+              "text": "The deployment plan."
+            },
+            "mentions": [],
+            "replyTo": "question-1",
+            "sourceAnchor": {
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "start": 0,
+              "end": 15,
+              "quote": "Plan for today."
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-foreign-recipient",
+    "schema": "inbox-page",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 0,
+      "highWater": 1,
+      "nextAfter": 1,
+      "entries": [
+        {
+          "deliveryId": "delivery-1",
+          "position": 1,
+          "message": {
+            "messageId": "message-1",
+            "revision": 1,
+            "topicPosition": 2,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "human-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "ask",
+            "body": {
+              "text": "Plan for today. Review risks."
+            },
+            "mentions": [
+              "agent-1"
+            ]
+          }
+        }
+      ],
+      "recipientEndpointId": "agent-2"
+    }
+  },
+  {
+    "name": "delivery-receipt-request-ack",
+    "schema": "delivery-receipt-request",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "through": 1
+    }
+  },
+  {
+    "name": "delivery-receipt-request-claimed-viewer",
+    "schema": "delivery-receipt-request",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "through": 1,
+      "viewerEndpointId": "agent-2"
+    }
+  },
+  {
+    "name": "delivery-receipt-request-negative-position",
+    "schema": "delivery-receipt-request",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "through": -1
+    }
+  },
+  {
+    "name": "delivery-receipt-committed",
+    "schema": "delivery-receipt",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 1
+    }
+  },
+  {
+    "name": "delivery-receipt-claims-seen",
+    "schema": "delivery-receipt",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 1,
+      "seen": true
+    }
+  },
+  {
+    "name": "seen-receipt-request-seen",
+    "schema": "seen-receipt-request",
+    "valid": true,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "evidence": "agent-turn-consumed"
+    }
+  },
+  {
+    "name": "seen-receipt-request-transport-only",
+    "schema": "seen-receipt-request",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "evidence": "downloaded"
+    }
+  },
+  {
+    "name": "seen-receipt-request-other-viewer",
+    "schema": "seen-receipt-request",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "evidence": "agent-turn-consumed",
+      "viewerEndpointId": "agent-2"
+    }
+  },
+  {
+    "name": "seen-receipt-seen",
+    "schema": "seen-receipt",
+    "valid": true,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "evidence": "agent-turn-consumed",
+      "viewerEndpointId": "agent-1",
+      "recordedAt": "2026-11-30T12:00:00.000Z"
+    }
+  },
+  {
+    "name": "seen-receipt-no-revision",
+    "schema": "seen-receipt",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "evidence": "agent-turn-consumed",
+      "viewerEndpointId": "agent-1",
+      "recordedAt": "2026-11-30T12:00:00.000Z"
+    }
+  },
+  {
+    "name": "seen-receipt-page-seen",
+    "schema": "seen-receipt-page",
+    "valid": true,
+    "value": {
+      "receipts": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "evidence": "agent-turn-consumed",
+          "viewerEndpointId": "agent-1",
+          "recordedAt": "2026-11-30T12:00:00.000Z"
+        }
+      ],
+      "nextAfter": null
+    }
+  },
+  {
+    "name": "seen-receipt-page-invalid-cursor",
+    "schema": "seen-receipt-page",
+    "valid": false,
+    "value": {
+      "receipts": [],
+      "nextAfter": ""
+    }
+  },
+  {
+    "name": "event-hint-mail",
+    "schema": "event-hint",
+    "valid": true,
+    "value": {
+      "kind": "inbox",
+      "consumerId": "adapter-1",
+      "cursor": 11
+    }
+  },
+  {
+    "name": "event-hint-resume-reset",
+    "schema": "event-hint",
+    "valid": true,
+    "value": {
+      "kind": "resync",
+      "consumerId": "adapter-1",
+      "cursor": 11
+    }
+  },
+  {
+    "name": "event-hint-leaks-body",
+    "schema": "event-hint",
+    "valid": false,
+    "value": {
+      "kind": "inbox",
+      "consumerId": "adapter-1",
+      "cursor": 11,
+      "body": "private"
+    }
+  },
+  {
+    "name": "event-hint-wrong-cursor",
+    "schema": "event-hint",
+    "valid": false,
+    "value": {
+      "kind": "inbox",
+      "consumerId": "adapter-1",
+      "cursor": "11"
+    }
+  },
+  {
+    "name": "error-conflict",
+    "schema": "error",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "idempotency_conflict",
+        "message": "Retry key already used",
+        "requestId": "request-1"
+      }
+    }
+  },
+  {
+    "name": "error-upgrade",
+    "schema": "error",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "incompatible_version",
+        "message": "No common version",
+        "requestId": "request-2",
+        "supported": [
+          {
+            "major": 3,
+            "minMinor": 0,
+            "maxMinor": 0
+          }
+        ],
+        "repair": "Upgrade the client"
+      }
+    }
+  },
+  {
+    "name": "error-unknown",
+    "schema": "error",
+    "valid": false,
+    "value": {
+      "error": {
+        "code": "disk_jam",
+        "message": "Failure",
+        "requestId": "request-1"
+      }
+    }
+  },
+  {
+    "name": "error-missing-repair",
+    "schema": "error",
+    "valid": false,
+    "value": {
+      "error": {
+        "code": "incompatible_version",
+        "message": "No common version",
+        "requestId": "request-2",
+        "supported": [
+          {
+            "major": 3,
+            "minMinor": 0,
+            "maxMinor": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "room-existing",
+    "schema": "room",
+    "valid": true,
+    "value": {
+      "roomId": "room-1",
+      "revision": 2,
+      "name": "Planning",
+      "coordinatorEndpointId": "agent-1",
+      "state": "open"
+    }
+  },
+  {
+    "name": "room-no-coordinator",
+    "schema": "room",
+    "valid": false,
+    "value": {
+      "roomId": "room-1",
+      "revision": 2,
+      "name": "Planning",
+      "coordinatorEndpointId": null,
+      "state": "open"
+    }
+  },
+  {
+    "name": "room-patch-rename",
+    "schema": "room-patch",
+    "valid": true,
+    "value": {
+      "expectedVersion": 2,
+      "changes": {
+        "name": "Release planning"
+      }
+    }
+  },
+  {
+    "name": "room-patch-no-op",
+    "schema": "room-patch",
+    "valid": false,
+    "value": {
+      "expectedVersion": 2,
+      "changes": {}
+    }
+  },
+  {
+    "name": "room-patch-blind-write",
+    "schema": "room-patch",
+    "valid": false,
+    "value": {
+      "changes": {
+        "name": "New name"
+      }
+    }
+  },
+  {
+    "name": "resource-revision-changed",
+    "schema": "resource-revision",
+    "valid": true,
+    "value": {
+      "kind": "room",
+      "resourceId": "room-1",
+      "revision": 2
+    }
+  },
+  {
+    "name": "resource-revision-zero-version",
+    "schema": "resource-revision",
+    "valid": false,
+    "value": {
+      "kind": "room",
+      "resourceId": "room-1",
+      "revision": 0
+    }
+  },
+  {
+    "name": "plugin-manifest-offline-action",
+    "schema": "plugin-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 1,
+      "publisher": "sample",
+      "id": "open-questions",
+      "version": "1.0.0",
+      "agentCrowdApi": {
+        "minInclusive": "1.0.0",
+        "maxExclusive": "2.0.0"
+      },
+      "commands": [
+        {
+          "id": "collect",
+          "title": "Collect open questions"
+        }
+      ],
+      "capabilities": [
+        "topic.open-requests",
+        "result.show"
+      ],
+      "entrypoint": "bin/action.wasm",
+      "runtime": "wasm",
+      "targets": [
+        "agent-crowd"
+      ]
+    }
+  },
+  {
+    "name": "plugin-manifest-editor-only",
+    "schema": "plugin-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 1,
+      "publisher": "sample",
+      "id": "open-questions",
+      "version": "1.0.0",
+      "agentCrowdApi": {
+        "minInclusive": "1.0.0",
+        "maxExclusive": "2.0.0"
+      },
+      "commands": [
+        {
+          "id": "collect",
+          "title": "Collect open questions"
+        }
+      ],
+      "capabilities": [
+        "topic.open-requests",
+        "result.show"
+      ],
+      "entrypoint": "bin/action.wasm",
+      "runtime": "wasm",
+      "targets": [
+        "vscode"
+      ]
+    }
+  },
+  {
+    "name": "plugin-manifest-path-traversal",
+    "schema": "plugin-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 1,
+      "publisher": "sample",
+      "id": "open-questions",
+      "version": "1.0.0",
+      "agentCrowdApi": {
+        "minInclusive": "1.0.0",
+        "maxExclusive": "2.0.0"
+      },
+      "commands": [
+        {
+          "id": "collect",
+          "title": "Collect open questions"
+        }
+      ],
+      "capabilities": [
+        "topic.open-requests",
+        "result.show"
+      ],
+      "entrypoint": "bin/../action.wasm",
+      "runtime": "wasm",
+      "targets": [
+        "agent-crowd"
+      ]
+    }
+  },
+  {
+    "name": "adapter-manifest-collector",
+    "schema": "adapter-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 1,
+      "id": "test-adapter",
+      "version": "1.0.0",
+      "hostKind": "test-host",
+      "wire": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "entrypoint": "bin/adapter",
+      "capabilities": [
+        "register",
+        "collect",
+        "receipt",
+        "reply",
+        "subscription"
+      ]
+    }
+  },
+  {
+    "name": "adapter-manifest-missing-receipt",
+    "schema": "adapter-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 1,
+      "id": "test-adapter",
+      "version": "1.0.0",
+      "hostKind": "test-host",
+      "wire": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "entrypoint": "bin/adapter",
+      "capabilities": [
+        "register",
+        "collect",
+        "reply",
+        "subscription"
+      ]
+    }
+  },
+  {
+    "name": "adapter-manifest-credentials",
+    "schema": "adapter-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 1,
+      "id": "test-adapter",
+      "version": "1.0.0",
+      "hostKind": "test-host",
+      "wire": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "entrypoint": "bin/adapter",
+      "capabilities": [
+        "register",
+        "collect",
+        "receipt",
+        "reply",
+        "subscription"
+      ],
+      "token": "example"
+    }
+  },
+  {
+    "name": "lens-anchor-sentence",
+    "schema": "lens-anchor",
+    "valid": true,
+    "value": {
+      "source": {
+        "kind": "message",
+        "messageId": "message-1",
+        "revision": 1
+      },
+      "start": 0,
+      "end": 15,
+      "quote": "Plan for today."
+    }
+  },
+  {
+    "name": "lens-anchor-external",
+    "schema": "lens-anchor",
+    "valid": true,
+    "value": {
+      "source": {
+        "kind": "external",
+        "sourceId": "doc-1",
+        "revision": "rev-1",
+        "locator": "https://example.invalid/guide"
+      },
+      "start": 0,
+      "end": 15,
+      "quote": "Plan for today."
+    }
+  },
+  {
+    "name": "lens-anchor-missing-revision",
+    "schema": "lens-anchor",
+    "valid": false,
+    "value": {
+      "source": {
+        "kind": "message",
+        "messageId": "message-1"
+      },
+      "start": 0,
+      "end": 15,
+      "quote": "Plan for today."
+    }
+  },
+  {
+    "name": "lens-anchor-negative-offset",
+    "schema": "lens-anchor",
+    "valid": false,
+    "value": {
+      "source": {
+        "kind": "message",
+        "messageId": "message-1",
+        "revision": 1
+      },
+      "start": -1,
+      "end": 15,
+      "quote": "Plan for today."
+    }
+  }
+]

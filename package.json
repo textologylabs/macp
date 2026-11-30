@@ -1,0 +1,16 @@
+{
+  "name": "macp-conformance",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test:contracts": "tsc && node --test .test-build/tests/contracts/contracts.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "6.0.3"
+  }
+}
