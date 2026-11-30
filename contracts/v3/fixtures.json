@@ -1427,5 +1427,67 @@
       "end": 15,
       "quote": "Plan for today."
     }
+  },
+  {
+    "name": "consume-wake",
+    "schema": "room-action",
+    "valid": true,
+    "value": {
+      "action": "consumeWake",
+      "requestId": "q1",
+      "epoch": 2
+    }
+  },
+  {
+    "name": "consume-wake-invalid",
+    "schema": "room-action",
+    "valid": false,
+    "value": {
+      "action": "consumeWake",
+      "requestId": "q1",
+      "epoch": 0
+    }
+  },
+  {
+    "name": "decline-request",
+    "schema": "request-action",
+    "valid": true,
+    "value": {
+      "action": "decline",
+      "idempotencyKey": "q1",
+      "reason": "Unavailable"
+    }
+  },
+  {
+    "name": "decline-request-invalid",
+    "schema": "request-action",
+    "valid": false,
+    "value": {
+      "action": "decline",
+      "idempotencyKey": "q1",
+      "recipient": "other"
+    }
+  },
+  {
+    "name": "action-hold-exact-viewer-revision",
+    "schema": "action-hold",
+    "valid": true,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "viewerEndpointId": "human",
+      "condition": "seen"
+    }
+  },
+  {
+    "name": "action-hold-transport-is-not-seen",
+    "schema": "action-hold",
+    "valid": false,
+    "value": {
+      "messageId": "message-1",
+      "revision": 1,
+      "viewerEndpointId": "human",
+      "condition": "delivered"
+    }
   }
 ]

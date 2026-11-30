@@ -11,8 +11,11 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, TypeAlias, cast
 from uuid import uuid4
+
+from macpd.rooms.service import RoomService
 
 from .wire import (
     MAX_PAGE,
@@ -47,6 +50,7 @@ class Store:
     def __init__(self, workspace: Workspace, fault: Fault | None):
         self.database = connect(workspace.path)
         self.workspace = workspace
+        self.rooms = RoomService(self)
         self.fault = fault
         self.condition = threading.Condition()
         self.cursor_key = secrets.token_bytes(32)
@@ -100,7 +104,8 @@ class Store:
 
     def consumer(self, principal: Principal, consumer_id: str) -> sqlite3.Row:
         row = self.row(
-            "SELECT * FROM consumers WHERE id = ? AND endpoint = ?",
+            """SELECT c.*, e.scope AS endpoint_scope FROM consumers AS c JOIN endpoints AS e
+               ON e.id = c.endpoint WHERE c.id = ? AND c.endpoint = ?""",
             consumer_id,
             principal.endpoint_id,
         )
@@ -118,10 +123,11 @@ class Store:
         )
 
     def access(self, principal: Principal, conversation: str) -> sqlite3.Row:
-        if principal.scope is not None and principal.scope != conversation:
-            raise missing()
         member = self.member(principal.endpoint_id, conversation)
-        if member is None:
+        if member is None or (
+            principal.scope not in (None, conversation)
+            and not self.rooms.scoped_grant(principal.endpoint_id, conversation, member["epoch"])
+        ):
             raise missing()
         return member
 
@@ -147,7 +153,9 @@ class Store:
         if row is None:
             raise missing()
         member = self.access(principal, row["conversation"])
-        if row["serial"] < member["since"]:
+        if row["serial"] < member["since"] or not self.rooms.fork_visible(
+            row["id"], member["since"]
+        ):
             raise missing()
         return row
 
@@ -181,6 +189,7 @@ class Store:
 
     def present(self, principal: Principal, row: sqlite3.Row) -> Object:
         message: Object = json.loads(row["payload"])
+        message.pop("dueAt", None)  # The deadline is projected by the request ledger.
         try:
             if "replyTo" in message:
                 self.message_row(principal, message["replyTo"])
@@ -204,9 +213,38 @@ class Store:
             del message["body"]["guided"]
         return message
 
+    def external_preview(
+        self, principal: Principal, message_id: str, source_id: str, revision: str
+    ) -> Object:
+        row = self.message_row(principal, message_id)
+        message = self.present(principal, row)
+        references = []
+        if anchor := message.get("sourceAnchor"):
+            references.append(anchor["source"])
+        if guide := message["body"].get("guided"):
+            references.append(guide["source"])
+            references.extend(
+                step["anchor"]["source"] for step in guide["steps"] if "anchor" in step
+            )
+        for source in references:
+            if (
+                source.get("kind") == "external"
+                and source["sourceId"] == source_id
+                and source["revision"] == revision
+            ):
+                text = self.checked_source(principal, row["topic"], source)
+                limit = 32 * 1024
+                return dict(
+                    sourceId=source_id,
+                    revision=revision,
+                    text=text[:limit],
+                    truncated=len(text) > limit,
+                )
+        raise missing()
+
     def _check_guided(
         self, principal: Principal, topic: sqlite3.Row, payload: Object, parent: Object
-    ) -> None:
+    ) -> tuple[Object, ...]:
         if guide := payload["body"].get("guided"):
             if guide["guideEndpointId"] != principal.endpoint_id:
                 raise forbidden()
@@ -236,21 +274,30 @@ class Store:
             for step in steps:
                 if "anchor" in step:
                     self.checked_anchor(principal, topic["id"], step["anchor"])
-        if context := payload.get("stepContext"):
-            plan = parent.get("body", {}).get("guided")
-            if plan is None and "stepContext" in parent:
-                if context != parent["stepContext"]:
+        if context := payload.get("stepContext", parent.get("stepContext")):
+            branch = parent
+            while (plan := branch.get("body", {}).get("guided")) is None:
+                previous = branch.get("replyTo")
+                if not previous or branch.get("stepContext") != context:
                     raise invalid()
-            elif (
-                plan is None
-                or plan["planId"] != context["planId"]
-                or plan["revision"] != context["revision"]
-                or all(
-                    step["stepId"] != context["stepId"] or step["text"] != context["passage"]
-                    for step in plan["steps"]
-                )
-            ):
+                branch = json.loads(self.message_row(principal, previous)["payload"])
+            if plan["planId"] != context["planId"] or plan["revision"] != context["revision"]:
                 raise invalid()
+            step = next(
+                (step for step in plan["steps"] if step["stepId"] == context["stepId"]), None
+            )
+            if step is None or step["text"] != context["passage"]:
+                raise invalid()
+            self.checked_source(principal, topic["id"], plan["source"])
+            references = [
+                plan["source"],
+                dict(kind="message", messageId=branch["messageId"], revision=branch["revision"]),
+            ]
+            if "anchor" in step:
+                self.checked_anchor(principal, topic["id"], step["anchor"])
+                references.append(step["anchor"]["source"])
+            return tuple(references)
+        return ()
 
     def _resolve_anchor(
         self, principal: Principal, topic: str, payload: Object, parent: Object
@@ -262,6 +309,8 @@ class Store:
                 try:
                     self.checked_anchor(principal, topic, inherited)
                 except WireError:
+                    if inherited["source"]["kind"] == "external":
+                        raise
                     return None
             return inherited
         source = supplied["source"]
@@ -282,41 +331,91 @@ class Store:
     def post(
         self, principal: Principal, payload: Object, capabilities: frozenset[str]
     ) -> tuple[int, Object]:
-        topic, _ = self.destination(principal, payload["destination"])
+        key = payload["idempotencyKey"]
+        fields = {name: value for name, value in payload.items() if name != "idempotencyKey"}
+        digest = hashlib.sha256(encode(fields, sort_keys=True)).hexdigest()
+        with self.write():
+            topic, member = self.destination(principal, payload["destination"])
+            existing = self.row(
+                "SELECT digest, receipt FROM messages WHERE sender = ? AND key = ?",
+                principal.endpoint_id,
+                key,
+            )
+            if existing is not None:
+                receipt: Object = json.loads(existing["receipt"])
+                committed = self.message_row(principal, receipt["messageId"])
+                if committed["topic"] != topic["id"] or existing["digest"] != digest:
+                    raise WireError(409, "idempotency_conflict", "This key has already been used.")
+                return 200, receipt
+            receipt = self._post_new(
+                principal, topic, member, payload, fields, digest, capabilities
+            )
+            self.inject("before_commit")
+        self.inject("after_commit")
+        return 201, receipt
+
+    def _post_new(
+        self,
+        principal: Principal,
+        topic: sqlite3.Row,
+        member: sqlite3.Row,
+        payload: Object,
+        fields: Object,
+        digest: str,
+        capabilities: frozenset[str],
+    ) -> Object:
+        conversation = topic["conversation"]
         room = topic["kind"] == "room"
-        if not room and "expectedVersion" in payload:
-            raise invalid()
+        expected = payload.get("expectedVersion")
+        request_action = payload.get("requestAction")
+        volunteer = payload.get("volunteer", False)
         asking = payload["intent"] == "ask"
+        if not room and (expected is not None or volunteer):
+            raise invalid()
+        if topic["state"] not in {"open", "paused"}:
+            raise forbidden()
+        if expected is not None and expected != topic["room_revision"]:
+            raise stale(topic["room_revision"])
+        if (
+            room
+            and expected is None
+            and (
+                principal.scope not in (None, conversation)
+                or (
+                    asking
+                    and principal.kind != "human"
+                    and topic["coordinator"] == principal.endpoint_id
+                )
+            )
+        ):
+            raise stale(topic["room_revision"])
         if (
             asking
             and room
             and principal.kind != "human"
             and topic["coordinator"] != principal.endpoint_id
+            and request_action != "clarify"
         ):
             raise forbidden()
-        guided = "guided" in payload["body"] or "stepContext" in payload
-        if guided and "guided-conversation" not in capabilities:
-            raise unsupported()
+        if request_action is not None and (not asking or "requestId" not in payload):
+            raise invalid()
+        if request_action is None and asking and "requestId" in payload:
+            raise invalid()
+        if due := payload.get("dueAt"):
+            if not asking:
+                raise invalid()
+            try:
+                datetime.fromisoformat(due.replace("Z", "+00:00"))
+            except ValueError as error:
+                raise invalid() from error
+        if volunteer and (principal.kind != "agent" or "replyTo" not in payload):
+            raise invalid()
 
-        key = payload["idempotencyKey"]
-        fields = {name: value for name, value in payload.items() if name != "idempotencyKey"}
-        digest = hashlib.sha256(encode(fields, sort_keys=True)).hexdigest()
-        existing = self.row(
-            "SELECT digest, receipt FROM messages WHERE sender = ? AND key = ?",
-            principal.endpoint_id,
-            key,
-        )
-        members = self.rows(
-            """SELECT m.endpoint, m.epoch, e.addressed_only, e.guided
-               FROM membership AS m JOIN endpoints AS e ON e.id = m.endpoint
-               WHERE m.conversation = ? AND m.active = 1
-                 AND (e.scope IS NULL OR e.scope = m.conversation) ORDER BY m.endpoint""",
-            topic["conversation"],
-        )
         mentions = set(payload["mentions"])
-        if not mentions.issubset({member["endpoint"] for member in members}):
+        members = self.rooms.members(conversation)
+        if not mentions.issubset({peer["endpoint"] for peer in members}):
             raise missing()
-        peers = [member for member in members if member["endpoint"] != principal.endpoint_id]
+        peers = [peer for peer in members if peer["endpoint"] != principal.endpoint_id]
         targets = {
             peer["endpoint"]
             for peer in peers
@@ -331,73 +430,99 @@ class Store:
             if parent_row["topic"] != topic["id"]:
                 raise missing()
             parent = json.loads(parent_row["payload"])
+        request = self.rooms.reply_request(principal, member, topic, payload, parent)
+        if request_action == "clarify" and (request is None or targets != {request["sender"]}):
+            raise invalid()
+        if request_action == "redirect" and (
+            request is None or len(targets) != 1 or request["recipient"] in targets
+        ):
+            raise invalid()
+        if topic["state"] == "paused" and (
+            asking or (principal.kind == "agent" and request is None)
+        ):
+            raise forbidden()
+
+        guided = "guided" in payload["body"] or "stepContext" in payload
         anchor = self._resolve_anchor(principal, topic["id"], payload, parent)
         if guided:
-            self._check_guided(principal, topic, payload, parent)
+            if "guided-conversation" not in capabilities:
+                raise unsupported()
             if any(peer["endpoint"] in targets and not peer["guided"] for peer in peers):
                 raise unsupported()
-        if existing is not None:
-            receipt: Object = json.loads(existing["receipt"])
-            self.message_row(principal, receipt["messageId"])
-            if existing["digest"] != digest:
-                raise WireError(409, "idempotency_conflict", "This key has already been used.")
-            return 200, receipt
-        if topic["state"] != "open":
-            raise forbidden()
-        if "expectedVersion" in payload and payload["expectedVersion"] != topic["room_revision"]:
-            raise stale(topic["room_revision"])
-
+        step_sources = (
+            self._check_guided(principal, topic, payload, parent)
+            if guided or "stepContext" in parent
+            else ()
+        )
         position = topic["position"] + 1
         receipt = dict(
             messageId=uuid4().hex, revision=1, topicPosition=position, committedAt=utc_now()
         )
         message = {**fields, **receipt, "senderEndpointId": principal.endpoint_id}
-        message.pop("expectedVersion", None)
+        for control in ("expectedVersion", "requestId", "requestAction", "volunteer"):
+            message.pop(control, None)
         if anchor is not None:
             message["sourceAnchor"] = anchor
         if "stepContext" not in message and "stepContext" in parent:
             message["stepContext"] = parent["stepContext"]
         message_id = receipt["messageId"]
-
-        with self.write():
-            self.run("UPDATE topics SET position = ? WHERE id = ?", position, topic["id"])
-            self.run(
-                """INSERT INTO messages(id, topic, position, sender, key, digest, payload, receipt, parent)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                message_id,
-                topic["id"],
-                position,
-                principal.endpoint_id,
-                key,
-                digest,
-                encode(message),
-                encode(receipt),
-                parent.get("messageId"),
+        self.run("UPDATE topics SET position = ? WHERE id = ?", position, topic["id"])
+        self.run(
+            """INSERT INTO messages(id, topic, position, sender, key, digest, payload, receipt, parent)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            message_id,
+            topic["id"],
+            position,
+            principal.endpoint_id,
+            payload["idempotencyKey"],
+            digest,
+            encode(message),
+            encode(receipt),
+            parent.get("messageId"),
+        )
+        external_fork = (
+            anchor is not None
+            and anchor["source"]["kind"] == "external"
+            and (not room or bool(parent))
+        )
+        self.rooms.save_fork(
+            message_id,
+            parent.get("messageId"),
+            anchor,
+            step_sources,
+            coordinated=expected is not None or external_fork,
+        )
+        self.rooms.advance_optional(principal, topic, payload, parent, message_id)
+        if request is not None and (not asking or request_action == "redirect"):
+            self.rooms.resolve(
+                request, "cancelled" if request_action == "redirect" else "answered", message_id
             )
-            for peer in peers:
-                endpoint, epoch = peer["endpoint"], peer["epoch"]
-                if endpoint in targets:
-                    self.run(
-                        "INSERT INTO obligations(message, recipient, epoch) VALUES (?, ?, ?)",
-                        message_id,
-                        endpoint,
-                        epoch,
-                    )
-                elif room and peer["addressed_only"]:
-                    continue
-                self.run(
-                    """INSERT INTO inbox(endpoint, position, id, message, epoch)
-                       VALUES (?, ? , ?, ?, ?)""",
-                    endpoint,
-                    self.inbox_water(endpoint) + 1,
-                    uuid4().hex,
+        for peer in peers:
+            endpoint, epoch = peer["endpoint"], peer["epoch"]
+            visible = self.rooms.fork_visible(message_id, peer["since"])
+            if not visible and endpoint in targets:
+                raise missing()
+            if endpoint in targets:
+                self.rooms.add_request(
                     message_id,
-                    epoch,
+                    topic,
+                    member,
+                    peer,
+                    request["id"] if request is not None else None,
+                    wake=room and request_action != "clarify",
                 )
-                self.emit(endpoint, "inbox", topic["conversation"], message_id, epoch)
-            self.inject("before_commit")
-        self.inject("after_commit")
-        return 201, receipt
+            elif not visible or (room and peer["addressed_only"]):
+                continue
+            self.run(
+                "INSERT INTO inbox(endpoint, position, id, message, epoch) VALUES (?, ?, ?, ?, ?)",
+                endpoint,
+                self.inbox_water(endpoint) + 1,
+                uuid4().hex,
+                message_id,
+                epoch,
+            )
+            self.emit(endpoint, "inbox", conversation, message_id, epoch)
+        return receipt
 
     def history(
         self, principal: Principal, dest: Object, after: int, through: int | None, limit: int
@@ -422,7 +547,9 @@ class Store:
             high,
             limit,
         ):
-            if row["serial"] >= member["since"]:
+            if row["serial"] >= member["since"] and self.rooms.fork_visible(
+                row["id"], member["since"]
+            ):
                 message = self.present(principal, row)
                 size += len(encode(message)) + 1
                 if size > MAX_PAGE:
@@ -443,9 +570,9 @@ class Store:
     ) -> list[sqlite3.Row]:
         return self.rows(
             """SELECT i.position AS inbox_position, i.id AS delivery, i.epoch,
-                      m.*, t.conversation
+                      m.*, t.conversation, c.kind AS conversation_kind
                FROM inbox AS i JOIN messages AS m ON m.id = i.message
-               JOIN topics AS t ON t.id = m.topic
+               JOIN topics AS t ON t.id = m.topic JOIN conversations AS c ON c.id = t.conversation
                WHERE i.endpoint = ? AND i.position > ? AND i.position <= ?
                ORDER BY i.position LIMIT ?""",
             consumer["endpoint"],
@@ -455,13 +582,13 @@ class Store:
         )
 
     def entitled(self, consumer: sqlite3.Row, row: sqlite3.Row) -> bool:
-        if consumer["scope"] is not None and consumer["scope"] != row["conversation"]:
-            return False
         member = self.member(consumer["endpoint"], row["conversation"])
         return (
             member is not None
             and member["epoch"] == row["epoch"]
             and row["serial"] >= member["since"]
+            and self.rooms.allowed_consumer(consumer, row["conversation"], member["epoch"])
+            and self.rooms.fork_visible(row["id"], member["since"])
         )
 
     def inbox(
@@ -489,6 +616,12 @@ class Store:
                     position=position,
                     message=self.present(principal, row),
                 )
+                if row["conversation_kind"] == "room":
+                    request = self.rooms.request_for_delivery(
+                        principal.endpoint_id, row["id"], row["epoch"]
+                    )
+                    if request is not None:
+                        entry.update(requestId=request, membershipEpoch=row["epoch"])
                 size += len(encode(entry)) + 1
                 if size > MAX_PAGE:
                     break
@@ -550,11 +683,12 @@ class Store:
         subject_epoch: int | None = None,
     ) -> None:
         for consumer in self.rows(
-            """SELECT id, event_position FROM consumers
-               WHERE endpoint = ? AND (scope IS NULL OR scope = ?)""",
+            """SELECT c.*, e.scope AS endpoint_scope FROM consumers AS c
+               JOIN endpoints AS e ON e.id = c.endpoint WHERE c.endpoint = ?""",
             endpoint,
-            conversation,
         ):
+            if not self.rooms.allowed_consumer(consumer, conversation, epoch or 0):
+                continue
             cursor = consumer["event_position"] + 1
             self.run("UPDATE consumers SET event_position = ? WHERE id = ?", cursor, consumer["id"])
             self.run(
@@ -611,31 +745,7 @@ class Store:
         )
 
     def patch_room(self, principal: Principal, room_id: str, payload: Object) -> Object:
-        current = self.room(principal, room_id)
-        member = self.access(principal, room_id)
-        if not member["manage"] and current["coordinatorEndpointId"] != principal.endpoint_id:
-            raise forbidden()
-        if payload["expectedVersion"] != current["revision"]:
-            raise stale(current["revision"])
-        current.update(payload["changes"])
-        if self.member(current["coordinatorEndpointId"], room_id) is None:
-            raise missing()
-        current["revision"] += 1
-        with self.write():
-            self.run(
-                "UPDATE conversations SET name = ?, coordinator = ?, state = ?, revision = ? WHERE id = ?",
-                current["name"],
-                current["coordinatorEndpointId"],
-                current["state"],
-                current["revision"],
-                room_id,
-            )
-            self.audit(principal.endpoint_id, "room-patch", room_id)
-            for peer in self.rows(
-                "SELECT * FROM membership WHERE conversation = ? AND active = 1", room_id
-            ):
-                self.emit(peer["endpoint"], "resource-revision", room_id, epoch=peer["epoch"])
-        return current
+        return self.rooms.patch(principal, room_id, payload)
 
     def revision(self, principal: Principal, kind: str, resource: str) -> Object:
         if kind == "room":
@@ -678,14 +788,7 @@ class Store:
                 payload["evidence"],
                 now,
             )
-            for peer in self.rows(
-                """SELECT m.endpoint, m.epoch FROM membership AS m
-                   JOIN endpoints AS e ON e.id = m.endpoint
-                   WHERE m.conversation = ? AND m.active = 1 AND m.since <= ?
-                     AND (e.scope IS NULL OR e.scope = m.conversation)""",
-                row["conversation"],
-                row["serial"],
-            ):
+            for peer in self.rooms.members(row["conversation"]):
                 self.emit(
                     peer["endpoint"],
                     "seen-receipts",
@@ -749,44 +852,7 @@ class Store:
         )
 
     def set_membership(self, endpoint: str, conversation: str, active: bool) -> None:
-        """Trusted control plane hook for removal and reinvite."""
-        current = self.row(
-            """SELECT m.*, c.coordinator, c.kind FROM membership AS m
-               JOIN conversations AS c ON m.conversation = c.id
-               WHERE m.endpoint = ? AND m.conversation = ?""",
-            endpoint,
-            conversation,
-        )
-        if current is None or current["kind"] != "room":
-            raise missing()
-        if current["active"] == active:
-            return
-        if not active and current["coordinator"] == endpoint:
-            raise forbidden()
-        with self.write():
-            if active:
-                boundary = self.row("SELECT COALESCE(MAX(serial), 0) + 1 AS since FROM messages")
-                assert boundary is not None
-                self.run(
-                    """UPDATE membership SET active = 1, epoch = epoch + 1, since = ?
-                       WHERE endpoint = ? AND conversation = ?""",
-                    boundary["since"],
-                    endpoint,
-                    conversation,
-                )
-            else:
-                self.run(
-                    "UPDATE membership SET active = 0 WHERE endpoint = ? AND conversation = ?",
-                    endpoint,
-                    conversation,
-                )
-            self.run("UPDATE conversations SET revision = revision + 1 WHERE id = ?", conversation)
-            self.audit(None, "member-joined" if active else "member-revoked", endpoint)
-            for peer in self.rows(
-                "SELECT * FROM membership WHERE conversation = ? AND active = 1",
-                conversation,
-            ):
-                self.emit(peer["endpoint"], "resource-revision", conversation, epoch=peer["epoch"])
+        self.rooms.set_membership(endpoint, conversation, active)
 
     def rotate(self, endpoint: str, *, revoke: bool) -> str | None:
         if self.row("SELECT 1 FROM endpoints WHERE id = ?", endpoint) is None:
@@ -806,6 +872,11 @@ class Store:
                 "DELETE FROM collected WHERE consumer IN (SELECT id FROM consumers WHERE endpoint = ?)",
                 endpoint,
             )
+            if revoke:
+                self.run(
+                    "UPDATE room_wakes SET state = 'suppressed' WHERE endpoint = ? AND state = 'queued'",
+                    endpoint,
+                )
             self.audit(None, "credential-revoked" if revoke else "credential-rotated", endpoint)
         credentials = load_credentials(self.workspace.path)
         if token is None:
@@ -883,12 +954,14 @@ class Store:
                     identifier(endpoint),
                 )
 
-    def ensure_direct_endpoint(self, endpoint: str, conversation: str, topic: str) -> str:
+    def ensure_direct_endpoint(
+        self, endpoint: str, conversation: str, topic: str, *, guided: bool | None = None
+    ) -> str:
         """Provision a credential that can only participate in this private direct."""
         endpoint, conversation, topic = map(identifier, (endpoint, conversation, topic))
         human = self.workspace.human.endpoint_id
         existing = self.row(
-            """SELECT e.kind, e.scope, c.kind AS conversation_kind, c.state, t.id AS topic
+            """SELECT e.kind, e.scope, e.guided, c.kind AS conversation_kind, c.state, t.id AS topic
                FROM endpoints AS e
                LEFT JOIN conversations AS c ON c.id = e.scope
                LEFT JOIN topics AS t ON t.conversation = c.id AND t.id = ?
@@ -899,7 +972,10 @@ class Store:
         if existing is None:
             with self.write():
                 self.run(
-                    "INSERT INTO endpoints VALUES (?, 'agent', 0, 0, ?)", endpoint, conversation
+                    "INSERT INTO endpoints VALUES (?, 'agent', 0, ?, ?)",
+                    endpoint,
+                    bool(guided),
+                    conversation,
                 )
                 self.run("INSERT INTO credential_grants VALUES (?, 0, NULL)", endpoint)
                 self.run(
@@ -925,6 +1001,9 @@ class Store:
             )
         ):
             raise missing()
+        elif guided is not None and existing["guided"] != guided:
+            with self.write():
+                self.run("UPDATE endpoints SET guided = ? WHERE id = ?", guided, endpoint)
         token = load_credentials(self.workspace.path).get(endpoint)
         grant = self.row("SELECT verifier FROM credential_grants WHERE endpoint = ?", endpoint)
         assert grant is not None

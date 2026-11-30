@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 room-action",
+  "type": "object",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "invite"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "endpointId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "brief": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "endpointId",
+        "brief"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "remove"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "endpointId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "endpointId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "transfer"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "endpointId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "endpointId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "recover"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "endpointId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "confirmRoomId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "endpointId",
+        "reason",
+        "confirmRoomId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "createTopic"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "renameTopic"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "topicId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "topicId",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "pause"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "resume"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "close"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "setWakeBudget"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "decline"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "requestId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "cancel"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "requestId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "ack"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "requestId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "progress"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/identifier"
+        },
+        "expectedVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "requestId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      },
+      "required": [
+        "action",
+        "idempotencyKey",
+        "expectedVersion",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "consumeWake"
+        },
+        "requestId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "epoch": {
+          "$ref": "#/$defs/version"
+        }
+      },
+      "required": [
+        "action",
+        "requestId",
+        "epoch"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    }
+  }
+}

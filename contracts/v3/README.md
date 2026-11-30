@@ -19,10 +19,19 @@ The request and response names below identify files under `schemas/`. Failure re
 | `GET /v3/inbox?consumerId={id}&after={position}&limit={count}` | No body | `200` `inbox-page` |
 | `POST /v3/inbox/receipts` | `delivery-receipt-request` | `200` `delivery-receipt` |
 | `POST /v3/seen-receipts` | `seen-receipt-request` | `200` `seen-receipt` |
+| `GET /v3/action-holds?messageId={messageId}` | No body | `200` current endpoint's authorised holds on that message |
+| `POST /v3/action-holds/{ownerEndpointId}/{actionId}` | `action-hold` | `200` created or existing hold |
+| `GET /v3/action-holds/{ownerEndpointId}/{actionId}` | No body | `200` authorised hold |
+| `POST /v3/action-holds/{ownerEndpointId}/{actionId}/{operation}` | Empty object. Operations are `claim`, `approve` and `cancel`. | `200` updated hold |
 | `GET /v3/messages/{messageId}/seen-receipts?revision={revision}&after={cursor}&limit={count}` | No body | `200` `seen-receipt-page` |
 | `GET /v3/events?consumerId={id}&after={cursor}` | No body | `200` `text/event-stream`, each data frame is an `event-hint` |
 | `GET /v3/rooms/{roomId}` | No body | `200` `room` |
 | `PATCH /v3/rooms/{roomId}` | `room-patch` | `200` updated `room` |
+| `GET /v3/rooms/{roomId}/coordination` | No body | `200` room coordination snapshot |
+| `POST /v3/rooms/{roomId}/actions` | `room-action` | `200` updated coordination snapshot or one-time wake permit |
+| `GET /v3/requests` | No body | `200` current endpoint's visible room and direct requests |
+| `POST /v3/requests/{requestId}/actions` | `request-action` | `200` updated request |
+| `GET /v3/messages/{messageId}/source?sourceId={id}&revision={revision}` | No body | `200` scoped registered source preview |
 | `GET /v3/resources/{kind}/{resourceId}/revision` | No body. Supported kinds are `room`, `topic` and `message`. | `200` `resource-revision` |
 
 Query integers are unsigned base-10 decimal. Page limits default to 50 and accept 1–100. Reject unknown or repeated query keys. Bound the raw URI to 4096 bytes, aggregate request headers to 16 KiB and each inbox or history response to 1 MiB of UTF-8 JSON. Stop scanning before an entitled entry that would exceed the byte limit. Manifest inspection bounds use 64 KiB of raw UTF-8 JSON for each manifest.
@@ -88,6 +97,16 @@ Lens anchors identify either a message ID plus immutable revision, or an externa
 An ordinary post can include a `sourceAnchor` to place its question in a Lens layer. For message anchors, the source message must be visible to the authenticated sender, in the same topic, and resolvable at the stated immutable revision. External anchors require an authorised immutable source binding in that topic. A reply with no explicit `sourceAnchor` inherits its parent's effective anchor, if present and still authorised. An explicit anchor on a reply to an anchored parent can identify the inherited range, or a new sentence in the parent message itself at its exact revision. The latter opens a nested layer. Every other change of source or range is rejected. Verify quote and source access, and treat the external locator as display metadata. Reject mismatches and suppress inaccessible anchor material when serving replay or reads. Otherwise persist the effective anchor on the message and include it in inbox and message responses. Late replies use the inherited sentence even when a sibling sentence is selected.
 
 View state version 1 is local UI data, keyed by workspace and then topic, with unique layer IDs in a topic. `activeLayerId` references an existing layer. The selected destination references its matching topic when available. Selection offsets in the layer draft use the same scalar indexing, allowing 0 and the draft's length. Scroll is a nonnegative vertical pixel offset. `readingAnchor` takes precedence during restoration when it resolves. `confirmedThrough` is a local copy of the desktop consumer's durable position, never a receipt. Persist drafts, selection, focus, and the guided plan revision and step independently from the replaceable view. Local Next, Back, Pause and Resume move the cursor without a message or host activation. An unsent draft has no communication effect.
+
+### Room coordination
+
+The coordination snapshot contains `roomVersion`, `coordinatorTerm`, the current roster with membership epochs and briefs, named topics, recent requests and the wake budget. `roomVersion` equals the basic room `revision`. Management actions compare `expectedVersion` and use an endpoint-scoped `idempotencyKey`. Only the current coordinator can manage the room. The workspace owner can explicitly recover its lead using `confirmRoomId`, a replacement and a reason. Recovery records both leads in the authority audit. Invitations start a new epoch and keep earlier messages outside its history range. A paired endpoint's private direct scope stays in force alongside any explicit room invitations.
+
+Requests are `open`, `answered`, `declined` or `cancelled`. A same-topic `replyTo` Send from the current recipient resolves its open request. `requestId` can select that obligation explicitly. A `requestAction` of `clarify` keeps the request open and sends a linked Ask to its requester. `redirect` cancels the original and creates a linked Ask to one new recipient. Both use the original `requestId` and `replyTo`. An Ask that replies to an answer creates a new request linked to the earlier request. `requestAction: followUp` can select that parent explicitly. An Ask may carry a UTC `dueAt`. The service derives `overdue` at read time and still accepts a late answer. ACK and progress are durable evidence and leave the request open. A personal request action checks requester or recipient authority and the current membership epoch.
+
+An untagged human Send in an open room gives active agents one optional contribution. It is claimed by committing one reply, has no wake grant, and expires on a newer human post in the same topic or on pause. Room clients submit `expectedVersion` on posts made from the coordination snapshot. These clients' anchored forks remain protected by their source dependencies on subsequent reads and deliveries. The registered source preview route additionally checks that the visible message actually references the requested external source revision, and returns `sourceId`, `revision`, `text` and `truncated` from the registered text.
+
+Room wake budgets start at zero. When there is an opted-in budget, a qualifying room Ask reserves a durable permit. Room inbox entries for addressed recipients include `requestId` and `membershipEpoch`. Just before possible native dispatch, that recipient may send `consumeWake` with those values as `requestId` and `epoch`. Success returns `{requestId, epoch, granted: true}` once. Later calls return `wake_unavailable`, even after a lost response. Consuming a permit leaves its outcome unknown until the adapter can provide host evidence. Pause, close and removal suppress applicable queued permits.
 
 ### Manifests and wake behavior
 

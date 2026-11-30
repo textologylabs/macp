@@ -484,9 +484,13 @@ class Service:
         with self._store.condition:
             self._store.add_direct(conversation_id, topic_id, participants)
 
-    def ensure_direct_endpoint(self, endpoint_id: str, conversation_id: str, topic_id: str) -> str:
+    def ensure_direct_endpoint(
+        self, endpoint_id: str, conversation_id: str, topic_id: str, *, guided: bool | None = None
+    ) -> str:
         with self._store.condition:
-            return self._store.ensure_direct_endpoint(endpoint_id, conversation_id, topic_id)
+            return self._store.ensure_direct_endpoint(
+                endpoint_id, conversation_id, topic_id, guided=guided
+            )
 
     def disconnect_direct_endpoint(self, endpoint_id: str, conversation_id: str) -> None:
         with self._store.condition:

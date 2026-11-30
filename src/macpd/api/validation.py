@@ -69,7 +69,7 @@ def body(name: str, raw: bytes) -> dict[str, Any]:
 def _valid(root: dict[str, Any], schema: dict[str, Any], value: Any) -> bool:
     if "$ref" in schema:
         return _valid(root, root["$defs"][schema["$ref"].split("/")[-1]], value)
-    if "const" in schema and value != schema["const"]:
+    if "const" in schema and (type(value) is not type(schema["const"]) or value != schema["const"]):
         return False
     if "enum" in schema and value not in schema["enum"]:
         return False

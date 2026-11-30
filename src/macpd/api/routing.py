@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from macpd.receipts import find_holds, hold
 from macpd.store.kernel import Object, Principal, Store
 from macpd.store.wire import (
     CAPABILITIES,
@@ -23,8 +24,12 @@ from .validation import body
 
 _HIERARCHY = re.compile(r"/v3/conversations/(room|direct)/([^/]+)/topics/([^/]+)/messages")
 _SEEN = re.compile(r"/v3/messages/([^/]+)/seen-receipts")
+_SOURCE = re.compile(r"/v3/messages/([^/]+)/source")
 _MESSAGE = re.compile(r"/v3/messages/([^/]+)")
 _ROOM = re.compile(r"/v3/rooms/([^/]+)")
+_COORDINATION = re.compile(r"/v3/rooms/([^/]+)/coordination")
+_ROOM_ACTION = re.compile(r"/v3/rooms/([^/]+)/actions")
+_REQUEST_ACTION = re.compile(r"/v3/requests/([^/]+)/actions")
 _REVISION = re.compile(r"/v3/resources/(room|topic|message)/([^/]+)/revision")
 
 
@@ -93,6 +98,24 @@ def route(
 ) -> tuple[int, Object] | EventStream:
     uri = urlsplit(target)
     path, query = uri.path, uri.query
+    if method == "GET" and path == "/v3/action-holds":
+        _feature(capabilities, "seen-receipts")
+        params = _query(query, "messageId", required="messageId")
+        return 200, find_holds(store, principal, identifier(params["messageId"]))
+    if match := re.fullmatch(r"/v3/action-holds/([^/]+)/([^/]+)(?:/(claim|cancel|approve))?", path):
+        _feature(capabilities, "seen-receipts")
+        if query:
+            raise invalid()
+        owner, action = identifier(match[1]), identifier(match[2])
+        if method == "GET" and not match[3]:
+            return 200, hold(store, principal, owner, action, "read", {})
+        if method == "POST":
+            operation = match[3] or "create"
+            if match[3] and raw not in (b"", b"{}"):
+                raise invalid()
+            value = {} if match[3] else body("action-hold", raw)
+            return 200, hold(store, principal, owner, action, operation, value)
+        raise missing()
     if method == "GET" and path == "/v3/inbox":
         params = _query(query, "consumerId", "after", "limit", required="consumerId")
         return 200, store.inbox(
@@ -135,6 +158,16 @@ def route(
             identifier(seen_after) if seen_after is not None else None,
             _limit(params),
         )
+    if method == "GET" and (match := _SOURCE.fullmatch(path)):
+        params = _query(query, "sourceId", "revision", required="sourceId")
+        if "revision" not in params:
+            raise invalid()
+        return 200, store.external_preview(
+            principal,
+            identifier(match[1]),
+            identifier(params["sourceId"]),
+            identifier(params["revision"]),
+        )
     if query:
         raise invalid()
     if method == "POST" and path == "/v3/messages":
@@ -149,6 +182,16 @@ def route(
         return 200, store.present(principal, store.message_row(principal, identifier(match[1])))
     if method == "GET" and (match := _REVISION.fullmatch(path)):
         return 200, store.revision(principal, match[1], identifier(match[2]))
+    if method == "GET" and path == "/v3/requests":
+        return 200, store.rooms.personal_requests(principal)
+    if method == "POST" and (match := _REQUEST_ACTION.fullmatch(path)):
+        return 200, store.rooms.personal_action(
+            principal, identifier(match[1]), body("request-action", raw)
+        )
+    if method == "GET" and (match := _COORDINATION.fullmatch(path)):
+        return 200, store.rooms.snapshot(principal, identifier(match[1]))
+    if method == "POST" and (match := _ROOM_ACTION.fullmatch(path)):
+        return 200, store.rooms.action(principal, identifier(match[1]), body("room-action", raw))
     if match := _ROOM.fullmatch(path):
         room = identifier(match[1])
         if method == "GET":

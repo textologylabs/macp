@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA
+
 from .private import private_directory, private_open, read_private, replace_private, writer_lock
 from .schema import SCHEMA, SCHEMA_VERSION
 from .wire import encode, identifier
@@ -77,7 +79,7 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
     database.row_factory = sqlite3.Row
     try:
         version = database.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION and not (
+        if version not in (1, SCHEMA_VERSION) and not (
             version == 0
             and initialize
             and database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
@@ -87,6 +89,13 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
             raise OSError("WAL is unavailable for this workspace")
         database.execute("PRAGMA synchronous=FULL")
         database.execute("PRAGMA foreign_keys=ON")
+        if version == 1:
+            database.executescript(
+                "BEGIN IMMEDIATE;\n"
+                + COORDINATION_SCHEMA
+                + COORDINATION_BACKFILL
+                + f"PRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
+            )
         return database
     except BaseException:
         database.close()
@@ -138,6 +147,10 @@ def _seed(database: sqlite3.Connection, seed: WorkspaceSeed, tokens: dict[str, s
         database.execute(
             "INSERT INTO membership VALUES (?, ?, 1, 1, 1, ?)",
             (seed.room_id, endpoint.endpoint_id, endpoint.kind == "human"),
+        )
+        database.execute(
+            "INSERT INTO room_membership_epochs(room, endpoint, epoch, joined) VALUES (?, ?, 1, 1)",
+            (seed.room_id, endpoint.endpoint_id),
         )
         database.execute(
             "INSERT INTO consumers(id, endpoint, scope, lease) VALUES (?, ?, ?, ?)",

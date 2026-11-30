@@ -1,0 +1,305 @@
+"""Decode the optional guided reply carried by a verified native host turn."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from dataclasses import dataclass
+from typing import Any, Protocol
+from urllib.parse import urlsplit
+
+from macpd.store.wire import IDENTIFIER, MAX_BODY, MAX_INTEGER
+
+NATIVE_GUIDE_MARKER = "AGENT CROWD GUIDE 1"
+_MAX_TEXT = 32768
+_LINK = re.compile(r"""https?://[^\s<>"'`]+""", re.IGNORECASE)
+Object = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class NativeSource:
+    """An immutable reference, or an excerpt reported by the bound guide."""
+
+    source_id: str
+    revision: str
+    text: str
+
+
+@dataclass(frozen=True)
+class NativeReply:
+    body: Object
+    sources: tuple[NativeSource, ...] = ()
+    step_context: Object | None = None
+
+
+class SourceBinder(Protocol):
+    def bind_source(self, topic_id: str, source_id: str, revision: str, text: str) -> None: ...
+
+
+def guide_prompt(
+    message: Object,
+    guide_endpoint_id: str,
+    *,
+    enabled: bool = True,
+) -> str:
+    """Advertise the guide envelope alongside the normal addressed delivery."""
+
+    if not enabled or message.get("sourceAnchor") or message.get("stepContext"):
+        return ""
+    if message["destination"]["kind"] == "room" and guide_endpoint_id not in message["mentions"]:
+        return ""
+    return (
+        "AgentCrowd optional guided conversation, version 1. Answer normally for most requests. "
+        "If the human asks for a sequence, or asks for a review and you find multiple distinct "
+        "issues worth discussing, you may return an addressed start. An unsolicited suggestion "
+        "uses an offer. The app will attach your verified identity and the original request ID.\n"
+        "Use your existing access to read the requested source before authoring any steps. "
+        "Receiving a URL does not grant access. If the source cannot be read, give a plain reply "
+        "asking for an accessible copy or pasted text. A single finding or clean review is plain. "
+        "Write instructions for the human to run. Do not execute them for the walkthrough.\n"
+        "To send a structured reply, use this exact first line after any delivery marker:\n"
+        + NATIVE_GUIDE_MARKER
+        + "\n"
+        "Then send one JSON object, with no fences or surrounding prose. Required fields are "
+        '"kind" ("start" or "offer"), "mode" ("walkthrough" or "drill"), "planId" (your stable '
+        'ASCII identifier), "revision" (a positive integer), "fallback" (readable plain text), '
+        '"source" ({"url":"exact URL from the user message"} or {"request":true} for pasted text), '
+        'and "steps" (the full ordered list, up to 32 entries). '
+        "For a walkthrough request with a URL, use that URL.\n"
+        'Walkthrough step example: {"stepId":"verify","text":"Open Settings and check the '
+        'displayed version."}\n'
+        "A drill requires at least two findings. Every drill step is a JSON object with three "
+        'required properties: "stepId", "quote" and "text". The "quote" property must contain a '
+        "unique, verbatim substring of the actual pasted text or fetched source, with original "
+        "whitespace. Separately, put the full finding, consequence and proposed correction "
+        'in "text". A quote written inside "text" does not satisfy the required "quote" property. '
+        'An optional "fragment" gives the URL source location without its #, for example "L20-27". '
+        'Drill step example: {"stepId":"cursor-order","quote":"save_cursor(position)",'
+        '"text":"Save the cursor after the write succeeds so a failed write can be retried.",'
+        '"fragment":"L20"}\n'
+        "Include complete step text and key source information in the fallback. "
+        "Keep the plan and step IDs stable across "
+        "revisions and increase the revision when changing the plan. Do not include endpoint "
+        "or message IDs.\n"
+    )
+
+
+def _text(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > _MAX_TEXT:
+        raise ValueError("Expected nonempty guide text")
+    value.encode("utf-8")
+    if "\x00" in value:
+        raise ValueError("Guide text contains a NUL")
+    return value
+
+
+def _identifier(value: Any) -> str:
+    if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
+        raise ValueError("Invalid guide identifier")
+    return value
+
+
+def _requested_url(value: Any, request_text: str) -> str:
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("Invalid guide URL")
+    urls: set[str] = set()
+    for match in _LINK.finditer(request_text):
+        candidate = match.group()
+        urls.add(candidate)
+        candidate = candidate.rstrip(".,;:!?")
+        for opening, closing in (("(", ")"), ("[", "]")):
+            while candidate.endswith(closing) and candidate.count(closing) > candidate.count(
+                opening
+            ):
+                candidate = candidate[:-1]
+        urls.add(candidate)
+    parsed = urlsplit(value)
+    if (
+        value not in urls
+        or parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or "\\" in value
+        or any(ord(char) < 33 or ord(char) == 127 for char in value)
+    ):
+        raise ValueError("Guide URL is not the user's requested URL")
+    return value
+
+
+def _external_source(
+    locator: str,
+    reported: str | None,
+    sources: dict[str, NativeSource],
+) -> Object:
+    # The root URL is a reference only. A step has a distinct immutable source
+    # for the exact excerpt supplied by the authenticated agent that read it.
+    text = locator if reported is None else reported
+    kind = "url" if reported is None else "excerpt"
+    digest = hashlib.sha256(json.dumps([kind, locator, text]).encode()).hexdigest()
+    source_id = f"native-{kind}-{digest}"
+    sources[source_id] = NativeSource(source_id, digest, text)
+    return {"kind": "external", "sourceId": source_id, "revision": digest, "locator": locator}
+
+
+def _step(
+    value: Any,
+    mode: str,
+    source: Object,
+    request_text: str,
+    sources: dict[str, NativeSource],
+) -> Object:
+    if not isinstance(value, dict) or not value.keys() <= {"stepId", "text", "quote", "fragment"}:
+        raise ValueError("Invalid guide step")
+    step: Object = {"stepId": _identifier(value.get("stepId")), "text": _text(value.get("text"))}
+    if "quote" not in value:
+        if mode == "drill" or "fragment" in value:
+            raise ValueError("Guide step requires a source excerpt")
+        return step
+    quote = _text(value["quote"])
+    if source["kind"] == "message":
+        start = request_text.find(quote)
+        if start < 0 or request_text.find(quote, start + 1) >= 0 or "fragment" in value:
+            raise ValueError("Guide excerpt must match a unique passage of the request")
+        anchor_source = source
+    else:
+        locator = source["locator"]
+        if "fragment" in value:
+            fragment = value["fragment"]
+            if not isinstance(fragment, str) or not re.fullmatch(
+                r"[A-Za-z0-9._:/%=-]{1,256}", fragment
+            ):
+                raise ValueError("Invalid guide source fragment")
+            locator = locator.partition("#")[0] + "#" + fragment
+            if len(locator) > 2048:
+                raise ValueError("Guide source locator is too long")
+        anchor_source = _external_source(locator, quote, sources)
+        start = 0
+    step["anchor"] = {
+        "source": anchor_source,
+        "start": start,
+        "end": start + len(quote),
+        "quote": quote,
+    }
+    return step
+
+
+def parse_native_reply(
+    text: str,
+    *,
+    request: Object,
+    guide_endpoint_id: str,
+    enabled: bool = True,
+) -> NativeReply:
+    """Validate data from a reply already attributed to the delivered native turn."""
+
+    step_context = request.get("stepContext")
+    marker, separator, raw = text.partition("\n")
+    if marker.rstrip("\r") != NATIVE_GUIDE_MARKER or not separator:
+        return NativeReply({"text": text}, step_context=step_context)
+
+    fallback = "The guide returned a plan that could not be opened. Ask for the steps in chat."
+    try:
+        if len(raw.encode("utf-8")) > MAX_BODY:
+            raise ValueError("Guide payload is too large")
+        payload = json.loads(raw, object_pairs_hook=_unique_object)
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a guide object")
+        fallback = _text(payload.get("fallback"))
+        if (
+            not enabled
+            or step_context
+            or request.get("sourceAnchor")
+            or set(payload) != {"fallback", "kind", "mode", "planId", "revision", "source", "steps"}
+        ):
+            return NativeReply({"text": fallback}, step_context=step_context)
+        kind, mode, revision = payload["kind"], payload["mode"], payload["revision"]
+        if (
+            kind not in ("start", "offer")
+            or mode not in ("drill", "walkthrough")
+            or type(revision) is not int
+            or not 1 <= revision <= MAX_INTEGER
+        ):
+            raise ValueError("Invalid guide kind, mode, or revision")
+        if kind == "start" and (
+            request["intent"] != "ask"
+            or request["destination"]["kind"] == "room"
+            and guide_endpoint_id not in request["mentions"]
+        ):
+            raise ValueError("No addressed request for this start")
+
+        references: dict[str, NativeSource] = {}
+        request_text = request["body"]["text"]
+        selector = payload["source"]
+        if (
+            isinstance(selector, dict)
+            and selector.keys() == {"request"}
+            and selector["request"] is True
+        ):
+            if mode == "walkthrough" and _LINK.search(request_text):
+                raise ValueError("A URL walkthrough must identify the original URL")
+            source: Object = {
+                "kind": "message",
+                "messageId": request["messageId"],
+                "revision": request["revision"],
+            }
+        elif isinstance(selector, dict) and selector.keys() == {"url"}:
+            source = _external_source(
+                _requested_url(selector["url"], request_text), None, references
+            )
+        else:
+            raise ValueError("Missing or unrecognised guide source")
+
+        items = payload["steps"]
+        if not isinstance(items, list) or not (2 if mode == "drill" else 1) <= len(items) <= 32:
+            raise ValueError("Invalid step count")
+        steps = [_step(value, mode, source, request_text, references) for value in items]
+        if len({step["stepId"] for step in steps}) != len(steps):
+            raise ValueError("Duplicate guide step")
+        guide: Object = {
+            "kind": kind,
+            "mode": mode,
+            "guideEndpointId": guide_endpoint_id,
+            "planId": _identifier(payload["planId"]),
+            "revision": revision,
+            "source": source,
+            "steps": steps,
+        }
+        if kind == "start":
+            guide["answersMessageId"] = request["messageId"]
+        body = {"text": fallback, "guided": guide}
+        if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_BODY - 4096:
+            raise ValueError("Guide exceeds the message limit")
+        return NativeReply(body, tuple(references.values()))
+    except (ValueError, UnicodeError, RecursionError):
+        return NativeReply({"text": fallback}, step_context=step_context)
+
+
+def _unique_object(fields: list[tuple[str, Any]]) -> Object:
+    result = dict(fields)
+    if len(result) != len(fields):
+        raise ValueError("Duplicate JSON property in guide")
+    return result
+
+
+def bind_native_sources(
+    service: SourceBinder,
+    topic_id: str,
+    sources: tuple[NativeSource, ...],
+) -> None:
+    """Install the immutable guide data through the trusted workspace writer."""
+
+    for source in sources:
+        try:
+            service.bind_source(topic_id, source.source_id, source.revision, source.text)
+        except sqlite3.IntegrityError as error:
+            # An exact retry has the same hash for kind, locator and content. The
+            # daemon still checks that the immutable binding remains accessible.
+            duplicate = str(error) == (
+                "UNIQUE constraint failed: external_sources.topic, "
+                "external_sources.id, external_sources.revision"
+            )
+            if not duplicate:
+                raise
