@@ -28,3 +28,13 @@ def test_contract_fixture(case):
     validator = Draft202012Validator(SCHEMAS[case["schema"]], format_checker=FormatChecker())
     errors = list(validator.iter_errors(case["value"]))
     assert (not errors) is case["valid"], [error.message for error in errors]
+
+
+def test_installed_request_schemas_match_public_contract():
+    from importlib.resources import files
+
+    resource_root = files("macpd.api")
+    resources = {path.name: path for path in resource_root.iterdir() if path.name.endswith(".json")}
+    assert resources
+    for name, path in resources.items():
+        assert json.loads(path.read_bytes()) == SCHEMAS[Path(name).stem]

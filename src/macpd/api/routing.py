@@ -1,0 +1,158 @@
+"""Route v3 requests to authorised workspace operations."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import parse_qsl, urlsplit
+
+from macpd.store.kernel import Object, Principal, Store
+from macpd.store.wire import (
+    CAPABILITIES,
+    WIRE_VERSIONS,
+    WireError,
+    identifier,
+    invalid,
+    missing,
+    number,
+    unsupported,
+)
+
+from .validation import body
+
+_HIERARCHY = re.compile(r"/v3/conversations/(room|direct)/([^/]+)/topics/([^/]+)/messages")
+_SEEN = re.compile(r"/v3/messages/([^/]+)/seen-receipts")
+_MESSAGE = re.compile(r"/v3/messages/([^/]+)")
+_ROOM = re.compile(r"/v3/rooms/([^/]+)")
+_REVISION = re.compile(r"/v3/resources/(room|topic|message)/([^/]+)/revision")
+
+
+@dataclass(frozen=True)
+class EventStream:
+    consumer_id: str
+    after: int | None
+
+
+def negotiate(raw: bytes) -> frozenset[str]:
+    offer = body("session-request", raw)
+    ranges = offer["supported"]
+    if len({item["major"] for item in ranges}) != len(ranges) or any(
+        item["minMinor"] > item["maxMinor"] for item in ranges
+    ):
+        raise invalid()
+    if not any(item["major"] == 3 and item["minMinor"] == 0 for item in ranges):
+        raise WireError(
+            426,
+            "incompatible_version",
+            "There is no common wire version.",
+            supported=WIRE_VERSIONS,
+            repair="Use a client that supports MACP 3.0.",
+        )
+    return frozenset(offer["capabilities"]) & CAPABILITIES
+
+
+def _query(raw: str, *keys: str, required: str | None = None) -> dict[str, str]:
+    try:
+        pairs = parse_qsl(
+            raw, strict_parsing=True, keep_blank_values=True, encoding="utf-8", errors="strict"
+        )
+    except ValueError as error:
+        raise invalid() from error
+    result = dict(pairs)
+    if (
+        len(pairs) != len(result)
+        or result.keys() - set(keys)
+        or (required is not None and required not in result)
+    ):
+        raise invalid()
+    return result
+
+
+def _optional(query: dict[str, str], key: str) -> int | None:
+    return number(query[key]) if key in query else None
+
+
+def _limit(query: dict[str, str]) -> int:
+    return number(query.get("limit", "50"), minimum=1, maximum=100)
+
+
+def _feature(capabilities: frozenset[str], required: str) -> None:
+    if required not in capabilities:
+        raise unsupported()
+
+
+def route(
+    store: Store,
+    principal: Principal,
+    capabilities: frozenset[str],
+    method: str,
+    target: str,
+    raw: bytes,
+    last_event: str | None,
+) -> tuple[int, Object] | EventStream:
+    uri = urlsplit(target)
+    path, query = uri.path, uri.query
+    if method == "GET" and path == "/v3/inbox":
+        params = _query(query, "consumerId", "after", "limit", required="consumerId")
+        return 200, store.inbox(
+            principal,
+            identifier(params["consumerId"]),
+            _optional(params, "after"),
+            _limit(params),
+        )
+    if method == "GET" and path == "/v3/events":
+        _feature(capabilities, "events")
+        params = _query(query, "consumerId", "after", required="consumerId")
+        consumer = identifier(params["consumerId"])
+        store.consumer(principal, consumer)
+        after = _optional(params, "after")
+        if last_event is not None:
+            header = number(last_event)
+            if after is not None and after != header:
+                raise invalid()
+            after = header
+        return EventStream(consumer, after)
+    if method == "GET" and (match := _HIERARCHY.fullmatch(path)):
+        kind, conversation, topic = match.groups()
+        params = _query(query, "after", "through", "limit")
+        dest = dict(kind=kind, conversationId=identifier(conversation), topicId=identifier(topic))
+        return 200, store.history(
+            principal,
+            dest,
+            number(params.get("after", "0")),
+            _optional(params, "through"),
+            _limit(params),
+        )
+    if method == "GET" and (match := _SEEN.fullmatch(path)):
+        _feature(capabilities, "seen-receipts")
+        params = _query(query, "revision", "after", "limit", required="revision")
+        seen_after = params.get("after")
+        return 200, store.seen_page(
+            principal,
+            identifier(match[1]),
+            number(params["revision"], minimum=1),
+            identifier(seen_after) if seen_after is not None else None,
+            _limit(params),
+        )
+    if query:
+        raise invalid()
+    if method == "POST" and path == "/v3/messages":
+        return store.post(principal, body("message-post", raw), capabilities)
+    if method == "POST" and path == "/v3/inbox/receipts":
+        receipt: dict[str, Any] = body("delivery-receipt-request", raw)
+        return 200, store.delivery_receipt(principal, receipt["consumerId"], receipt["through"])
+    if method == "POST" and path == "/v3/seen-receipts":
+        _feature(capabilities, "seen-receipts")
+        return 200, store.record_seen(principal, body("seen-receipt-request", raw))
+    if method == "GET" and (match := _MESSAGE.fullmatch(path)):
+        return 200, store.present(principal, store.message_row(principal, identifier(match[1])))
+    if method == "GET" and (match := _REVISION.fullmatch(path)):
+        return 200, store.revision(principal, match[1], identifier(match[2]))
+    if match := _ROOM.fullmatch(path):
+        room = identifier(match[1])
+        if method == "GET":
+            return 200, store.room(principal, room)
+        if method == "PATCH":
+            return 200, store.patch_room(principal, room, body("room-patch", raw))
+    raise missing()

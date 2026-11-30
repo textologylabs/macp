@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 session-request",
+  "type": "object",
+  "properties": {
+    "supported": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "minMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "maxMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "major",
+          "minMinor",
+          "maxMinor"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"
+      },
+      "minItems": 0,
+      "maxItems": 64,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "supported",
+    "capabilities"
+  ],
+  "additionalProperties": false
+}

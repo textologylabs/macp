@@ -1,0 +1,212 @@
+"""Trusted workspace bootstrap. Credentials never enter the SQLite store."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from .private import private_directory, private_open, read_private, replace_private, writer_lock
+from .schema import SCHEMA, SCHEMA_VERSION
+from .wire import encode, identifier
+
+
+@dataclass(frozen=True)
+class EndpointSeed:
+    endpoint_id: str
+    consumer_id: str
+    kind: Literal["human", "agent"]
+    addressed_only: bool = False
+    guided: bool = True
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceSeed:
+    human: EndpointSeed = EndpointSeed("human", "human-desktop", "human")
+    agents: tuple[EndpointSeed, ...] = (
+        EndpointSeed("agent-claude", "claude-adapter", "agent", addressed_only=True),
+        EndpointSeed("agent-kiro", "kiro-adapter", "agent", addressed_only=True),
+    )
+    room_id: str = "sample-room"
+    topic_id: str = "general"
+    room_name: str = "Sample room"
+
+
+@dataclass(frozen=True)
+class EndpointCredential:
+    endpoint_id: str
+    consumer_id: str
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Workspace:
+    path: Path
+    workspace_id: str
+    room_id: str
+    topic_id: str
+    human: EndpointCredential
+    agents: tuple[EndpointCredential, ...]
+
+
+class IncompatibleStoreError(RuntimeError):
+    """The local schema is unreadable by this build."""
+
+
+def verifier(token: str) -> str:
+    return hashlib.sha256(b"macpd-bearer-v3\0" + token.encode("ascii")).hexdigest()
+
+
+def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
+    path = home / "messages.db"
+    os.close(private_open(path, os.O_RDWR | (os.O_CREAT if initialize else 0)))
+    for artifact in (home / "messages.db-wal", home / "messages.db-shm"):
+        try:
+            os.close(private_open(artifact, os.O_RDONLY))
+        except FileNotFoundError:
+            pass
+    database = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    database.row_factory = sqlite3.Row
+    try:
+        version = database.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION and not (
+            version == 0
+            and initialize
+            and database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
+        ):
+            raise IncompatibleStoreError("This workspace uses an unsupported storage schema.")
+        if database.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+            raise OSError("WAL is unavailable for this workspace")
+        database.execute("PRAGMA synchronous=FULL")
+        database.execute("PRAGMA foreign_keys=ON")
+        return database
+    except BaseException:
+        database.close()
+        raise
+
+
+def load_credentials(home: Path) -> dict[str, str]:
+    try:
+        payload = json.loads(read_private(home / "credentials.json"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(payload, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) and value.isascii()
+        for key, value in payload.items()
+    ):
+        raise ValueError("Invalid private credential store")
+    return payload
+
+
+def save_credentials(home: Path, credentials: dict[str, str]) -> None:
+    replace_private(home / "credentials.json", encode(credentials))
+
+
+def _seed(database: sqlite3.Connection, seed: WorkspaceSeed, tokens: dict[str, str]) -> None:
+    for endpoint in (seed.human, *seed.agents):
+        database.execute(
+            "INSERT INTO endpoints VALUES (?, ?, ?, ?, ?)",
+            (
+                identifier(endpoint.endpoint_id),
+                endpoint.kind,
+                endpoint.addressed_only,
+                endpoint.guided,
+                endpoint.scope,
+            ),
+        )
+    database.executemany(
+        "INSERT INTO credential_grants VALUES (?, 1, ?)",
+        ((endpoint, verifier(token)) for endpoint, token in tokens.items()),
+    )
+    database.execute(
+        "INSERT INTO conversations(id, kind, name, coordinator) VALUES (?, 'room', ?, ?)",
+        (identifier(seed.room_id), seed.room_name, seed.human.endpoint_id),
+    )
+    database.execute(
+        "INSERT INTO topics(id, conversation) VALUES (?, ?)",
+        (identifier(seed.topic_id), seed.room_id),
+    )
+    for endpoint in (seed.human, *seed.agents):
+        database.execute(
+            "INSERT INTO membership VALUES (?, ?, 1, 1, 1, ?)",
+            (seed.room_id, endpoint.endpoint_id, endpoint.kind == "human"),
+        )
+        database.execute(
+            "INSERT INTO consumers(id, endpoint, scope, lease) VALUES (?, ?, ?, ?)",
+            (identifier(endpoint.consumer_id), endpoint.endpoint_id, endpoint.scope, uuid4().hex),
+        )
+    database.executemany(
+        "INSERT INTO metadata VALUES (?, ?)",
+        (
+            ("workspace", str(uuid4())),
+            ("room", seed.room_id),
+            ("topic", seed.topic_id),
+            ("human", seed.human.endpoint_id),
+            ("agents", json.dumps([endpoint.endpoint_id for endpoint in seed.agents])),
+        ),
+    )
+
+
+def bootstrap_workspace(path: str | Path, *, seed: WorkspaceSeed | None = None) -> Workspace:
+    """Create or open private preview state while the service is stopped."""
+    home = private_directory(path)
+    with writer_lock(home):
+        database = connect(home, initialize=True)
+        try:
+            if database.execute("PRAGMA user_version").fetchone()[0] == 0:
+                seed = seed or WorkspaceSeed()
+                if seed.human.kind != "human" or any(
+                    agent.kind != "agent" for agent in seed.agents
+                ):
+                    raise ValueError("Invalid endpoint roles")
+                if not 1 <= len(seed.room_name) <= 128:
+                    raise ValueError("Invalid room name")
+                seed.room_name.encode("utf-8")
+                tokens = {
+                    endpoint.endpoint_id: secrets.token_urlsafe(32)
+                    for endpoint in (seed.human, *seed.agents)
+                }
+                database.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+                try:
+                    _seed(database, seed, tokens)
+                    save_credentials(home, tokens)
+                    database.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                    database.commit()
+                except BaseException:
+                    database.rollback()
+                    raise
+            metadata = dict(database.execute("SELECT key, value FROM metadata"))
+            values = load_credentials(home)
+            tokens = {
+                endpoint: values[endpoint]
+                for endpoint, expected in database.execute(
+                    "SELECT endpoint, verifier FROM credential_grants WHERE verifier IS NOT NULL"
+                )
+                if endpoint in values and hmac.compare_digest(verifier(values[endpoint]), expected)
+            }
+            consumers = dict(
+                database.execute("SELECT endpoint, id FROM consumers ORDER BY id DESC")
+            )
+            human = metadata["human"]
+            agents = json.loads(metadata["agents"])
+            return Workspace(
+                home,
+                metadata["workspace"],
+                metadata["room"],
+                metadata["topic"],
+                EndpointCredential(human, consumers[human], tokens.get(human, "")),
+                tuple(
+                    EndpointCredential(agent, consumers[agent], tokens.get(agent, ""))
+                    for agent in agents
+                ),
+            )
+        finally:
+            database.close()

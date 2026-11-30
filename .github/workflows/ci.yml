@@ -27,7 +27,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy --strict
-      - run: pytest --cov=macp --cov-report=term-missing --cov-fail-under=90
+      - run: pytest --cov=macp --cov=macpd --cov-report=term-missing --cov-fail-under=90
       - run: macp --version
 
   contracts:

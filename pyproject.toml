@@ -47,6 +47,9 @@ version = {attr = "macp.__version__"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"macpd.api" = ["*.json"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
@@ -64,7 +67,7 @@ testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
 
 [tool.coverage.run]
-source = ["macp"]
+source = ["macp", "macpd"]
 patch = ["subprocess"]
 
 [tool.coverage.report]
