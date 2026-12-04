@@ -12,6 +12,18 @@ interface Fixture {
   value: unknown;
 }
 
+interface GuideSemanticFixture {
+  name: string;
+  childCounts: number[];
+  repeatChildIdAcrossBranches: boolean;
+}
+
+interface GuideStep {
+  stepId: string;
+  text: string;
+  children?: GuideStep[];
+}
+
 function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
 }
@@ -41,7 +53,7 @@ test("shared Draft 2020-12 contract fixtures", async (context) => {
   assert.ok(schemas.length > 0, "no contract schemas found");
 
   // Conditional branches can require properties defined by the enclosing schema.
-  const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
+  const ajv = new Ajv2020({ allErrors: true, strict: true });
   addFormats(ajv);
   for (const file of schemas) {
     const schema = readJson(join(schemaRoot, file));
@@ -93,6 +105,37 @@ test("shared Draft 2020-12 contract fixtures", async (context) => {
         fixture.valid,
         `${fixture.schema}: ${ajv.errorsText(validate.errors)}`,
       );
+    });
+  }
+
+  // The service validates plan-wide rules. Ajv checks that these examples fit the wire shape.
+  const { cases: semanticFixtures } = readJson(
+    join(contractRoot, "guided-semantic-fixtures.json"),
+  ) as { cases: GuideSemanticFixture[] };
+  for (const fixture of semanticFixtures) {
+    await context.test(fixture.name + "-schema-shape", () => {
+      const steps = fixture.childCounts.map((count, root) => ({
+        stepId: `root-${root}`,
+        text: `Review branch ${root}.`,
+        children: Array.from({ length: count }, (_, child) => ({
+          stepId: `child-${root}-${child}`,
+          text: `Review child ${child}.`,
+        })),
+      }));
+      if (fixture.repeatChildIdAcrossBranches) {
+        steps[1].children[0].stepId = steps[0].children[0].stepId;
+      }
+      for (const name of ["message-post-walkthrough-two-levels", "message-drill-three-levels"]) {
+        const template = (fixtures as Fixture[]).find((item) => item.name === name);
+        assert.ok(template);
+        const value = structuredClone(template.value) as {
+          body: { guided: { mode: string; steps: GuideStep[] } };
+        };
+        Object.assign(value.body.guided, { mode: "walkthrough", steps });
+        const validate = validators.get(template.schema);
+        assert.ok(validate);
+        assert.ok(validate(value), ajv.errorsText(validate.errors));
+      }
     });
   }
 });

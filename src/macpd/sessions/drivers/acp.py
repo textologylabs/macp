@@ -63,6 +63,7 @@ class AcpLaunch:
     node: Path
     entry: Path
     claude: Path
+    persist_session: bool = True
 
 
 @dataclass
@@ -119,7 +120,7 @@ def _environment(scratch: Path) -> dict[str, str]:
     }
 
 
-def _setup_params(spec: SessionSpec) -> Object:
+def _setup_params(spec: SessionSpec, *, persist_session: bool) -> Object:
     config = [{"configId": "mode", "value": "default"}]
     if spec["model"] is not None:
         config.append({"configId": "model", "value": spec["model"]})
@@ -133,7 +134,7 @@ def _setup_params(spec: SessionSpec) -> Object:
                     "settingSources": [],
                     "strictMcpConfig": True,
                     "settings": {"disableAllHooks": True},
-                    "persistSession": True,
+                    "persistSession": persist_session,
                     "allowDangerouslySkipPermissions": False,
                     # MCP credentials belong in SDK initialization, never in argv.
                     "mcpServersDelivery": "initialize",
@@ -582,7 +583,7 @@ class AcpDriver:
         sid = spec["id"]
         connection = await self._connect(sid, spec["folder"])
         try:
-            params = _setup_params(spec)
+            params = _setup_params(spec, persist_session=self.config.persist_session)
             # The credential is carried only in this ACP stdio MCP descriptor.
             server = self.host.agent_ops_server(sid)
             params["mcpServers"] = [{

@@ -112,6 +112,11 @@ class ScriptedManagedPeer:
 
     kind = "managed"
     driver_version = "fixture-1"
+    # FakeDriver scripts acceptance independently, and this peer supplies usage and activity detail.
+    accepts_before_read = True
+    usage_source = "scripted-native"
+    permission_activity_status = {"allow": "completed", "deny": "denied"}
+    permission_activity_has_detail = True
     declares = {
         "deliver.wake": "idle",
         "turn.stop": True,
@@ -122,7 +127,9 @@ class ScriptedManagedPeer:
         "evidence": ["delivered", "read", "usage"],
     }
 
-    def __init__(self, host):
+    host_type = FakeHost
+
+    def __init__(self, host, case):
         self.host = host
         self.driver = registry(enable_fake=True)["fake"](host)
         self.context = {}
@@ -214,7 +221,7 @@ class ScriptedManagedPeer:
                 context_tokens=None,
                 cost_usd=None,
             ),
-            source="scripted-native",
+            source=self.usage_source,
             scope="turn",
         )
 
@@ -226,9 +233,9 @@ class ManagedCase:
         self.folder.mkdir()
         self.store = Store(self.workspace, None)
         self.clock = FakeClock()
-        self.host = FakeHost(root, self.clock)
+        self.host = peer_type.host_type(root, self.clock)
         self.peer_type = peer_type
-        self.peer = peer_type(self.host)
+        self.peer = peer_type(self.host, self)
         self.counter = 0
         self._bind_manager()
 
@@ -242,8 +249,10 @@ class ManagedCase:
 
     async def restart(self):
         self.store.database.close()
+        if hasattr(self.host, "restart"):
+            await self.host.restart()
         self.store = Store(self.workspace, None)
-        self.peer = self.peer_type(self.host)
+        self.peer = self.peer_type(self.host, self)
         self._bind_manager()
         await self.manager.recover()
 

@@ -79,7 +79,8 @@ async def S3_reply_facts_and_usage(case):
     _, message, delivery = await _request(case)
     assert case.facts(delivery) == ["queued"]
     await case.peer.accept(delivery)
-    assert case.facts(delivery) == ["queued", "delivered"]
+    accepted_facts = ["queued", "delivered"] if case.peer.accepts_before_read else ["queued"]
+    assert case.facts(delivery) == accepted_facts
     await case.peer.text(delivery, "Review complete.")
     assert case.facts(delivery) == ["queued", "delivered", "read"]
     await case.peer.report_usage(delivery)
@@ -89,7 +90,7 @@ async def S3_reply_facts_and_usage(case):
     reply = _reply(case, message)
     assert reply["body"]["text"] == "Review complete."
     assert reply["messageId"] == row["outcome_message"]
-    assert row["usage_source"] == "scripted-native"
+    assert row["usage_source"] == case.peer.usage_source
     assert json.loads(row["usage"])["inputTokens"] == 4
 
 
@@ -265,8 +266,10 @@ async def S14_session_states(case):
     await case.manager.pump()
     delivery = case.delivery(message)["id"]
     await case.peer.accept(delivery)
-    assert case.session(session)["state"] == "working"
+    accepted_state = "working" if case.peer.accepts_before_read else "ready"
+    assert case.session(session)["state"] == accepted_state
     await case.peer.text(delivery, "Finished.")
+    assert case.session(session)["state"] == "working"
     await case.peer.finish(delivery)
     assert case.session(session)["state"] == "ready"
     case.peer.block("sign-in-needed")
@@ -279,9 +282,12 @@ async def S15_interrupt_and_next_request(case):
         pytest.skip("Adapter does not declare turn.stop")
     session, message, delivery = await _request(case)
     await case.peer.accept(delivery)
+    if not case.peer.accepts_before_read:
+        await case.peer.text(delivery, "Still working.")
     await case.manager.stop(session["id"])
     # Cancel forwarding does not settle the native turn.
-    assert case.delivery(message)["state"] == "delivered"
+    expected_state = "delivered" if case.peer.accepts_before_read else "read"
+    assert case.delivery(message)["state"] == expected_state
     await case.peer.settle_interrupt(delivery)
     row = case.delivery(message)
     assert (row["state"], row["failure"]) == ("cancelled", "interrupted")
@@ -307,6 +313,8 @@ async def S16_permission_allow_and_deny(case):
         assert case.session(session)["state"] == "waiting-permission"
         await case.manager.decide(case.owner, card["id"], decision)
         await case.peer.continue_after_permission(delivery)
+        owner_decision = case.store.row("SELECT state FROM permission_requests WHERE id = ?", card["id"])
+        assert owner_decision["state"] == {"allow": "allowed", "deny": "denied"}[decision]
         assert _reply(case, message)["body"]["text"] == "The action succeeded."
         events = case.store.rows(
             """SELECT payload FROM turn_events WHERE delivery = ? AND kind = 'activity'
@@ -314,12 +322,15 @@ async def S16_permission_allow_and_deny(case):
             delivery,
         )
         started, settled = (json.loads(event["payload"]) for event in events)
-        expected = {"allow": "completed", "deny": "denied"}[decision]
+        expected = case.peer.permission_activity_status[decision]
         assert started["status"] == "started"
         assert settled["status"] == expected
         assert settled["id"] == started["id"]
         assert settled["title"] == started["title"]
-        assert settled["detail"] == {**started["detail"], "result": expected}
+        if case.peer.permission_activity_has_detail:
+            assert settled["detail"] == {**started["detail"], "result": expected}
+        else:
+            assert "detail" not in started and "detail" not in settled
         assert case.session(session)["state"] == "ready"
 
 

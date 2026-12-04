@@ -12,8 +12,10 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
+from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator, FormatChecker
 
 from macpd.api import DropResponse, bootstrap_workspace, start_service
 from macpd.store.kernel import Store
@@ -1043,3 +1045,63 @@ def test_native_endpoint_only_accesses_its_own_direct_and_disconnect_fences_it(w
             service.disconnect_direct_endpoint(endpoint, conversation)
             error(agent.call("GET", route), 401, "unauthorized")
             error(human.call("GET", route), 404, "not_found")
+
+
+def test_nested_guide_post_replay_and_page_projections_match_contract(workspace):
+    schemas = Path(__file__).resolve().parents[2] / "contracts" / "v3" / "schemas"
+
+    def validate(name, response):
+        schema = json.loads((schemas / f"{name}.json").read_text())
+        Draft202012Validator(schema, format_checker=FormatChecker()).validate(response)
+
+    with start_service(workspace) as service:
+        human = client(service, workspace.human)
+        guide = client(service, workspace.agents[0])
+        human.negotiate()
+        guide.negotiate()
+        uri = "/v3/messages"
+        status, request = human.call("POST", uri, post(workspace, key="nested-guide-request"))
+        assert status == 201
+        source = dict(kind="message", messageId=request["messageId"], revision=1)
+        anchor = dict(source=source, start=1, end=2, quote="🐈")
+        grandchild = dict(stepId="grandchild", text="Check the detail.", anchor=anchor)
+        child = dict(
+            stepId="child",
+            text="Review the supporting item.",
+            anchor=anchor,
+            children=[grandchild],
+        )
+        root = dict(stepId="root", text="Review the finding.", anchor=anchor, children=[child])
+        second_root = dict(stepId="second-root", text="Review the next finding.", anchor=anchor)
+        plan = dict(
+            kind="start",
+            answersMessageId=request["messageId"],
+            mode="drill",
+            guideEndpointId=workspace.agents[0].endpoint_id,
+            planId="nested-plan",
+            revision=1,
+            source=source,
+            steps=[root, second_root],
+        )
+        payload = post(workspace, key="nested-guide-start", replyTo=request["messageId"])
+        payload.update(intent="send", mentions=[], body={"text": "A nested drill", "guided": plan})
+        validate("message-post", payload)
+        status, accepted = guide.call("POST", uri, payload)
+        assert status == 201
+        validate("message-accepted", accepted)
+        assert guide.call("POST", uri, payload) == (200, accepted)
+
+        status, message = human.call("GET", f"{uri}/{accepted['messageId']}")
+        assert status == 200
+        validate("message", message)
+        assert message["body"]["guided"] == plan
+
+        status, history_page = human.call("GET", history(workspace))
+        assert status == 200
+        validate("history-page", history_page)
+        assert history_page["messages"][-1:] == [message]
+
+        status, inbox_page = human.call("GET", inbox(workspace.human))
+        assert status == 200
+        validate("inbox-page", inbox_page)
+        assert [entry["message"] for entry in inbox_page["entries"]] == [message]

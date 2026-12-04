@@ -14,3 +14,19 @@ The service runs one Claude ACP v1 adapter per managed session. The connector de
 | Preserve the native ID across recovery. If the history is missing, only a session with no completed turn can start fresh. | Prompting again after a service restart could repeat a tool action. The manager reconciles already handed-off deliveries against its journal. |
 
 The offline tests use a scripted child over real stdio. Earlier live probes measured approved and refused shell actions, cancellation after the first text, a ten-minute pending permission and reload with history. Live verification of this driver still needs the installed CLI/adapter pairing, the bundled guide operation, process credentials delivered through initialization, provider behavior under the installed policies and an actual long-running workload. The version check rejects Claude Code 2.1.323 and earlier. The pinned adapter identifies 2.1.323 as incompatible with initialization delivery. Later binaries still have to complete session setup. Opening a persistent real session writes a Claude transcript. The time limit of the native Bash tool remains unmeasured. [ACP v1 schema](https://agentclientprotocol.com/protocol/v1/schema) · [Pinned session implementation](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.109.0/src/v1/acp-agent.ts) · [Pinned CLI selection](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.109.0/src/claude-cli.ts)
+
+## What the client must supply
+
+Configure the service with a private scratch root, an absolute Node executable, the entry script from the pinned Claude ACP package and an absolute path to Claude Code. Keep the default persistent session setting for sessions that must survive a restart. The provider checks the existing OS account login. The client owns the working folder, the direct conversation and the owner’s permission decisions.
+
+| Observation | Client behavior |
+| --- | --- |
+| ACP first confirms a prompt on correlated model evidence. The ledger can record delivered and read together. The scripted driver can attest acceptance earlier. | Let the UI move directly to read when these facts arrive together. Show a separate delivered state only when the provider exposes one. |
+| ACP usage has source `claude-agent-acp`. The scripted driver uses `scripted-native`. | Keep the recorded source and scope when presenting counts and cost. |
+| On a rejected Bash request, ACP reports a failed tool call. The scripted driver reports denied with result detail. | Show refusal from the owner’s recorded decision. Present the native tool outcome and any independently observed disk effect separately. |
+
+## Live verification
+
+The five-prompt run checks a nested guide attached to `READY`, shell refusal, stopping after the first model text, a subsequent approved shell operation and recall after a service restart. A separately selected sixth prompt can observe Bash during a long-running integration test. Each run writes a short redacted evidence file. Check that file before reporting any live result. [Live harness commands and write locations](../../tests/hosts/acp_live/README.md)
+
+A successful five-prompt run establishes those observations for the recorded installation. The native command time limit remains open unless the separate workload gives a conclusive observation. A packaged Dock launch, other account policies, CLI versions and other operating systems still need their own checks.

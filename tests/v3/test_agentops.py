@@ -11,7 +11,7 @@ import pytest
 
 from macpd.agentops import OperationError
 from macpd.agentops.handler import Handler, active_delivery, apply_to_store
-from macpd.guides import NATIVE_GUIDE_MARKER, parse_native_reply
+from macpd.guides import NATIVE_GUIDE_MARKER, guide_steps, parse_native_reply
 from macpd.ledger import DeliveryItem, Ledger
 from macpd.store.kernel import Store
 from macpd.store.wire import WireError
@@ -122,7 +122,8 @@ def _error(code, function, *args, **options):
 
 
 @pytest.mark.parametrize("case", ["room", "direct"], indirect=True)
-def test_stage_then_answer_through_shared_handler(case):
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_stage_then_answer_through_shared_handler(case, depth):
     ledger, session, folder = case
     store = ledger.store
     delivery, item = _turn(case)
@@ -133,7 +134,20 @@ def test_stage_then_answer_through_shared_handler(case):
     second = folder / "more.txt"
     second.write_text("file two: beta")
     guide = _plan({"file": alias.name})
-    guide["plan"]["steps"][1]["source"] = {"file": second.name}
+    root, other = guide["plan"]["steps"]
+    other["source"] = {"file": second.name}
+    if depth >= 2:
+        child = {
+            "stepId": "child",
+            "text": "Check the second file.",
+            "quote": "two",
+            "source": {"file": second.name},
+        }
+        root["children"] = [child]
+        if depth == 3:
+            child["children"] = [
+                {"stepId": "leaf", "text": "Return to the plan source.", "quote": "one"}
+            ]
     guide["sources"] = [
         {"path": alias.name, "excerpt": "file one: alpha"},
         {"path": second.name, "excerpt": "file two: beta"},
@@ -167,11 +181,25 @@ def test_stage_then_answer_through_shared_handler(case):
             store.message_row(unrelated, result["message_id"])
     assert posted["body"]["text"] == text["text"]
     assert posted["body"]["guided"]["answersMessageId"] == item.message
-    source = posted["body"]["guided"]["steps"][0]["anchor"]["source"]
-    assert (
-        store.row("SELECT text FROM external_sources WHERE id = ?", source["sourceId"])["text"]
-        == "file one: alpha"
-    )
+    steps = guide_steps(posted["body"]["guided"]["steps"], mode="drill")
+    expected = [("first", alias.name, "file one: alpha", "alpha")]
+    if depth >= 2:
+        expected.append(("child", second.name, "file two: beta", "two"))
+    if depth == 3:
+        expected.append(("leaf", alias.name, "file one: alpha", "one"))
+    expected.append(("second", second.name, "file two: beta", "beta"))
+    assert [step["stepId"] for step in steps] == [step_id for step_id, *_ in expected]
+    for step, (_, path, excerpt, quote) in zip(steps, expected, strict=True):
+        anchor = step["anchor"]
+        source = anchor["source"]
+        assert source["locator"] == f"file:{path}"
+        assert anchor["quote"] == excerpt[anchor["start"] : anchor["end"]] == quote
+        assert store.external_preview(
+            store.authenticate(store.workspace.human.token),
+            result["message_id"],
+            source["sourceId"],
+            source["revision"],
+        )["text"] == excerpt
     assert ledger._delivery(delivery)["outcome_message"] == result["message_id"]
     assert ledger._delivery(delivery)["state"] == "answered"
     assert ledger._delivery(delivery)["slot_released"] == 1
@@ -321,6 +349,35 @@ def test_file_scope_and_invalid_excerpts(case):
     _error("invalid_plan", _apply, case, delivery, "start_guide", guide)
     assert ledger.store.row("SELECT count(*) AS n FROM agent_operation_receipts")["n"] == 0
     assert ledger.store.row("SELECT count(*) AS n FROM external_sources")["n"] == 0
+
+
+@pytest.mark.parametrize(
+    "reason", ["unauthorised-file", "unmatched-quote", "duplicate-id", "single-drill-root"]
+)
+def test_handler_rejects_invalid_nested_drill_without_binding_sources(case, reason):
+    ledger, _, folder = case
+    delivery, _ = _turn(case)
+    (folder / "review.txt").write_text("alpha beta details")
+    guide = _plan({"file": "review.txt"})
+    guide["sources"] = [{"path": "review.txt", "excerpt": "alpha beta details"}]
+    roots = guide["plan"]["steps"]
+    leaf = {"stepId": "leaf", "text": "Check details.", "quote": "details"}
+    roots[0]["children"] = [
+        {"stepId": "child", "text": "Check beta.", "quote": "beta", "children": [leaf]}
+    ]
+    if reason == "unauthorised-file":
+        (folder / "unpinned.txt").write_text("details")
+        leaf["source"] = {"file": "unpinned.txt"}
+    elif reason == "unmatched-quote":
+        leaf["quote"] = "missing"
+    elif reason == "duplicate-id":
+        leaf["stepId"] = roots[1]["stepId"]
+    elif reason == "single-drill-root":
+        roots.pop()
+
+    _error("invalid_plan", _apply, case, delivery, "start_guide", guide)
+    assert not ledger.store.rows("SELECT id FROM external_sources")
+    assert not ledger.store.rows("SELECT delivery FROM agent_operation_receipts")
 
 
 def test_file_source_extension_stays_out_of_legacy_marker(case):

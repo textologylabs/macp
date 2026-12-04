@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, TypeAlias, cast
 from uuid import uuid4
 
+from macpd.guides import guide_steps
 from macpd.rooms.service import RoomService
 
 from .wire import (
@@ -36,6 +37,13 @@ from .workspace import Workspace, connect, load_credentials, save_credentials, v
 Object: TypeAlias = dict[str, Any]
 Fault: TypeAlias = Callable[[str], None]
 EVENT_RETENTION = 1024
+
+
+def _guide_steps(guide: Object) -> tuple[Object, ...]:
+    try:
+        return guide_steps(guide["steps"], mode=guide["mode"])
+    except ValueError as error:
+        raise invalid() from error
 
 
 @dataclass(frozen=True)
@@ -206,7 +214,7 @@ class Store:
                 self.checked_source(principal, row["topic"], guided["source"])
                 if guided["kind"] == "start":
                     self.message_row(principal, guided["answersMessageId"])
-                for step in guided["steps"]:
+                for step in _guide_steps(guided):
                     if "anchor" in step:
                         self.checked_anchor(principal, row["topic"], step["anchor"])
         except WireError:
@@ -224,7 +232,7 @@ class Store:
         if guide := message["body"].get("guided"):
             references.append(guide["source"])
             references.extend(
-                step["anchor"]["source"] for step in guide["steps"] if "anchor" in step
+                step["anchor"]["source"] for step in _guide_steps(guide) if "anchor" in step
             )
         for source in references:
             if (
@@ -268,10 +276,7 @@ class Store:
                 ):
                     raise forbidden()
             self.checked_source(principal, topic["id"], guide["source"])
-            steps = guide["steps"]
-            if len({step["stepId"] for step in steps}) != len(steps):
-                raise invalid()
-            for step in steps:
+            for step in _guide_steps(guide):
                 if "anchor" in step:
                     self.checked_anchor(principal, topic["id"], step["anchor"])
         if context := payload.get("stepContext", parent.get("stepContext")):
@@ -283,19 +288,19 @@ class Store:
                 branch = json.loads(self.message_row(principal, previous)["payload"])
             if plan["planId"] != context["planId"] or plan["revision"] != context["revision"]:
                 raise invalid()
-            step = next(
-                (step for step in plan["steps"] if step["stepId"] == context["stepId"]), None
+            context_step = next(
+                (step for step in _guide_steps(plan) if step["stepId"] == context["stepId"]), None
             )
-            if step is None or step["text"] != context["passage"]:
+            if context_step is None or context_step["text"] != context["passage"]:
                 raise invalid()
             self.checked_source(principal, topic["id"], plan["source"])
             references = [
                 plan["source"],
                 dict(kind="message", messageId=branch["messageId"], revision=branch["revision"]),
             ]
-            if "anchor" in step:
-                self.checked_anchor(principal, topic["id"], step["anchor"])
-                references.append(step["anchor"]["source"])
+            if "anchor" in context_step:
+                self.checked_anchor(principal, topic["id"], context_step["anchor"])
+                references.append(context_step["anchor"]["source"])
             return tuple(references)
         return ()
 

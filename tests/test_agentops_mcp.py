@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from macpd.agentops import OperationError, private
 from macpd.agentops.credentials import PATH, SOCKET_ENV, TOKEN_ENV
 from macpd.agentops.mcp import _UnixConnection
 from macpd.api import bootstrap_workspace, start_service
+from macpd.api.service import _Connection
 from macpd.store.wire import utc_now
 
 _GUIDE = {"kind": "walkthrough", "plan": {"steps": []}}
@@ -166,6 +168,64 @@ def test_scope_rotation_and_public_authority_are_disjoint(binding):
     ]
 
 
+@pytest.mark.parametrize(
+    ("method", "content_type", "session_header", "status", "code"),
+    [
+        ("POST", "application/json", "MACP-Session: managed-b\r\n", 400, "invalid_request"),
+        ("GET", "application/json", "", 400, "invalid_request"),
+        ("POST", "text/plain", "", 400, "invalid_request"),
+        ("POST", "application/json", "", 409, "request_closed"),
+        ("POST", "application/json", "", 503, "storage_unavailable"),
+    ],
+)
+def test_early_rejection_drains_delayed_body(
+    binding, monkeypatch, method, content_type, session_header, status, code
+):
+    _, service, turns, calls = binding
+    token = service.agent_ops_server("managed-a")["env"][TOKEN_ENV]
+    if status == 409:
+        turns.clear()
+    if status == 503:
+        def unavailable(*args):
+            raise sqlite3.OperationalError("synthetic storage failure")
+
+        monkeypatch.setattr(private, "active_delivery", unavailable)
+
+    draining = threading.Event()
+    setup = _Connection.setup
+
+    def signal_body_read(connection):
+        setup(connection)
+        read = connection.rfile.read
+
+        def signal(size):
+            draining.set()
+            return read(size)
+
+        connection.rfile.read = signal
+
+    monkeypatch.setattr(_Connection, "setup", signal_body_read)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(5)
+        client.connect(str(service.socket_path))
+        client.sendall(
+            (
+                f"{method} {PATH} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n"
+                f"{session_header}Content-Length: 2\r\nContent-Type: {content_type}\r\n\r\n"
+            ).encode("ascii")
+        )
+        assert draining.wait(timeout=5)
+        client.sendall(b"{}")
+        with http.client.HTTPResponse(client) as response:
+            response.begin()
+            assert response.status == status
+            assert response.getheader("Connection") == "close"
+            body = response.read()
+    assert token.encode() not in body
+    assert json.loads(body)["error"]["code"] == code
+    assert calls == []
+
+
 def test_delayed_body_cannot_act_on_next_delivery(binding, monkeypatch):
     _, service, turns, calls = binding
     descriptor = service.agent_ops_server("managed-a")
@@ -300,6 +360,7 @@ import sys
 root, workspace_path = sys.argv[1:]
 sys.path.insert(0, root)
 from macpd.api import bootstrap_workspace, start_service
+from macpd.api.service import _Connection
 
 with start_service(bootstrap_workspace(workspace_path)) as service:
     server = service.agent_ops_server("managed-from-archive")

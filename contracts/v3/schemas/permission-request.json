@@ -148,7 +148,9 @@
           "then": {
             "type": "object",
             "properties": {
-              "folder": false
+              "folder": false,
+              "command": {},
+              "cwd": {}
             },
             "required": [
               "command",

@@ -113,18 +113,20 @@ def _request(reader: BufferedIOBase, *, session_writes: bool = False) -> _Reques
     size = number(headers.get("content-length", "0"))
     if size > MAX_BODY:
         raise _oversize()
-    method_text, target_text = method.decode("ascii"), target.decode("ascii")
-    if method == b"GET":
-        if size != 0:
+    return _Request(method.decode("ascii"), target.decode("ascii"), headers, size)
+
+
+def _validate_body_headers(request: _Request, *, session_writes: bool) -> None:
+    if request.method == "GET":
+        if request.size != 0:
             raise invalid()
-    elif size == 0:
-        if method != b"DELETE" and not (
-            session_writes and routing.session_write_allows_empty(method_text, target_text)
+    elif request.size == 0:
+        if request.method != "DELETE" and not (
+            session_writes and routing.session_write_allows_empty(request.method, request.target)
         ):
             raise invalid()
-    elif not _CONTENT_TYPE.fullmatch(headers.get("content-type", "")):
+    elif not _CONTENT_TYPE.fullmatch(request.headers.get("content-type", "")):
         raise invalid()
-    return _Request(method_text, target_text, headers, size)
 
 
 class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -227,6 +229,7 @@ class _Connection(socketserver.StreamRequestHandler):
                 request = _request(self.rfile, session_writes=runtime is not None)
                 if request is None:
                     return
+                _validate_body_headers(request, session_writes=runtime is not None)
                 close = "close" in {
                     value.strip().lower()
                     for value in request.headers.get("connection", "").split(",")
@@ -340,19 +343,14 @@ class _Connection(socketserver.StreamRequestHandler):
                 self.respond(*result, close=close)
             except (OSError, DropResponse):
                 return
-            except sqlite3.Error:
-                self.error(
-                    WireError(503, "storage_unavailable", "Local storage is unavailable."),
-                    request_id,
-                    True,
-                )
-                return
-            except WireError as error:
+            except (sqlite3.Error, WireError) as error:
+                if isinstance(error, sqlite3.Error):
+                    error = WireError(503, "storage_unavailable", "Local storage is unavailable.")
+                    close = True
                 if raw is None:
                     close = True
-                    if error.status == 401 and request is not None:
-                        # Drain only the framed, size-checked body. Closing while the
-                        # client is still sending it can hide the 401 behind a broken pipe.
+                    if request is not None and request.size:
+                        # A client still sending a framed body can lose the error to a broken pipe.
                         try:
                             self.rfile.read(request.size)
                         except OSError:

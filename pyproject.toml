@@ -65,6 +65,7 @@ files = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
+markers = ["live: opt-in tests using an installed external adapter and paid Claude subscription"]
 
 [tool.coverage.run]
 source = ["macp", "macpd"]
