@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent operation",
+  "type": "object",
+  "properties": {
+    "op": {
+      "enum": [
+        "answer",
+        "start_guide"
+      ]
+    },
+    "input": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "op",
+    "input"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "answer"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guide": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "text"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "start_guide"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "drill",
+                  "walkthrough"
+                ]
+              },
+              "plan": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "kind",
+              "plan"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "description": "Operation payload. The service authenticates the binding and resolves the active delivery. Guide plans retain exact source excerpts and are checked by the service's guide validator."
+}

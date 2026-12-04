@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent permission request",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+    },
+    "deliveryId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "toolCallId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "command",
+            "edit",
+            "other"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "Classify multi-target and ambiguous edits as other. They are ineligible for remembered rules and automatic approval."
+    },
+    "detail": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "pending",
+        "allowed",
+        "denied",
+        "expired",
+        "cancelled"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "suggestedRule": {
+      "$ref": "#/$defs/rule"
+    }
+  },
+  "required": [
+    "id",
+    "sessionId",
+    "deliveryId",
+    "conversationId",
+    "tool",
+    "summary",
+    "action",
+    "detail",
+    "state",
+    "createdAt",
+    "expiresAt"
+  ],
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "command",
+            "edit"
+          ]
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "folder": false
+            },
+            "required": [
+              "command",
+              "cwd"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "edit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "command": false,
+              "cwd": false
+            },
+            "required": [
+              "folder"
+            ]
+          }
+        }
+      ],
+      "description": "A session-scoped suggestion. Command rules match the exact command and working directory. Edit rules apply to recognised edit actions on resolved paths under the session folder. They exclude .git, .claude, .mcp.json and shell startup files. The service resolves paths and rejects uncertain or protected targets before applying a rule."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "other"
+              }
+            }
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "suggestedRule": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            }
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "suggestedRule": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "edit"
+              }
+            }
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "suggestedRule": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "edit"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

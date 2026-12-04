@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "initial": {
+    "managed": {"checkPassed": "ready", "checkFailed": "blocked"},
+    "attached": {"consentPending": "pairing"}
+  },
+  "states": {
+    "pairing": {"managed": [], "attached": ["ready", "away", "closed", "blocked", "stopped", "lost"]},
+    "ready": {"managed": ["working", "blocked", "stopped", "lost"], "attached": ["working", "away", "closed", "blocked", "stopped", "lost"]},
+    "working": {"managed": ["waiting-permission", "ready", "blocked", "stopped", "lost"], "attached": ["ready", "away", "closed", "blocked", "stopped", "lost"]},
+    "waiting-permission": {"managed": ["working", "ready", "blocked", "stopped", "lost"], "attached": []},
+    "away": {"managed": [], "attached": ["ready", "working", "closed", "blocked", "stopped", "lost"]},
+    "closed": {"managed": [], "attached": ["ready", "away", "blocked", "stopped", "lost"]},
+    "blocked": {"managed": ["ready", "stopped", "lost"], "attached": ["pairing", "ready", "away", "closed", "stopped", "lost"]},
+    "stopped": {"managed": [], "attached": []},
+    "lost": {"managed": [], "attached": []}
+  },
+  "guards": {
+    "managedReadyRequiresCheck": true,
+    "managedWaitingRequiresActiveDeliveryAndOpenPermission": true,
+    "managedExitTurnRequiresTerminalDelivery": true,
+    "attachedReadyRequiresConsentAndListening": true,
+    "attachedWorkingRequiresConsentAndUnresolvedAcceptedDelivery": true
+  },
+  "terminal": ["stopped", "lost"]
+}

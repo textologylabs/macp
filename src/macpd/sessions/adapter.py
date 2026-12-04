@@ -1,0 +1,317 @@
+"""Adapter API 1 for managed and attached agent sessions."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Literal, Protocol, TypedDict
+
+SessionState = Literal[
+    "pairing", "ready", "working", "waiting-permission", "away", "closed",
+    "blocked", "stopped", "lost",
+]
+ReasonCode = Literal[
+    "not-installed", "update-needed", "sign-in-needed", "folder-missing", "folder-untrusted",
+    "native-missing", "busy", "launch-failed", "stream-invalid", "login-mismatch",
+    "model-unavailable", "context-limit", "budget", "timeout", "interrupted", "not-listening",
+    "restart-watch", "later-version", "unsupported", "app-quit", "service-restart",
+    "no-reply",
+]
+Profile = Literal["neutral", "personal", "own"]
+PermissionPreset = Literal["ask", "allow-edits"]
+ActionKind = Literal["command", "edit", "other"]
+
+
+class AdapterError(Exception):
+    """A typed failure with detail safe to show to the owner."""
+
+    code: ReasonCode
+    detail: str
+
+
+class Check(TypedDict):
+    state: Literal["ready", "blocked"]
+    tool_version: str | None
+    login: str | None
+    missing: Sequence[str]
+    reason: ReasonCode | None
+    detail: str | None
+
+
+class SessionSpec(TypedDict):
+    id: str
+    name: str
+    folder: Path
+    profile: Profile
+    permissions: PermissionPreset
+    model: str | None
+    brief: str | None
+    conversation: str | None
+
+
+class Opened(TypedDict):
+    native_id: str
+    state: Literal["ready", "pairing"]
+
+
+class Recovered(TypedDict):
+    native_id: str
+    state: Literal["ready", "pairing", "away", "closed"]
+
+
+class Session(TypedDict):
+    spec: SessionSpec
+    kind: Literal["managed", "attached"]
+    native_id: str
+    state: SessionState
+    tool_version: str | None
+    has_completed_turn: bool
+
+
+class Delivery(TypedDict):
+    id: str
+    frame: Mapping[str, object]
+    prompt: str
+    expires_at: datetime
+
+
+class OpenDelivery(TypedDict):
+    delivery: Delivery
+    last_sequence: int
+
+
+class ManagedProcess(Protocol):
+    """Host-owned child and process group. Identity includes the recorded starting time."""
+
+    @property
+    def pid(self) -> int: ...
+
+    @property
+    def started_at(self) -> datetime: ...
+
+    async def write(self, data: bytes) -> None: ...
+    async def read_stdout(self, limit: int) -> bytes: ...
+    async def read_stderr(self, limit: int) -> bytes: ...
+    async def wait(self) -> int: ...
+
+    async def terminate_group(self) -> None:
+        """Reap the group under host supervision."""
+        ...
+
+
+class StdioServer(TypedDict):
+    name: str
+    command: Path
+    args: Sequence[str]
+    env: Mapping[str, str]
+
+
+class Host(Protocol):
+    """Narrow service facilities for an adapter. Kernel and credentials stay private."""
+
+    async def launch(
+        self, session_id: str, executable: Path, args: Sequence[str], *,
+        cwd: Path, env: Mapping[str, str],
+    ) -> ManagedProcess:
+        """Launch absolute executable directly with an explicit environment and watchdog."""
+        ...
+
+    def scratch(self, session_id: str) -> Path:
+        """Return private session storage for bounded, redacted recovery evidence."""
+        ...
+
+    def agent_ops_server(self, session_id: str) -> StdioServer:
+        """Return the bundled MCP descriptor. Put the session credential only in its env."""
+        ...
+
+    def now(self) -> datetime:
+        """Return service UTC time."""
+        ...
+
+    def log(self, message: str, *, fields: Mapping[str, object]) -> None:
+        """Record diagnostic detail through the host's redactor."""
+        ...
+
+
+class EventEnvelope(TypedDict):
+    delivery_id: str
+    seq: int
+    at: datetime
+
+
+class AcceptanceEvidence(TypedDict, total=False):
+    evidence: Literal["delivered", "read"]
+
+
+class Accepted(EventEnvelope, AcceptanceEvidence):
+    """Correlated receipt. The default is delivered. Attached can attest read explicitly."""
+
+    kind: Literal["accepted"]
+
+
+class Text(EventEnvelope):
+    """Append model-derived text in order, including streamed chunks."""
+
+    kind: Literal["text"]
+    block: str
+
+
+class ActivityPatch(TypedDict, total=False):
+    tool_kind: str
+    title: str
+    detail: Mapping[str, object]
+    status: Literal["started", "completed", "failed", "denied"]
+
+
+class Activity(EventEnvelope, ActivityPatch):
+    """Merge tool patches by call id. Origin stays fixed across updates.
+
+    Tool status describes the native result. The manager records independently
+    verified effects and permission decisions as separate evidence.
+    """
+
+    kind: Literal["activity"]
+    id: str
+    origin: Literal["external", "service"]
+
+
+class ActionDetail(TypedDict, total=False):
+    command: str
+    path: str
+    cwd: str
+
+
+class DecisionOptions(TypedDict, total=False):
+    remember: bool
+    message: str
+
+
+class PermissionDecision(DecisionOptions):
+    """The owner's service-validated decision. The driver returns a native one-shot option."""
+
+    decision: Literal["allow", "deny"]
+
+
+class SettlePermission(Protocol):
+    async def __call__(self, decision: PermissionDecision | None, /) -> None:
+        """Settle the pending call once. None means withdrawn, expiry is a denial.
+
+        Resolve the offered one-shot option in the driver. A missing safe deny option
+        requires cancelling the native prompt.
+        """
+        ...
+
+
+class PermissionCall(TypedDict, total=False):
+    tool_call_id: str
+
+
+class Permission(EventEnvelope, PermissionCall):
+    """A native permission RPC held pending without blocking the serial sink.
+
+    Classify path-based operations with multiple targets or ambiguous paths as
+    other. They are ineligible for remembered rules and automatic allowance.
+    """
+
+    kind: Literal["permission"]
+    id: str
+    tool: str
+    summary: str
+    action: ActionKind
+    detail: ActionDetail
+    expires_at: datetime
+    settle: SettlePermission
+
+
+class RawUsage(TypedDict):
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    context_tokens: int | None
+    cost_usd: float | None
+
+
+class Usage(EventEnvelope):
+    """Raw native counters with provenance. A stopped turn reports no figures."""
+
+    kind: Literal["usage"]
+    figures: RawUsage
+    source: str
+    scope: Literal["turn", "snapshot", "cumulative"]
+
+
+class EndDetail(TypedDict, total=False):
+    reason: ReasonCode
+    stop_reason: str
+
+
+class Ended(EventEnvelope, EndDetail):
+    """Native prompt settlement. Only the manager classifies the durable outcome."""
+
+    kind: Literal["ended"]
+    outcome: Literal["completed", "failed", "interrupted"]
+
+
+TurnEvent = Accepted | Text | Activity | Permission | Usage | Ended
+
+
+class EventSink(Protocol):
+    async def __call__(self, event: TurnEvent, /) -> None:
+        """Accept all events through one serialized path, in strictly increasing seq order.
+
+        Sequence starts at 1 per delivery and recovery preserves journaled sequence
+        numbers. One terminal event ends the delivery's stream. Acceptance precedes
+        model evidence. Transport writes and setup updates attest neither acceptance
+        nor consumption. First model-derived text or tool activity attests consumption
+        for a managed turn.
+        At settlement the manager derives the reply from text after the last external
+        action, ignoring the service's own tools. Empty or whitespace-only closing
+        text on native completion fails the delivery with no-reply. Keep the request
+        available for manual retry and retain side-effect evidence. The sink never
+        waits for a person.
+        """
+        ...
+
+
+class SessionAdapter(Protocol):
+    """Six asynchronous verbs. The manager supplies a Host when creating the adapter."""
+
+    async def check(self) -> Check:
+        """Check local binary, version and account without prompting or spending."""
+        ...
+
+    async def open(self, spec: SessionSpec) -> Opened:
+        """Allocate a native id without a turn. ACP initializes and calls session/new.
+
+        A checked managed session is ready. An attached route begins by pairing.
+        """
+        ...
+
+    async def deliver(self, session: Session, delivery: Delivery, sink: EventSink) -> None:
+        """Hand one frame to its route and return without waiting for turn settlement.
+
+        ACP starts session/prompt. Correlated updates and its terminal response go
+        through the sink. A pending permission RPC is settled through its callback.
+        """
+        ...
+
+    async def interrupt(self, session: Session, delivery_id: str) -> bool:
+        """Request session/cancel. True acknowledges forwarding, not prompt settlement."""
+        ...
+
+    async def recover(
+        self, session: Session, open_deliveries: Sequence[OpenDelivery], sink: EventSink,
+    ) -> Recovered:
+        """Reap before relaunch, load native history and fence replay from live events.
+
+        Emit journaled evidence through the same sink. Incomplete turns are failed
+        without automatic retry. Lost completed history raises native-missing, while
+        an unused session may return a replacement id for an atomic manager rebind.
+        """
+        ...
+
+    async def close(self, session: Session, *, forget: bool = False) -> None:
+        """Detach or shut down host-owned processes, retaining native conversation data."""
+        ...

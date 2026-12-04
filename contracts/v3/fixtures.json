@@ -1489,5 +1489,1089 @@
       "viewerEndpointId": "human",
       "condition": "delivered"
     }
+  },
+  {
+    "name": "connector-manifest-claude-code",
+    "schema": "connector-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.claude-code",
+      "name": "Claude Code",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Anthropic’s coding agent, run through ACP.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "claude"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://code.claude.com/docs/en/setup"
+        }
+      ],
+      "notice": "Claude Code uses the account signed in on this computer. Commands you approve run as your OS user and can access service credentials. Permission cards help prevent mistakes.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "acp",
+          "label": "Start a new session",
+          "declares": {
+            "deliver.wake": "idle",
+            "turn.stop": true,
+            "turn.events": [
+              "text",
+              "activity"
+            ],
+            "permissions.routed": true,
+            "guide.plan": true,
+            "presence": "exact",
+            "evidence": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "connector-manifest-codex",
+    "schema": "connector-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.codex",
+      "name": "Codex",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "OpenAI’s coding agent.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "codex"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://developers.openai.com/codex/cli"
+        }
+      ],
+      "notice": "Turns run in Codex on this computer under the account signed in to it.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "codex-app-server",
+          "label": "Start a new session",
+          "declares": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "connector-manifest-kiro",
+    "schema": "connector-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.kiro",
+      "name": "Kiro",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Kiro’s command-line coding agent.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "kiro-cli"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://kiro.dev/docs/cli/"
+        }
+      ],
+      "notice": "Turns run in Kiro on this computer under the account signed in to it.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "kiro-acp",
+          "label": "Start a new session",
+          "declares": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "connector-manifest-future-registry-entry",
+    "schema": "connector-manifest",
+    "valid": true,
+    "value": {
+      "manifestVersion": 2,
+      "id": "example.future-tool",
+      "name": "Claude Code",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Anthropic’s coding agent, run through ACP.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "future-tool"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://code.claude.com/docs/en/setup"
+        }
+      ],
+      "notice": "Claude Code uses the account signed in on this computer. Commands you approve run as your OS user and can access service credentials. Permission cards help prevent mistakes.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "future-protocol",
+          "label": "Start a new session",
+          "declares": {
+            "deliver.wake": "idle",
+            "turn.stop": true,
+            "turn.events": [
+              "text",
+              "activity"
+            ],
+            "permissions.routed": true,
+            "guide.plan": true,
+            "presence": "exact",
+            "evidence": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          }
+        }
+      ],
+      "futureMetadata": {
+        "label": "Example"
+      }
+    }
+  },
+  {
+    "name": "connector-manifest-shell",
+    "schema": "connector-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.claude-code",
+      "name": "Claude Code",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Anthropic’s coding agent, run through ACP.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "bash"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://code.claude.com/docs/en/setup"
+        }
+      ],
+      "notice": "Turns run in Claude Code on this computer under the account signed in to it.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "acp",
+          "label": "Start a new session",
+          "declares": {
+            "deliver.wake": "idle",
+            "turn.stop": true,
+            "turn.events": [
+              "text",
+              "activity"
+            ],
+            "permissions.routed": true,
+            "guide.plan": true,
+            "presence": "exact",
+            "evidence": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "connector-manifest-absolute-path",
+    "schema": "connector-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.claude-code",
+      "name": "Claude Code",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Anthropic’s coding agent, run through ACP.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "/bin/claude"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://code.claude.com/docs/en/setup"
+        }
+      ],
+      "notice": "Turns run in Claude Code on this computer under the account signed in to it.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "acp",
+          "label": "Start a new session",
+          "declares": {
+            "deliver.wake": "idle",
+            "turn.stop": true,
+            "turn.events": [
+              "text",
+              "activity"
+            ],
+            "permissions.routed": true,
+            "guide.plan": true,
+            "presence": "exact",
+            "evidence": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "connector-manifest-wrong-tool",
+    "schema": "connector-manifest",
+    "valid": false,
+    "value": {
+      "manifestVersion": 2,
+      "id": "macp.claude-code",
+      "name": "Claude Code",
+      "publisher": "MACP project",
+      "icon": "glyph:terminal",
+      "description": "Anthropic’s coding agent, run through ACP.",
+      "adapterApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "codex"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://code.claude.com/docs/en/setup"
+        }
+      ],
+      "notice": "Turns run in Claude Code on this computer under the account signed in to it.",
+      "adapters": [
+        {
+          "id": "start",
+          "kind": "managed",
+          "driver": "acp",
+          "label": "Start a new session",
+          "declares": {
+            "deliver.wake": "idle",
+            "turn.stop": true,
+            "turn.events": [
+              "text",
+              "activity"
+            ],
+            "permissions.routed": true,
+            "guide.plan": true,
+            "presence": "exact",
+            "evidence": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "capabilities-additive-fields",
+    "schema": "capabilities",
+    "valid": true,
+    "value": {
+      "v": 1,
+      "values": {
+        "turn.stop": true,
+        "future.annotation": {
+          "notes": true
+        }
+      },
+      "assumed": [
+        "turn.stop"
+      ],
+      "failed": [],
+      "future": true
+    }
+  },
+  {
+    "name": "capabilities-missing-version",
+    "schema": "capabilities",
+    "valid": false,
+    "value": {
+      "values": {
+        "turn.stop": true,
+        "future.annotation": {
+          "notes": true
+        }
+      },
+      "assumed": [
+        "turn.stop"
+      ],
+      "failed": [],
+      "future": true
+    }
+  },
+  {
+    "name": "capabilities-unknown-producer-wake",
+    "schema": "capabilities",
+    "valid": false,
+    "value": {
+      "v": 1,
+      "values": {
+        "deliver.wake": "unconfirmed"
+      },
+      "assumed": [
+        "turn.stop"
+      ],
+      "failed": [],
+      "future": true
+    }
+  },
+  {
+    "name": "session-ready",
+    "schema": "session",
+    "valid": true,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "state": "ready",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      }
+    }
+  },
+  {
+    "name": "session-unknown-producer-reason",
+    "schema": "session",
+    "valid": false,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "state": "blocked",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      },
+      "reason": "unexpected-reason"
+    }
+  },
+  {
+    "name": "session-start-dry-run",
+    "schema": "session-start",
+    "valid": true,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "idempotencyKey": "start-1",
+      "dryRun": true
+    }
+  },
+  {
+    "name": "session-start-removed-preset",
+    "schema": "session-start",
+    "valid": false,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "read-only",
+      "idempotencyKey": "start-1"
+    }
+  },
+  {
+    "name": "delivery-page-whole-delivery-fact",
+    "schema": "delivery-page",
+    "valid": true,
+    "value": {
+      "deliveries": [
+        {
+          "id": "del-1",
+          "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recipientEndpointId": "agent-1",
+          "state": "delivered",
+          "facts": [
+            {
+              "ordinal": 0,
+              "fact": "delivered",
+              "at": "2026-12-04T16:31:00Z",
+              "attester": "driver"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "delivery-page-null-ordinal",
+    "schema": "delivery-page",
+    "valid": false,
+    "value": {
+      "deliveries": [
+        {
+          "id": "del-1",
+          "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recipientEndpointId": "agent-1",
+          "state": "delivered",
+          "facts": [
+            {
+              "ordinal": null,
+              "fact": "delivered",
+              "at": "2026-12-04T16:31:00Z",
+              "attester": "driver"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "frame-direct-request",
+    "schema": "frame",
+    "valid": true,
+    "value": {
+      "frame": 1,
+      "delivery": "del-1",
+      "kind": "request",
+      "expiresAt": "2026-12-04T16:31:00Z",
+      "session": {
+        "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Claude",
+        "endpointId": "agent-1",
+        "role": "agent"
+      },
+      "conversation": {
+        "kind": "direct",
+        "id": "direct-1",
+        "name": "Claude"
+      },
+      "topic": {
+        "id": "topic-1",
+        "name": "General"
+      },
+      "contextRule": "addressed-lineage",
+      "context": [],
+      "items": [
+        {
+          "request": "req-1",
+          "message": {
+            "id": "msg-1",
+            "revision": 1,
+            "from": {
+              "endpointId": "human-1"
+            },
+            "sentAt": "2026-12-04T16:31:00Z",
+            "text": "Summarize the changes."
+          }
+        }
+      ],
+      "allowed": [
+        "start_guide"
+      ]
+    }
+  },
+  {
+    "name": "frame-empty-items",
+    "schema": "frame",
+    "valid": false,
+    "value": {
+      "frame": 1,
+      "delivery": "del-1",
+      "kind": "request",
+      "expiresAt": "2026-12-04T16:31:00Z",
+      "session": {
+        "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Claude",
+        "endpointId": "agent-1",
+        "role": "agent"
+      },
+      "conversation": {
+        "kind": "direct",
+        "id": "direct-1",
+        "name": "Claude"
+      },
+      "topic": {
+        "id": "topic-1",
+        "name": "General"
+      },
+      "contextRule": "addressed-lineage",
+      "context": [],
+      "items": [],
+      "allowed": [
+        "start_guide"
+      ]
+    }
+  },
+  {
+    "name": "agent-op-manager-answer",
+    "schema": "agent-op",
+    "valid": true,
+    "value": {
+      "op": "answer",
+      "input": {
+        "text": "The change is ready."
+      }
+    }
+  },
+  {
+    "name": "agent-op-start-guide",
+    "schema": "agent-op",
+    "valid": true,
+    "value": {
+      "op": "start_guide",
+      "input": {
+        "kind": "walkthrough",
+        "plan": {
+          "planId": "verify",
+          "revision": 1,
+          "source": {
+            "request": true
+          },
+          "steps": [
+            {
+              "stepId": "run",
+              "text": "Run the contract tests.",
+              "quote": "Run the local tests."
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "agent-op-removed-progress",
+    "schema": "agent-op",
+    "valid": false,
+    "value": {
+      "op": "progress",
+      "input": {
+        "text": "Working."
+      }
+    }
+  },
+  {
+    "name": "agent-op-answer-missing-text",
+    "schema": "agent-op",
+    "valid": false,
+    "value": {
+      "op": "answer",
+      "input": {
+        "guide": {}
+      }
+    }
+  },
+  {
+    "name": "permission-request-command-card",
+    "schema": "permission-request",
+    "valid": true,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Terminal",
+      "summary": "Show the working tree status.",
+      "action": {
+        "kind": "command"
+      },
+      "detail": {
+        "command": "git status",
+        "cwd": "/work"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "expiresAt": "2026-12-04T17:01:00Z",
+      "suggestedRule": {
+        "kind": "command",
+        "command": "git status",
+        "cwd": "/work"
+      }
+    }
+  },
+  {
+    "name": "permission-request-edit-card",
+    "schema": "permission-request",
+    "valid": true,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Edit",
+      "summary": "Edit the readme.",
+      "action": {
+        "kind": "edit"
+      },
+      "detail": {
+        "path": "/work/README.md"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "expiresAt": "2026-12-04T17:01:00Z",
+      "suggestedRule": {
+        "kind": "edit",
+        "folder": "/work"
+      }
+    }
+  },
+  {
+    "name": "permission-request-no-expiry",
+    "schema": "permission-request",
+    "valid": false,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Terminal",
+      "summary": "Show the working tree status.",
+      "action": {
+        "kind": "command"
+      },
+      "detail": {
+        "command": "git status",
+        "cwd": "/work"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "suggestedRule": {
+        "kind": "command",
+        "command": "git status",
+        "cwd": "/work"
+      }
+    }
+  },
+  {
+    "name": "permission-request-command-prefix-rule",
+    "schema": "permission-request",
+    "valid": false,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Terminal",
+      "summary": "Show the working tree status.",
+      "action": {
+        "kind": "command"
+      },
+      "detail": {
+        "command": "git status",
+        "cwd": "/work"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "expiresAt": "2026-12-04T17:01:00Z",
+      "suggestedRule": {
+        "kind": "command",
+        "prefix": "git",
+        "cwd": "/work"
+      }
+    }
+  },
+  {
+    "name": "permission-decision-remember-allow",
+    "schema": "permission-decision",
+    "valid": true,
+    "value": {
+      "decision": "allow",
+      "remember": true
+    }
+  },
+  {
+    "name": "permission-decision-deny",
+    "schema": "permission-decision",
+    "valid": true,
+    "value": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "permission-decision-non-owner-body",
+    "schema": "permission-decision",
+    "valid": false,
+    "value": {
+      "decision": "allow",
+      "actorRole": "agent"
+    }
+  },
+  {
+    "name": "permission-decision-remember-deny",
+    "schema": "permission-decision",
+    "valid": false,
+    "value": {
+      "decision": "deny",
+      "remember": true
+    }
+  },
+  {
+    "name": "turn-event-correlated-accepted",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "accepted"
+    }
+  },
+  {
+    "name": "turn-event-text-block",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "text",
+      "text": {
+        "block": "I found the change."
+      }
+    }
+  },
+  {
+    "name": "turn-event-tool-completion",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "activity",
+      "activity": {
+        "id": "call-1",
+        "kind": "edit",
+        "title": "Edit readme",
+        "status": "completed",
+        "origin": "external",
+        "verifiedEffect": {
+          "summary": "The service verified the file changed."
+        }
+      }
+    }
+  },
+  {
+    "name": "turn-event-decision-as-tool-status",
+    "schema": "turn-event",
+    "valid": false,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "activity",
+      "activity": {
+        "id": "call-1",
+        "kind": "edit",
+        "title": "Edit readme",
+        "status": "allowed",
+        "origin": "external"
+      }
+    }
+  },
+  {
+    "name": "turn-event-permission",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "permission",
+      "permission": {
+        "id": "perm-1",
+        "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deliveryId": "del-1",
+        "conversationId": "direct-1",
+        "toolCallId": "call-1",
+        "tool": "Terminal",
+        "summary": "Show the working tree status.",
+        "action": {
+          "kind": "command"
+        },
+        "detail": {
+          "command": "git status",
+          "cwd": "/work"
+        },
+        "state": "pending",
+        "createdAt": "2026-12-04T16:31:00Z",
+        "expiresAt": "2026-12-04T17:01:00Z",
+        "suggestedRule": {
+          "kind": "command",
+          "command": "git status",
+          "cwd": "/work"
+        }
+      }
+    }
+  },
+  {
+    "name": "turn-event-nullable-figures",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "usage",
+      "usage": {
+        "figures": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cacheReadTokens": null,
+          "cacheWriteTokens": null,
+          "contextTokens": null,
+          "costUsd": null
+        },
+        "source": "acp",
+        "scope": "turn"
+      }
+    }
+  },
+  {
+    "name": "turn-event-negative-tokens",
+    "schema": "turn-event",
+    "valid": false,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "usage",
+      "usage": {
+        "figures": {
+          "inputTokens": -1,
+          "outputTokens": null,
+          "cacheReadTokens": null,
+          "cacheWriteTokens": null,
+          "contextTokens": null,
+          "costUsd": null
+        },
+        "source": "acp",
+        "scope": "turn"
+      }
+    }
+  },
+  {
+    "name": "turn-event-interrupted",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "ended",
+      "ended": {
+        "outcome": "interrupted",
+        "stopReason": "cancelled"
+      }
+    }
+  },
+  {
+    "name": "turn-event-adapter-files-answer",
+    "schema": "turn-event",
+    "valid": false,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "ended",
+      "ended": {
+        "outcome": "answered"
+      }
+    }
+  },
+  {
+    "name": "permission-request-multi-target-edit",
+    "schema": "permission-request",
+    "valid": true,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Batch edit",
+      "summary": "Edit multiple files.",
+      "action": {
+        "kind": "other"
+      },
+      "detail": {
+        "cwd": "/work"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "expiresAt": "2026-12-04T17:01:00Z"
+    }
+  },
+  {
+    "name": "permission-request-multi-target-edit-rule",
+    "schema": "permission-request",
+    "valid": false,
+    "value": {
+      "id": "perm-1",
+      "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deliveryId": "del-1",
+      "conversationId": "direct-1",
+      "toolCallId": "call-1",
+      "tool": "Batch edit",
+      "summary": "Edit multiple files.",
+      "action": {
+        "kind": "other"
+      },
+      "detail": {
+        "cwd": "/work"
+      },
+      "state": "pending",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "expiresAt": "2026-12-04T17:01:00Z",
+      "suggestedRule": {
+        "kind": "edit",
+        "folder": "/work"
+      }
+    }
+  },
+  {
+    "name": "delivery-page-empty-reply",
+    "schema": "delivery-page",
+    "valid": true,
+    "value": {
+      "deliveries": [
+        {
+          "id": "del-1",
+          "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recipientEndpointId": "agent-1",
+          "state": "failed",
+          "facts": [
+            {
+              "ordinal": 0,
+              "fact": "delivered",
+              "at": "2026-12-04T16:31:00Z",
+              "attester": "driver"
+            }
+          ],
+          "failure": "no-reply"
+        }
+      ]
+    }
+  },
+  {
+    "name": "session-start-mixed-with-legacy-offer",
+    "schema": "session-start",
+    "valid": false,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "idempotencyKey": "start-1",
+      "dryRun": true,
+      "supported": [
+        {
+          "major": 3,
+          "minMinor": 0,
+          "maxMinor": 0
+        }
+      ],
+      "capabilities": [
+        "events",
+        "guided-conversation"
+      ]
+    }
   }
 ]

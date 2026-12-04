@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent permission decision",
+  "type": "object",
+  "properties": {
+    "decision": {
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "remember": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string"
+    },
+    "actor": false,
+    "actorEndpointId": false,
+    "actorRole": false,
+    "role": false,
+    "owner": false,
+    "ownerEndpointId": false,
+    "decidedBy": false,
+    "endpointId": false
+  },
+  "required": [
+    "decision"
+  ],
+  "description": "The service authenticates the decision against the session owner. Actor assertions are not part of this body.",
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "const": "deny"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "remember": {
+            "const": false
+          }
+        }
+      }
+    }
+  ]
+}
