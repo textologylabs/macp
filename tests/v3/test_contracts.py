@@ -1,6 +1,7 @@
 """The normative MACP fixture corpus must have the same verdict on both runtimes."""
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ SCHEMAS = {
     path.stem: json.loads(path.read_text()) for path in (CONTRACTS / "schemas").glob("*.json")
 }
 CASES = json.loads((CONTRACTS / "fixtures.json").read_text())
+GUIDE_SEMANTIC_CASES = json.loads((CONTRACTS / "guided-semantic-fixtures.json").read_text())["cases"]
 
 
 def test_complete_corpus():
@@ -28,6 +30,37 @@ def test_contract_fixture(case):
     validator = Draft202012Validator(SCHEMAS[case["schema"]], format_checker=FormatChecker())
     errors = list(validator.iter_errors(case["value"]))
     assert (not errors) is case["valid"], [error.message for error in errors]
+
+
+@pytest.mark.parametrize("case", GUIDE_SEMANTIC_CASES, ids=lambda case: case["name"])
+def test_guide_semantic_fixture(case):
+    from macpd.guides import guide_steps
+
+    steps = [
+        {
+            "stepId": f"root-{root}",
+            "text": f"Review branch {root}.",
+            "children": [
+                {"stepId": f"child-{root}-{child}", "text": f"Review child {child}."}
+                for child in range(count)
+            ],
+        }
+        for root, count in enumerate(case["childCounts"])
+    ]
+    if case["repeatChildIdAcrossBranches"]:
+        steps[1]["children"][0]["stepId"] = steps[0]["children"][0]["stepId"]
+
+    for fixture_name in ("message-post-walkthrough-two-levels", "message-drill-three-levels"):
+        fixture = next(item for item in CASES if item["name"] == fixture_name)
+        value = deepcopy(fixture["value"])
+        value["body"]["guided"].update(mode="walkthrough", steps=steps)
+        Draft202012Validator(SCHEMAS[fixture["schema"]]).validate(value)
+
+    if case["valid"]:
+        assert len(guide_steps(steps, mode="walkthrough")) == sum(case["childCounts"]) + len(steps)
+    else:
+        with pytest.raises(ValueError):
+            guide_steps(steps, mode="walkthrough")
 
 
 def test_installed_request_schemas_match_public_contract():
