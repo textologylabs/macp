@@ -16,6 +16,7 @@ from uuid import uuid4
 from macpd.receipts import HOLD_SCHEMA
 from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA, RESPONSE_ACCESS_BACKFILL
 
+from .connector_schema import CONNECTOR_SCHEMA
 from .private import private_directory, private_open, read_private, replace_private, writer_lock
 from .schema import SCHEMA, SCHEMA_VERSION
 from .wire import encode, identifier
@@ -68,6 +69,44 @@ def verifier(token: str) -> str:
     return hashlib.sha256(b"macpd-bearer-v3\0" + token.encode("ascii")).hexdigest()
 
 
+def _schema_version(database: sqlite3.Connection) -> int:
+    return int(database.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _apply_schema(database: sqlite3.Connection, script: str) -> None:
+    # executescript commits any active transaction before applying its input.
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            database.execute(statement)
+            statement = ""
+
+
+def _upgrade(database: sqlite3.Connection) -> None:
+    database.execute("BEGIN IMMEDIATE")
+    try:
+        # Another opener may have finished while this one waited for the writer lock.
+        version = _schema_version(database)
+        if version == SCHEMA_VERSION:
+            database.commit()
+            return
+        if not 1 <= version < SCHEMA_VERSION:
+            raise IncompatibleStoreError("This workspace uses an unsupported storage schema.")
+        if version == 1:
+            _apply_schema(database, COORDINATION_SCHEMA + COORDINATION_BACKFILL)
+        elif version == 2:
+            _apply_schema(database, RESPONSE_ACCESS_BACKFILL)
+        if version < 3:
+            _apply_schema(database, HOLD_SCHEMA)
+        _apply_schema(database, CONNECTOR_SCHEMA)
+        database.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        database.commit()
+    except BaseException:
+        database.rollback()
+        raise
+
+
 def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
     path = home / "messages.db"
     os.close(private_open(path, os.O_RDWR | (os.O_CREAT if initialize else 0)))
@@ -79,8 +118,8 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
     database = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     database.row_factory = sqlite3.Row
     try:
-        version = database.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, SCHEMA_VERSION) and not (
+        version = _schema_version(database)
+        if not 1 <= version <= SCHEMA_VERSION and not (
             version == 0
             and initialize
             and database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
@@ -90,18 +129,8 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
             raise OSError("WAL is unavailable for this workspace")
         database.execute("PRAGMA synchronous=FULL")
         database.execute("PRAGMA foreign_keys=ON")
-        if version in (1, 2):
-            migration = (
-                COORDINATION_SCHEMA + COORDINATION_BACKFILL
-                if version == 1
-                else RESPONSE_ACCESS_BACKFILL
-            )
-            database.executescript(
-                "BEGIN IMMEDIATE;\n"
-                + migration
-                + HOLD_SCHEMA
-                + f"PRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
-            )
+        if 1 <= version < SCHEMA_VERSION:
+            _upgrade(database)
         return database
     except BaseException:
         database.close()
@@ -180,7 +209,7 @@ def bootstrap_workspace(path: str | Path, *, seed: WorkspaceSeed | None = None) 
     with writer_lock(home):
         database = connect(home, initialize=True)
         try:
-            if database.execute("PRAGMA user_version").fetchone()[0] == 0:
+            if _schema_version(database) == 0:
                 seed = seed or WorkspaceSeed()
                 if seed.human.kind != "human" or any(
                     agent.kind != "agent" for agent in seed.agents
@@ -193,8 +222,9 @@ def bootstrap_workspace(path: str | Path, *, seed: WorkspaceSeed | None = None) 
                     endpoint.endpoint_id: secrets.token_urlsafe(32)
                     for endpoint in (seed.human, *seed.agents)
                 }
-                database.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+                database.execute("BEGIN IMMEDIATE")
                 try:
+                    _apply_schema(database, SCHEMA)
                     _seed(database, seed, tokens)
                     save_credentials(home, tokens)
                     database.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

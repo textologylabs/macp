@@ -1,0 +1,135 @@
+"""Additive schema for session, delivery and permission records."""
+
+CONNECTOR_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT NOT NULL PRIMARY KEY,
+    connector TEXT NOT NULL,
+    adapter TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('managed', 'attached')),
+    endpoint TEXT NOT NULL UNIQUE REFERENCES endpoints(id),
+    conversation TEXT NOT NULL REFERENCES conversations(id),
+    native_id TEXT,
+    name TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    extra_folders TEXT NOT NULL DEFAULT '[]',
+    model_requested TEXT,
+    model_reported TEXT,
+    profile TEXT NOT NULL,
+    permissions TEXT NOT NULL,
+    brief TEXT,
+    state TEXT NOT NULL,
+    reason TEXT,
+    detail TEXT,
+    state_at TEXT NOT NULL,
+    last_active_at TEXT,
+    tool_version TEXT,
+    driver_version TEXT,
+    declared_capabilities TEXT NOT NULL DEFAULT '{}',
+    usage TEXT,
+    created TEXT NOT NULL,
+    owner TEXT NOT NULL REFERENCES endpoints(id),
+    active_delivery TEXT,
+    check_passed INTEGER NOT NULL DEFAULT 0 CHECK(check_passed IN (0, 1)),
+    consent_granted INTEGER NOT NULL DEFAULT 0 CHECK(consent_granted IN (0, 1)),
+    listening INTEGER NOT NULL DEFAULT 0 CHECK(listening IN (0, 1)),
+    FOREIGN KEY(id, active_delivery) REFERENCES deliveries(session, id)
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+    id TEXT NOT NULL PRIMARY KEY,
+    session TEXT NOT NULL REFERENCES sessions(id),
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    held_reason TEXT,
+    route_ref TEXT,
+    created TEXT NOT NULL,
+    expires TEXT NOT NULL,
+    outcome_message TEXT REFERENCES messages(id),
+    failure TEXT,
+    attempt INTEGER NOT NULL DEFAULT 1 CHECK(attempt > 0),
+    started TEXT,
+    usage TEXT,
+    usage_source TEXT,
+    usage_scope TEXT,
+    retry_of TEXT UNIQUE REFERENCES deliveries(id),
+    slot_released INTEGER NOT NULL DEFAULT 0 CHECK(slot_released IN (0, 1)),
+    UNIQUE(session, id)
+);
+CREATE TABLE IF NOT EXISTS delivery_items (
+    delivery TEXT NOT NULL REFERENCES deliveries(id),
+    ordinal INTEGER NOT NULL CHECK(ordinal > 0),
+    request TEXT,
+    message TEXT REFERENCES messages(id),
+    pairing TEXT,
+    hold_owner TEXT,
+    hold_action TEXT,
+    message_revision INTEGER,
+    recipient_epoch INTEGER,
+    PRIMARY KEY(delivery, ordinal)
+);
+CREATE TABLE IF NOT EXISTS delivery_facts (
+    delivery TEXT NOT NULL REFERENCES deliveries(id),
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    fact TEXT NOT NULL,
+    at TEXT NOT NULL,
+    attester TEXT NOT NULL,
+    detail TEXT,
+    PRIMARY KEY(delivery, ordinal, fact)
+);
+CREATE TABLE IF NOT EXISTS turn_events (
+    delivery TEXT NOT NULL REFERENCES deliveries(id),
+    seq INTEGER NOT NULL CHECK(seq > 0),
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY(delivery, seq)
+);
+CREATE TABLE IF NOT EXISTS permission_requests (
+    id TEXT NOT NULL PRIMARY KEY,
+    session TEXT NOT NULL,
+    delivery TEXT NOT NULL,
+    tool_call TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    input TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created TEXT NOT NULL,
+    expires TEXT NOT NULL,
+    decided_by TEXT REFERENCES endpoints(id),
+    decided_at TEXT,
+    rule TEXT,
+    message TEXT,
+    suggested_rule TEXT,
+    UNIQUE(session, delivery, tool_call),
+    FOREIGN KEY(session, delivery) REFERENCES deliveries(session, id)
+);
+CREATE TABLE IF NOT EXISTS permission_rules (
+    id TEXT NOT NULL PRIMARY KEY,
+    session TEXT NOT NULL REFERENCES sessions(id),
+    tool TEXT NOT NULL,
+    match TEXT NOT NULL,
+    created TEXT NOT NULL,
+    from_request TEXT REFERENCES permission_requests(id)
+);
+CREATE TABLE IF NOT EXISTS capability_proofs (
+    connector TEXT NOT NULL,
+    adapter TEXT NOT NULL,
+    tool_version TEXT NOT NULL,
+    driver_version TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    result TEXT NOT NULL CHECK(result IN ('proven', 'failed')),
+    source TEXT NOT NULL,
+    at TEXT NOT NULL,
+    detail TEXT,
+    PRIMARY KEY(connector, adapter, tool_version, driver_version, capability)
+);
+CREATE TABLE IF NOT EXISTS connector_notices (
+    connector TEXT NOT NULL,
+    owner TEXT NOT NULL REFERENCES endpoints(id),
+    acknowledged TEXT NOT NULL,
+    PRIMARY KEY(connector, owner)
+);
+CREATE INDEX IF NOT EXISTS deliveries_by_session ON deliveries(session, created, id);
+CREATE INDEX IF NOT EXISTS delivery_items_by_message ON delivery_items(message);
+CREATE INDEX IF NOT EXISTS permission_requests_by_delivery ON permission_requests(delivery);
+CREATE INDEX IF NOT EXISTS permission_rules_by_session ON permission_rules(session);
+"""

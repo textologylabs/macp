@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from macpd.ledger import views
 from macpd.receipts import find_holds, hold
 from macpd.store.kernel import Object, Principal, Store
 from macpd.store.wire import (
@@ -30,6 +31,12 @@ _ROOM = re.compile(r"/v3/rooms/([^/]+)")
 _COORDINATION = re.compile(r"/v3/rooms/([^/]+)/coordination")
 _ROOM_ACTION = re.compile(r"/v3/rooms/([^/]+)/actions")
 _REQUEST_ACTION = re.compile(r"/v3/requests/([^/]+)/actions")
+_SESSION = re.compile(r"/v3/sessions/([^/]+)")
+_RULES = re.compile(r"/v3/sessions/([^/]+)/rules")
+_DELIVERIES = re.compile(r"/v3/messages/([^/]+)/deliveries")
+_ACTIVITY = re.compile(r"/v3/deliveries/([^/]+)/activity")
+_AGENT_SESSIONS = "agent-sessions"
+_AGENT_WIRE_VERSIONS = [{"major": 3, "minMinor": 0, "maxMinor": 1}]
 _REVISION = re.compile(r"/v3/resources/(room|topic|message)/([^/]+)/revision")
 
 
@@ -39,22 +46,32 @@ class EventStream:
     after: int | None
 
 
-def negotiate(raw: bytes) -> frozenset[str]:
+def negotiate(raw: bytes) -> tuple[int, frozenset[str]]:
     offer = body("session-request", raw)
     ranges = offer["supported"]
     if len({item["major"] for item in ranges}) != len(ranges) or any(
         item["minMinor"] > item["maxMinor"] for item in ranges
     ):
         raise invalid()
-    if not any(item["major"] == 3 and item["minMinor"] == 0 for item in ranges):
+    offered = frozenset(offer["capabilities"])
+    features = offered & CAPABILITIES
+    agent_sessions = _AGENT_SESSIONS in offered
+    v3 = next((item for item in ranges if item["major"] == 3), None)
+    if agent_sessions and v3 and v3["minMinor"] <= 1 <= v3["maxMinor"]:
+        return 1, features | {_AGENT_SESSIONS}
+    if v3 is None or v3["minMinor"] != 0:
         raise WireError(
             426,
             "incompatible_version",
             "There is no common wire version.",
-            supported=WIRE_VERSIONS,
-            repair="Use a client that supports MACP 3.0.",
+            supported=_AGENT_WIRE_VERSIONS if agent_sessions else WIRE_VERSIONS,
+            repair=(
+                "Use a client that supports MACP 3.0 or 3.1."
+                if agent_sessions
+                else "Use a client that supports MACP 3.0."
+            ),
         )
-    return frozenset(offer["capabilities"]) & CAPABILITIES
+    return 0, features
 
 
 def _query(raw: str, *keys: str, required: str | None = None) -> dict[str, str]:
@@ -98,6 +115,32 @@ def route(
 ) -> tuple[int, Object] | EventStream:
     uri = urlsplit(target)
     path, query = uri.path, uri.query
+    if method == "GET":
+        if path == "/v3/sessions":
+            _feature(capabilities, _AGENT_SESSIONS)
+            _query(query)
+            return 200, views.sessions(store, principal)
+        if match := _SESSION.fullmatch(path):
+            _feature(capabilities, _AGENT_SESSIONS)
+            _query(query)
+            return 200, views.session(store, principal, identifier(match[1]))
+        if match := _DELIVERIES.fullmatch(path):
+            _feature(capabilities, _AGENT_SESSIONS)
+            _query(query)
+            return 200, views.deliveries(store, principal, identifier(match[1]))
+        if match := _ACTIVITY.fullmatch(path):
+            _feature(capabilities, _AGENT_SESSIONS)
+            activity_after = number(_query(query, "after").get("after", "0"))
+            return 200, views.activity(store, principal, identifier(match[1]), activity_after)
+        if path == "/v3/permission-requests":
+            _feature(capabilities, _AGENT_SESSIONS)
+            if _query(query, "state", required="state")["state"] != "pending":
+                raise invalid()
+            return 200, views.permission_requests(store, principal)
+        if match := _RULES.fullmatch(path):
+            _feature(capabilities, _AGENT_SESSIONS)
+            _query(query)
+            return 200, views.rules(store, principal, identifier(match[1]))
     if method == "GET" and path == "/v3/action-holds":
         _feature(capabilities, "seen-receipts")
         params = _query(query, "messageId", required="messageId")

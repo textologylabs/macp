@@ -11,7 +11,7 @@ import stat
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 
 import pytest
 
@@ -223,21 +223,30 @@ def test_full_storage_rollback_and_duplicate_serialisation(workspace):
             raise sqlite3.OperationalError("database or disk is full")
 
     payload = post(workspace)
-    with start_service(workspace, fault=fault) as service:
-        human = client(service, workspace.human)
+    with start_service(workspace, fault=fault) as service, ExitStack() as connections:
+        human = connections.enter_context(closing(client(service, workspace.human)))
         human.negotiate()
         error(human.call("POST", "/v3/messages", payload), 503, "storage_unavailable")
         with sqlite3.connect(workspace.path / "messages.db") as db:
             for table in ("messages", "obligations", "inbox", "events"):
                 assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
 
-        def retry(_):
-            contender = client(service, workspace.human)
+        # Establish sessions in sequence to keep the socket accept queue out of
+        # the race. The workers then submit the same POST together.
+        contenders = []
+        for _ in range(8):
+            contender = connections.enter_context(closing(client(service, workspace.human)))
             contender.negotiate()
+            contenders.append(contender)
+
+        ready = threading.Barrier(len(contenders), timeout=5)
+
+        def retry(contender):
+            ready.wait()
             return contender.call("POST", "/v3/messages", payload)
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(retry, range(8)))
+        with ThreadPoolExecutor(max_workers=len(contenders)) as pool:
+            results = list(pool.map(retry, contenders))
         assert sorted(status for status, _ in results) == [200] * 7 + [201]
         assert all(receipt == results[0][1] for _, receipt in results)
         assert results[0][1]["topicPosition"] == 1

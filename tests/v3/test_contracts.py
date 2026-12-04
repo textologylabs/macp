@@ -30,11 +30,13 @@ def test_contract_fixture(case):
     assert (not errors) is case["valid"], [error.message for error in errors]
 
 
-def test_installed_request_schemas_match_public_contract():
+def test_installed_json_resources_match_public_contract():
     from importlib.resources import files
 
     resource_root = files("macpd.api")
     resources = {path.name: path for path in resource_root.iterdir() if path.name.endswith(".json")}
+    for name in ("delivery-transitions.json", "session-transitions.json"):
+        assert resources.pop(name).read_bytes() == (CONTRACTS / name).read_bytes()
     assert resources
     for name, path in resources.items():
         assert json.loads(path.read_bytes()) == SCHEMAS[Path(name).stem]

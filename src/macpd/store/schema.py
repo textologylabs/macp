@@ -1,12 +1,13 @@
-"""Initial local store layout."""
+"""Local store layout and schema version."""
 
 from macpd.receipts import HOLD_SCHEMA
 from macpd.rooms.schema import COORDINATION_SCHEMA
 
-SCHEMA_VERSION = 3
+from .connector_schema import CONNECTOR_SCHEMA
 
-SCHEMA = (
-    """
+SCHEMA_VERSION = 4
+
+BASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
@@ -82,6 +83,5 @@ CREATE TABLE IF NOT EXISTS audit (
     operation TEXT NOT NULL, resource TEXT NOT NULL, occurred TEXT NOT NULL
 );
 """
-    + COORDINATION_SCHEMA
-    + HOLD_SCHEMA
-)
+
+SCHEMA = BASE_SCHEMA + COORDINATION_SCHEMA + HOLD_SCHEMA + CONNECTOR_SCHEMA

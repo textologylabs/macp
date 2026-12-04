@@ -244,13 +244,14 @@ class _Connection(socketserver.StreamRequestHandler):
                     principal = store.authenticate(token)
                     if negotiating:
                         leases = store.consumer_leases(principal)
+                        minor, capabilities = negotiate(raw)
                         self.session = _Session(
-                            secrets.token_urlsafe(32), token, negotiate(raw), leases
+                            secrets.token_urlsafe(32), token, capabilities, leases
                         )
                         result: tuple[int, Object] | EventStream = (
                             200,
                             dict(
-                                version={"major": 3, "minor": 0},
+                                version={"major": 3, "minor": minor},
                                 capabilities=sorted(self.session.capabilities),
                                 serviceBuild="macpd-local",
                                 generation=self.unix.generation,
