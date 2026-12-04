@@ -18,6 +18,7 @@ from macpd.ledger import Ledger, _event_payload, conflict, terminal_deliveries, 
 from macpd.ledger.permissions import EDIT_INPUTS
 from macpd.sessions.adapter import (
     AdapterError,
+    AdapterEvent,
     Delivery,
     EventSink,
     OpenDelivery,
@@ -31,7 +32,6 @@ from macpd.sessions.adapter import (
     SessionSpec,
     SessionState,
     SettlePermission,
-    TurnEvent,
 )
 from macpd.sessions.frames import build_frame, render_frame
 from macpd.sessions.intake import Intake
@@ -297,7 +297,7 @@ class SessionManager:
         }
 
     def _sink(self, session_id: str, delivery_id: str | None = None) -> EventSink:
-        async def receive(event: TurnEvent, /) -> None:
+        async def receive(event: AdapterEvent, /) -> None:
             if delivery_id is not None and event["delivery_id"] != delivery_id:
                 raise conflict()
             await self.event(session_id, event)
@@ -440,7 +440,7 @@ class SessionManager:
             self._schedule_callback(card)
             return card
 
-    async def event(self, session_id: str, event: TurnEvent) -> None:
+    async def event(self, session_id: str, event: AdapterEvent) -> None:
         """Durably journal a correlated event, then apply its ledger projection."""
         async with self._lock:
             delivery_id, seq, kind = event["delivery_id"], event["seq"], event["kind"]
@@ -566,7 +566,8 @@ class SessionManager:
                     self._dispatch_callback(callback, None)
                 else:
                     self._callbacks[card["id"]] = callback
-                    self._schedule_callback(card)
+            if card is not None:
+                self._schedule_callback(card)
             if terminal:
                 self._after_terminal(delivery_id)
 
@@ -605,6 +606,11 @@ class SessionManager:
             }
             payload = _event_payload(kind, payload)
             self.ledger.record_managed_usage(delivery_id, payload)
+        elif kind == "permission-withdrawn":
+            call_id = payload.get("tool_call_id")
+            if not isinstance(call_id, str) or not call_id:
+                raise invalid()
+            return self.ledger.withdraw_managed_permission(delivery_id, call_id, at)
         elif kind == "permission":
             if self.ledger.managed_stop(delivery_id) is not None:
                 return None

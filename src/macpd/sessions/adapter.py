@@ -233,6 +233,13 @@ class Permission(EventEnvelope, PermissionCall):
     settle: SettlePermission
 
 
+class PermissionWithdrawn(EventEnvelope):
+    """The native peer withdrew one permission request while the turn continues."""
+
+    kind: Literal["permission-withdrawn"]
+    tool_call_id: str
+
+
 class RawUsage(TypedDict):
     input_tokens: int | None
     output_tokens: int | None
@@ -264,10 +271,12 @@ class Ended(EventEnvelope, EndDetail):
 
 
 TurnEvent = Accepted | Text | Activity | Permission | Usage | Ended
+# Withdrawals project the existing public cancelled-card event.
+AdapterEvent = TurnEvent | PermissionWithdrawn
 
 
 class EventSink(Protocol):
-    async def __call__(self, event: TurnEvent, /) -> None:
+    async def __call__(self, event: AdapterEvent, /) -> None:
         """Accept all events through one serialized path, in strictly increasing seq order.
 
         Sequence starts at 1 per delivery and recovery preserves journaled sequence

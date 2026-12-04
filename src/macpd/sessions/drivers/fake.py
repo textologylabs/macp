@@ -9,6 +9,7 @@ from typing import Any, cast
 
 from macpd.sessions.adapter import (
     AdapterError,
+    AdapterEvent,
     Check,
     Delivery,
     EventSink,
@@ -19,7 +20,6 @@ from macpd.sessions.adapter import (
     Recovered,
     Session,
     SessionSpec,
-    TurnEvent,
 )
 
 
@@ -115,7 +115,7 @@ class FakeAdapter:
         }
         if kind == "ended":
             turn.ended = True
-        await turn.sink(cast(TurnEvent, event))
+        await turn.sink(cast(AdapterEvent, event))
 
     async def permission(self, delivery_id: str, permission_id: str, **payload: Any) -> None:
         turn = self.turns[delivery_id]

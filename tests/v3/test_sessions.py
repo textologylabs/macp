@@ -7,6 +7,8 @@ from functools import wraps
 
 import pytest
 
+from macpd.store.wire import WireError
+
 
 def asynchronous(scenario):
     @wraps(scenario)
@@ -290,6 +292,36 @@ async def test_journaled_end_recovers_once_after_projection_failure(managed):
         == 1
     )
     assert managed.driver.deliveries == []
+
+
+@pytest.mark.parametrize("owner_first", [True, False])
+@asynchronous
+async def test_native_withdrawal_races_remember_for_one_card(managed, owner_first):
+    session = await managed.open()
+    _, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await card(managed, delivery, "target")
+    await card(managed, delivery, "other")
+    target = managed.store.row(
+        "SELECT id FROM permission_requests WHERE delivery=? AND tool_call='tool-target'", delivery
+    )["id"]
+    if owner_first:
+        await managed.manager.decide(managed.owner, target, "allow", remember=True)
+    await managed.driver.emit(delivery, "permission-withdrawn", tool_call_id="tool-target")
+    if not owner_first:
+        with pytest.raises(WireError) as refused:
+            await managed.manager.decide(managed.owner, target, "allow", remember=True)
+        assert refused.value.code == "ledger_conflict"
+    await asyncio.sleep(0)
+    assert managed.store.row("SELECT COUNT(*) AS n FROM permission_rules")["n"] == int(owner_first)
+    states = {row["tool_call"]: row["state"] for row in managed.store.rows(
+        "SELECT tool_call, state FROM permission_requests WHERE delivery=?", delivery
+    )}
+    assert states == {"tool-target": "allowed" if owner_first else "cancelled", "tool-other": "pending"}
+    assert managed.driver.turns[delivery].permission_settlements == {
+        "target": {"decision": "allow", "remember": True} if owner_first else None
+    }
+    assert managed.session(session)["state"] == "waiting-permission"
 
 
 @asynchronous

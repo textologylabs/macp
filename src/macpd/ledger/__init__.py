@@ -448,7 +448,9 @@ class Ledger:
     ) -> bool:
         """Journal serial native evidence in the caller's transaction."""
         at, data = utc_timestamp(at), encode(payload, sort_keys=True)
-        if type(seq) is not int or not 1 <= seq <= MAX_INTEGER or kind not in TURN_KINDS:
+        if type(seq) is not int or not 1 <= seq <= MAX_INTEGER or kind not in (
+            TURN_KINDS | {"permission-withdrawn"}
+        ):
             raise invalid()
         if existing := self.store.row(
             "SELECT at, kind, payload FROM native_turn_events WHERE delivery = ? AND seq = ?",
@@ -1239,6 +1241,21 @@ class Ledger:
         )
         settled = self._permission(row["id"])
         self._permission_event(settled, now)
+        return settled
+
+    def withdraw_managed_permission(
+        self, delivery: str, tool_call: str, now: str,
+    ) -> sqlite3.Row | None:
+        """Project a native withdrawal inside the manager's journal transaction."""
+        row = self.store.row(
+            """SELECT id, session FROM permission_requests
+               WHERE delivery = ? AND tool_call = ? AND state = 'pending'""",
+            delivery, tool_call,
+        )
+        if row is None:
+            return None
+        settled = self._settle_permission(row, "cancelled", now)
+        self._resume_if_clear(self._session(row["session"]))
         return settled
 
     def _resume_if_clear(self, session: sqlite3.Row) -> None:
