@@ -25,6 +25,7 @@ CONNECTOR_TABLES = {
     "capability_proofs",
     "connector_notices",
     "managed_handoffs",
+    "managed_session_starts",
     "native_turn_events",
 }
 
@@ -219,13 +220,17 @@ def test_delivery_facts_have_distinct_delivery_and_item_ordinals(tmp_path):
         )
 
 
-def test_existing_version_four_installs_managed_runtime_once(tmp_path):
+@pytest.mark.parametrize("missing", [
+    ("managed_session_starts",),
+    ("native_turn_events", "managed_handoffs", "managed_session_starts"),
+])
+def test_existing_version_four_installs_managed_runtime_once(tmp_path, missing):
     home = tmp_path / "workspace"
     bootstrap_workspace(home)
-    added = {"managed_handoffs", "native_turn_events"}
+    added = set(missing)
     with closing(connect(home)) as db:
-        db.execute("DROP TABLE native_turn_events")
-        db.execute("DROP TABLE managed_handoffs")
+        for table in missing:
+            db.execute(f'DROP TABLE "{table}"')
         original = _snapshot(db, _table_names(db))
     for _ in range(2):
         with closing(connect(home)) as db:

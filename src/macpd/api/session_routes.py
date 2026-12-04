@@ -1,0 +1,504 @@
+"""Authenticated human writes for opt-in managed sessions."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import stat
+from collections.abc import Callable
+from importlib.resources import files
+from pathlib import Path
+from sqlite3 import Row
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from macpd.ledger import conflict, views
+from macpd.sessions.adapter import AdapterError
+from macpd.sessions.manager import _spec
+from macpd.store.kernel import Object, Principal, Store
+from macpd.store.wire import (
+    WireError,
+    encode,
+    forbidden,
+    invalid,
+    missing,
+    unauthorized,
+    unsupported,
+)
+
+if TYPE_CHECKING:
+    from macpd.sessions.manager import SessionManager
+
+_CONNECTOR = "macp.claude-code"
+_ADAPTER = "start"
+_START_FIELDS = (
+    "connector",
+    "adapter",
+    "name",
+    "folder",
+    "profile",
+    "permissions",
+    "model",
+    "brief",
+)
+_CONFIG_LIMIT = 64 * 1024
+
+
+def _actor(manager: SessionManager, principal: Principal) -> Principal:
+    with manager.store.condition:
+        actor = manager.ledger._human(principal)
+        if actor.scope is not None:
+            raise forbidden()
+        return actor
+
+
+def _confirm_actor(authorize: Callable[[], Principal], actor: Principal) -> None:
+    if authorize().endpoint_id != actor.endpoint_id:
+        raise unauthorized()
+
+
+def _owned(manager: SessionManager, principal: Principal, session_id: str) -> Row:
+    row = manager.ledger._session(session_id)
+    manager.ledger._owner(principal, row)
+    if row["kind"] != "managed":
+        raise unsupported()
+    return row
+
+
+def _view(manager: SessionManager, actor: Principal, session_id: str) -> Object:
+    with manager.store.condition:
+        return views.session(manager.store, actor, session_id)
+
+
+def _local_settings(path: Path) -> Object:
+    """Read only a small regular settings file, never a FIFO or symlink target."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as handle:
+            if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raw = handle.read(_CONFIG_LIMIT + 1)
+                if len(raw) <= _CONFIG_LIMIT:
+                    value = json.loads(raw)
+                    if isinstance(value, dict):
+                        return value
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def _dry_run(folder: Path | None, permissions: str) -> Object:
+    warnings = []
+    if folder is None:
+        warnings.append({"code": "folder-missing", "text": "The selected folder is unavailable."})
+    preset = (
+        "Unmatched actions require approval, including edits."
+        if permissions == "ask"
+        else "The Allow edits preset is selected. Routed actions still require a matching rule or a decision."
+    )
+    warnings.append({"code": "permission-preset", "text": preset})
+    if folder is not None:
+        settings = [
+            _local_settings(folder / ".claude" / name)
+            for name in ("settings.json", "settings.local.json")
+        ]
+        if any(value.get("hooks") for value in settings):
+            warnings.append(
+                {
+                    "code": "project-hooks",
+                    "text": "The project provides Claude Code hooks.",
+                }
+            )
+        if (folder / ".mcp.json").exists() or any(value.get("mcpServers") for value in settings):
+            warnings.append(
+                {
+                    "code": "project-mcp",
+                    "text": "The project provides MCP server configuration.",
+                }
+            )
+        if any(value.get("permissions") for value in settings):
+            warnings.append(
+                {
+                    "code": "project-permissions",
+                    "text": "The project provides Claude permission rules.",
+                }
+            )
+    return {"warnings": warnings}
+
+
+def _folder(value: str) -> Path | None:
+    path = Path(value)
+    if not path.is_absolute() or "\0" in value:
+        raise invalid()
+    try:
+        path = path.resolve(strict=True)
+        if path.is_dir() and os.access(path, os.R_OK | os.X_OK):
+            return path
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def _reserve(store: Store, actor: Principal, key: str, digest: str) -> Row:
+    with store.condition, store.write():
+        suffix = uuid4().hex
+        session_id, endpoint, direct, topic = (
+            f"ses_{suffix}",
+            f"agent_{suffix}",
+            f"dm_{suffix}",
+            f"topic_{suffix}",
+        )
+        store.run("INSERT INTO endpoints VALUES (?, 'agent', 0, 1, ?)", endpoint, direct)
+        store.run(
+            "INSERT INTO conversations(id, kind, name) VALUES (?, 'direct', ?)",
+            direct,
+            direct,
+        )
+        store.run("INSERT INTO topics(id, conversation) VALUES (?, ?)", topic, direct)
+        for participant in (actor.endpoint_id, endpoint):
+            store.run("INSERT INTO membership VALUES (?, ?, 1, 1, 1, 0)", direct, participant)
+        store.run(
+            """INSERT INTO managed_session_starts(owner, key, digest, session, endpoint, conversation)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            actor.endpoint_id,
+            key,
+            digest,
+            session_id,
+            endpoint,
+            direct,
+        )
+        result = store.row(
+            "SELECT * FROM managed_session_starts WHERE owner = ? AND key = ?",
+            actor.endpoint_id,
+            key,
+        )
+        assert result is not None
+        return result
+
+
+async def start(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    value: Object,
+) -> tuple[int, Object]:
+    actor = _actor(manager, authorize())
+    if value["connector"] != _CONNECTOR or value["adapter"] != _ADAPTER:
+        raise unsupported()
+    if value["profile"] != "neutral" or "conversation" in value:
+        raise unsupported()
+    if not value["name"].strip() or ("model" in value and not value["model"].strip()):
+        raise invalid()
+    if value.get("dryRun"):
+        return 200, _dry_run(_folder(value["folder"]), value["permissions"])
+    key = value["idempotencyKey"]
+    digest = hashlib.sha256(
+        encode(
+            {name: value[name] for name in _START_FIELDS if name in value},
+            sort_keys=True,
+        )
+    ).hexdigest()
+    gate = manager.start_locks.setdefault((actor.endpoint_id, key), asyncio.Lock())
+
+    async with gate:
+        store = manager.store
+        with store.condition:
+            _confirm_actor(authorize, actor)
+            receipt = store.row(
+                "SELECT * FROM managed_session_starts WHERE owner = ? AND key = ?",
+                actor.endpoint_id,
+                key,
+            )
+            if receipt is not None:
+                if receipt["digest"] != digest:
+                    raise WireError(
+                        409,
+                        "idempotency_conflict",
+                        "This key already identifies a different session start.",
+                    )
+                if store.row("SELECT 1 FROM sessions WHERE id = ?", receipt["session"]):
+                    return 200, views.session(store, actor, receipt["session"])
+        folder = _folder(value["folder"])
+        if folder is None:
+            raise invalid()
+        if receipt is None:
+            with store.condition:
+                _confirm_actor(authorize, actor)
+                receipt = _reserve(store, actor, key, digest)
+        manifest = json.loads(files("macpd.api").joinpath("builtin-claude-code.json").read_bytes())
+        row = await manager.create(
+            actor,
+            endpoint=receipt["endpoint"],
+            conversation=receipt["conversation"],
+            session_id=receipt["session"],
+            name=value["name"],
+            folder=folder,
+            permissions=value["permissions"],
+            model=value.get("model"),
+            brief=value.get("brief"),
+            connector=_CONNECTOR,
+            adapter=_ADAPTER,
+            driver_version="1",
+            declared_capabilities=manifest["adapters"][0]["declares"],
+            authorize=lambda: _confirm_actor(authorize, actor),
+        )
+        store.inject("managed_start_after_commit")
+        return 201, _view(manager, actor, row["id"])
+
+
+async def patch(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    session_id: str,
+    value: Object,
+) -> Object:
+    actor = _actor(manager, authorize())
+    if any(not value[key].strip() for key in ("name", "model") if key in value):
+        raise invalid()
+    store = manager.store
+    async with manager._lock:
+        with store.condition, store.write():
+            _confirm_actor(authorize, actor)
+            row = _owned(manager, actor, session_id)
+            if row["state"] in {"stopped", "lost"} or session_id in manager._reaping:
+                raise conflict()
+            change_model = value.get("model", row["model_requested"]) != row["model_requested"]
+            change_preset = value.get("permissions", row["permissions"]) != row["permissions"]
+            if change_model:
+                capabilities = manager.proofs.resolve(session_id)
+                if (
+                    not capabilities["values"].get("model.choice")
+                    or "model.choice" in capabilities["assumed"]
+                ):
+                    raise unsupported()
+            if (change_model or change_preset) and any(
+                delivery["session"] == session_id for delivery in manager._open_turns()
+            ):
+                raise conflict()
+            store.run(
+                "UPDATE sessions SET name = ?, permissions = ?, model_requested = ? WHERE id = ?",
+                value.get("name", row["name"]),
+                value.get("permissions", row["permissions"]),
+                value.get("model", row["model_requested"]),
+                session_id,
+            )
+            store.inject("ledger_before_commit")
+        return _view(manager, actor, session_id)
+
+
+async def _check(
+    manager: SessionManager,
+    actor: Principal,
+    session_id: str,
+    authorize: Callable[[], Principal],
+) -> None:
+    store = manager.store
+    async with manager._lock:
+        with store.condition:
+            _confirm_actor(authorize, actor)
+            row = _owned(manager, actor, session_id)
+            if (
+                row["state"] in {"stopped", "lost"}
+                or session_id in manager._reaping
+                or any(turn["session"] == session_id for turn in manager._open_turns())
+            ):
+                raise conflict()
+            if row["native_id"] is None:
+                driver = manager._new_driver(_spec(row))
+            else:
+                driver = manager._driver(_spec(row))
+            manager._reaping.add(session_id)
+    spec = _spec(row)
+    native = version = reason = detail = None
+    attempted_open = False
+    try:
+        try:
+            result = await driver.check()
+            version = result["tool_version"]
+            if result["state"] != "ready":
+                reason, detail = result["reason"] or "launch-failed", result["detail"]
+            elif row["native_id"] is None:
+                _confirm_actor(authorize, actor)
+                attempted_open = True
+                opened = await driver.open(spec)
+                native = opened["native_id"] or None
+                if opened["state"] != "ready" or native is None:
+                    reason = "launch-failed"
+        except AdapterError as error:
+            reason, detail = error.code, error.detail
+        except OSError:
+            reason, detail = "launch-failed", "The managed adapter could not check the session."
+        if attempted_open and reason is not None:
+            attempted_open = False
+            abandoned, native = native, None
+            await manager._close_opened(driver, spec, abandoned, version)
+        async with manager._lock:
+            with store.condition, store.write():
+                _confirm_actor(authorize, actor)
+                _owned(manager, actor, session_id)
+                store.run(
+                    "UPDATE sessions SET check_passed = ?, tool_version = ?, native_id = ? WHERE id = ?",
+                    reason is None,
+                    version,
+                    native or row["native_id"],
+                    session_id,
+                )
+                target = "ready" if reason is None else "blocked"
+                if target != row["state"]:
+                    manager.ledger._advance_session(
+                        session_id, target, reason=reason, detail=detail
+                    )
+                elif reason is not None:
+                    store.run(
+                        "UPDATE sessions SET reason = ?, detail = ?, state_at = ? WHERE id = ?",
+                        reason,
+                        detail,
+                        manager.ledger._now(),
+                        session_id,
+                    )
+                store.inject("ledger_before_commit")
+            if native is not None:
+                manager._drivers[session_id] = driver
+    except BaseException:
+        if attempted_open:
+            await manager._close_opened(driver, spec, native, version)
+        raise
+    finally:
+        manager._reaping.discard(session_id)
+
+
+async def _remove(
+    manager: SessionManager,
+    actor: Principal,
+    session_id: str,
+    authorize: Callable[[], Principal],
+) -> None:
+    store = manager.store
+    async with manager._lock:
+        with store.condition:
+            _confirm_actor(authorize, actor)
+            row = _owned(manager, actor, session_id)
+            if row["state"] == "stopped":
+                return
+            if row["state"] == "lost" or session_id in manager._reaping:
+                raise conflict()
+            active = [turn for turn in manager._open_turns() if turn["session"] == session_id]
+            for turn in active:
+                manager._request_stop(turn, "interrupted")
+            manager._reaping.add(session_id)
+            session = manager._session(row) if row["native_id"] is not None else None
+            driver = manager._driver(_spec(row)) if session is not None else None
+    try:
+        # Invalidate the native channel before releasing the durable turn slot.
+        await manager._close_native(session_id, driver, session)
+        async with manager._lock:
+            for turn in active:
+                manager._force_end(turn["id"], "interrupted")
+            with store.condition, store.write():
+                manager.ledger._advance_session(session_id, "stopped")
+                queued = store.rows(
+                    "SELECT id FROM deliveries WHERE session = ? AND state IN ('pending', 'held', 'queued')",
+                    session_id,
+                )
+                for delivery in queued:
+                    manager.ledger._advance_delivery(
+                        delivery["id"], "cancelled", attester="manager"
+                    )
+                store.inject("ledger_before_commit")
+            manager._drivers.pop(session_id, None)
+    except (AdapterError, OSError, asyncio.TimeoutError) as error:
+        raise conflict() from error
+    finally:
+        manager._reaping.discard(session_id)
+
+
+async def action(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    session_id: str,
+    value: Object,
+) -> Object:
+    actor = _actor(manager, authorize())
+    match value["action"]:
+        case "stop-turn":
+
+            def authorize_stop() -> None:
+                _confirm_actor(authorize, actor)
+                row = _owned(manager, actor, session_id)
+                if row["state"] in {"stopped", "lost"} or session_id in manager._reaping:
+                    raise conflict()
+
+            if not await manager.stop(session_id, authorize=authorize_stop):
+                raise conflict()
+        case "remove":
+            await _remove(manager, actor, session_id, authorize)
+        case "check":
+            await _check(manager, actor, session_id, authorize)
+    return _view(manager, actor, session_id)
+
+
+async def retry(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    delivery_id: str,
+) -> Object:
+    actor = _actor(manager, authorize())
+    with manager.store.condition:
+        old = manager.ledger._delivery(delivery_id)
+        _owned(manager, actor, old["session"])
+        item = manager.store.row(
+            "SELECT message FROM delivery_items WHERE delivery = ? AND ordinal = 1",
+            delivery_id,
+        )
+        if item is None:
+            raise conflict()
+        message = manager.store.message_row(actor, item["message"])
+        if message["sender"] != actor.endpoint_id:
+            raise forbidden()
+    row = await manager.retry(
+        actor, delivery_id, authorize=lambda: _confirm_actor(authorize, actor)
+    )
+    with manager.store.condition:
+        deliveries: list[Object] = views.deliveries(manager.store, actor, message["id"])[
+            "deliveries"
+        ]
+        for delivery in deliveries:
+            if delivery["id"] == row["id"]:
+                return delivery
+    raise missing()
+
+
+async def decide(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    card_id: str,
+    value: Object,
+) -> Object:
+    actor = _actor(manager, authorize())
+    with manager.store.condition:
+        pending = manager.ledger._permission(card_id)
+        _owned(manager, actor, pending["session"])
+        manager.store.access(actor, pending["conversation"])
+    row = await manager.decide(
+        actor,
+        card_id,
+        value["decision"],
+        remember=value.get("remember", False),
+        message=value.get("message"),
+        authorize=lambda: _confirm_actor(authorize, actor),
+    )
+    if row["state"] == "expired":
+        raise conflict()
+    with manager.store.condition:
+        return views.permission_request_view(manager.ledger._permission(card_id))
+
+
+async def revoke_rule(
+    manager: SessionManager,
+    authorize: Callable[[], Principal],
+    rule_id: str,
+) -> Object:
+    with manager.store.condition:
+        actor = _actor(manager, authorize())
+        manager.ledger.revoke_rule(actor, rule_id)
+    return {"revoked": True}

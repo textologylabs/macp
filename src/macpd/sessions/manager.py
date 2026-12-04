@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from macpd.agentops import OperationError
 from macpd.agentops.handler import Handler
@@ -96,6 +97,7 @@ class SessionManager:
         self._tasks: set[asyncio.Task[None]] = set()
         self._recovering = False
         self._closing = False
+        self.start_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
         self._opening: set[str] = set()
         self._launching: set[str] = set()
         self._reaping: set[str] = set()
@@ -151,6 +153,8 @@ class SessionManager:
         adapter: str = "start",
         driver_version: str | None = None,
         declared_capabilities: Object | None = None,
+        session_id: str | None = None,
+        authorize: Callable[[], None] | None = None,
     ) -> sqlite3.Row:
         """Check and open a neutral session in an already-bound direct."""
         if profile != "neutral":
@@ -163,7 +167,7 @@ class SessionManager:
                 raise conflict()
             self._opening.add(endpoint)
 
-        session_id = "ses_" + uuid4().hex
+        session_id = session_id or "ses_" + uuid4().hex
         spec: SessionSpec = {
             "id": session_id,
             "name": name,
@@ -175,6 +179,7 @@ class SessionManager:
             "conversation": conversation,
         }
         driver = None
+        attempted_open = False
         version = native = reason = detail = None
         try:
             driver = self._new_driver(spec)
@@ -182,6 +187,9 @@ class SessionManager:
                 check = await driver.check()
                 version, reason, detail = check["tool_version"], check["reason"], check["detail"]
                 if check["state"] == "ready":
+                    if authorize is not None:
+                        authorize()
+                    attempted_open = True
                     opened = await driver.open(spec)
                     native = opened["native_id"] or None
                     if opened["state"] != "ready" or native is None:
@@ -195,25 +203,29 @@ class SessionManager:
             except OSError:
                 reason, detail = "launch-failed", "The managed adapter could not open a session"
 
-            if native is not None and reason is not None:
+            if attempted_open and reason is not None:
+                attempted_open = False
                 abandoned, native = native, None
                 await self._close_opened(driver, spec, abandoned, version)
             async with self._lock:
                 if self._closing:
                     raise conflict()
-                row = self.ledger.create_session(
-                    principal, connector=connector, adapter=adapter, kind="managed", endpoint=endpoint,
-                    conversation=conversation, name=name, folder=str(folder), profile=profile,
-                    permissions=permissions, check_passed=native is not None, reason=reason,
-                    detail=detail, native_id=native, tool_version=version, model_requested=model,
-                    brief=brief, session_id=session_id, driver_version=driver_version,
-                    declared_capabilities=declared_capabilities,
-                )
+                with self.store.condition:
+                    if authorize is not None:
+                        authorize()
+                    row = self.ledger.create_session(
+                        principal, connector=connector, adapter=adapter, kind="managed", endpoint=endpoint,
+                        conversation=conversation, name=name, folder=str(folder), profile=profile,
+                        permissions=permissions, check_passed=native is not None, reason=reason,
+                        detail=detail, native_id=native, tool_version=version, model_requested=model,
+                        brief=brief, session_id=session_id, driver_version=driver_version,
+                        declared_capabilities=declared_capabilities,
+                    )
                 if native is not None:
                     self._drivers[session_id] = driver
                 return row
         except BaseException:
-            if native is not None and driver is not None:
+            if attempted_open and driver is not None:
                 await self._close_opened(driver, spec, native, version)
             raise
         finally:
@@ -237,22 +249,43 @@ class SessionManager:
                 raise conflict()
 
     async def _close_opened(
-        self, driver: SessionAdapter, spec: SessionSpec, native_id: str, version: str | None,
+        self, driver: SessionAdapter, spec: SessionSpec, native_id: str | None, version: str | None,
     ) -> None:
-        await driver.close({
-            "spec": spec, "kind": "managed", "native_id": native_id, "state": "ready",
-            "tool_version": version, "has_completed_turn": False,
-        })
+        session: Session | None = None
+        if native_id is not None:
+            session = {
+                "spec": spec, "kind": "managed", "native_id": native_id, "state": "ready",
+                "tool_version": version, "has_completed_turn": False,
+            }
+        await self._close_native(spec["id"], driver, session)
+
+    async def _close_native(
+        self, session_id: str, driver: SessionAdapter | None, session: Session | None,
+    ) -> None:
+        """Close the adapter with grace and reap host-owned side effects even before bind."""
+        try:
+            if driver is not None and session is not None:
+                await asyncio.wait_for(driver.close(session), QUIT_GRACE.total_seconds())
+        except (AdapterError, OSError, asyncio.TimeoutError):
+            if self._reap is None:
+                raise
+        finally:
+            if self._reap is not None:
+                await self._reap(session_id)
 
     open = create
 
-    async def retry(self, principal: Principal, delivery_id: str) -> sqlite3.Row:
+    async def retry(
+        self, principal: Principal, delivery_id: str, *, authorize: Callable[[], None] | None = None,
+    ) -> sqlite3.Row:
         async with self._lock:
             with self.store.condition:
                 delivery = self.ledger._delivery(delivery_id)
                 session = self.ledger._session(delivery["session"])
+                if authorize is not None:
+                    authorize()
                 self.ledger._owner(principal, session)
-            return self.intake.retry(delivery_id)
+                return self.intake.retry(delivery_id)
 
     def _delivery(self, row: sqlite3.Row) -> Delivery:
         frame = build_frame(self.ledger, row["id"])
@@ -395,11 +428,15 @@ class SessionManager:
     async def decide(
         self, principal: Principal, card_id: str, decision: str, *,
         remember: bool = False, message: str | None = None,
+        authorize: Callable[[], None] | None = None,
     ) -> sqlite3.Row:
         async with self._lock:
-            card = self.ledger.decide_permission(
-                principal, card_id, decision, remember=remember, message=message
-            )
+            with self.store.condition:
+                if authorize is not None:
+                    authorize()
+                card = self.ledger.decide_permission(
+                    principal, card_id, decision, remember=remember, message=message
+                )
             self._schedule_callback(card)
             return card
 
@@ -780,13 +817,18 @@ class SessionManager:
             # The grace deadline still fences the slot and reaps the session.
             return
 
-    async def stop(self, session_id: str) -> bool:
+    async def stop(
+        self, session_id: str, *, authorize: Callable[[], None] | None = None,
+    ) -> bool:
         async with self._lock:
-            for row in self._open_turns():
-                if row["session"] == session_id and self._request_stop(row, "interrupted"):
-                    break
-            else:
-                return False
+            with self.store.condition:
+                if authorize is not None:
+                    authorize()
+                for row in self._open_turns():
+                    if row["session"] == session_id and self._request_stop(row, "interrupted"):
+                        break
+                else:
+                    return False
             self._forward_stop(row)
         await asyncio.sleep(0)
         return True

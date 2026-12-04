@@ -10,11 +10,25 @@
 | Measure all deadlines with the injected clock. Pending cards and running tools suspend the quiet timer. Neither extends the hard turn deadline. A card expires to denial. Recheck the turn before invoking a one-shot continuation. | A blocked callback could prevent Stop or another session’s card from progressing. A stale allow could act on work that had already ended. |
 | Use an explicitly registered, scripted driver and a host double for core conformance. Inject adapter factories per session. Record version-scoped proofs only from a free check or observed first use. | Launching vendor tools for ordinary scheduling tests would consume prompts and make fault, retry and deadline cases harder to reproduce. |
 
+### Service and process ownership
+
+| Decision | Alternative considered |
+| --- | --- |
+| Each launch has a watchdog outside the provider's process group. It starts the absolute executable directly with the supplied directory and environment. Loss of the service's private control socket starts group termination. The watchdog keeps its direct child waitable until it finishes signalling the group. | Reconstructing ownership from a saved PID after a restart could signal a reused PID. Killing only the leader could leave a tool subprocess running. |
+| Select the exit observation mechanism at startup. Use `waitid` with `WNOWAIT` when available and the standard-library kqueue process-exit notification on older macOS runtimes. Both leave the leader available to reap. Refuse an unsupported launch before starting the provider. A per-session file lock makes a replacement watchdog wait for its predecessor. | Polling a reaped PID would lose the identity guarantee. Requiring one Python version would exclude supported installations. |
+| Supply the managed runtime through the optional `sessions=` configuration. Recovery completes before the listener accepts connections. The service fences incoming work on shutdown and lets the manager settle active turns while the store and Host are still available. | Accepting a request while recovery is still reconciling the ledger could start work twice. Closing SQLite before the Host finishes could lose the terminal outcome. |
+| Keep a start reservation for each owner and idempotency key, with a digest of the requested settings and a stable private direct. An identical retry can find the committed session after a lost response. A dry run checks the folder and returns warnings before reserving anything. | An in-memory cache would forget keys at restart. Reusing the key with different settings could silently launch an unintended session. |
+
+A failed, cancelled or refused open can leave a live child even when the driver has returned no native ID. Both create and recheck send the attempted session to the Host for credential revocation and group cleanup. When a native handle exists, its close gets the existing grace period. A waiting close on one connection cannot delay settling active turns on service quit. Start and recheck also revalidate the caller before committing settings after a driver await.
+
+The existing ledger returns HTTP 409 with `ledger_conflict` for a settled card or a stale delivery action. The error producer schema now admits that value. Reusing a creation key with changed settings still returns `idempotency_conflict`.
+
 ### What the ACP driver must provide
 
+- Launch through the Host with explicit arguments, directory and environment. Give only the bundled agent-operations child its binding descriptor. Drain native streams and report an unexpected EOF as a terminal failure. Use the session's private scratch directory for any recovery evidence.
 - Check the installed tool and account without prompting. Open Neutral with a native session ID and report the effective settings. Restore the same session identity during recovery.
 - Deliver one frame per handoff. Correlate acceptance and model evidence to that delivery. Emit events in sequence with stable tool-call IDs, update origin and native settlement. Preserve raw usage scope and source.
 - Hold each native permission request until its one-shot decision. For a remembered edit, provide the actual single target from a recognised tool invocation. Presentation text alone cannot authorise a rule. Distinguish owner approval, tool result and independently verified effect. Forward cancellation, report settlement, and let the host reap the process group if grace expires.
 - Fence callbacks and history replay across deliveries. Report missing native history so the manager can distinguish an unused session from lost completed work.
 
-Room delivery would also require current membership epochs and roster context, mention-based addressing, coordinator authority and room-specific budget checks. The real watchdog, HTTP write routes and service lifecycle belong to 7B.
+Room delivery would also require current membership epochs and roster context, mention-based addressing, coordinator authority and room-specific budget checks.

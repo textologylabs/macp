@@ -18,19 +18,23 @@ from http import HTTPStatus
 from io import BufferedIOBase
 from pathlib import Path
 from types import TracebackType
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from macpd.agentops import private as agent_ops_private
 from macpd.agentops.credentials import PATH as AGENT_OPS_PATH
 from macpd.agentops.credentials import SessionCredentials
 from macpd.sessions.adapter import StdioServer
-from macpd.store.kernel import EVENT_RETENTION, Fault, Object, Store
+from macpd.store.kernel import EVENT_RETENTION, Fault, Object, Principal, Store
 from macpd.store.private import private_directory, verify_path, writer_lock
 from macpd.store.wire import MAX_BODY, WireError, encode, invalid, number, unauthorized
 from macpd.store.workspace import Workspace
 
+from . import routing
 from .routing import EventStream, negotiate, route
+
+if TYPE_CHECKING:
+    from macpd.sessions.runtime import SessionConfig, SessionRuntime
 
 _MAX_UNIX_PATH = 103  # Darwin sun_path has 104 bytes including the terminator.
 _MAX_URI = 4096
@@ -65,7 +69,7 @@ def _oversize() -> WireError:
     return WireError(413, "payload_too_large", "A request exceeds the service size limit.")
 
 
-def _request(reader: BufferedIOBase) -> _Request | None:
+def _request(reader: BufferedIOBase, *, session_writes: bool = False) -> _Request | None:
     line = reader.readline(_MAX_URI + 64)
     if not line:
         return None
@@ -78,7 +82,7 @@ def _request(reader: BufferedIOBase) -> _Request | None:
     if len(target) > _MAX_URI:
         raise _oversize()
     if (
-        method not in (b"GET", b"POST", b"PATCH")
+        (method not in (b"GET", b"POST", b"PATCH") and not (session_writes and method == b"DELETE"))
         or version != b"HTTP/1.1"
         or not target.startswith(b"/")
         or target.startswith(b"//")
@@ -109,20 +113,27 @@ def _request(reader: BufferedIOBase) -> _Request | None:
     size = number(headers.get("content-length", "0"))
     if size > MAX_BODY:
         raise _oversize()
+    method_text, target_text = method.decode("ascii"), target.decode("ascii")
     if method == b"GET":
         if size != 0:
             raise invalid()
-    elif size == 0 or not _CONTENT_TYPE.fullmatch(headers.get("content-type", "")):
+    elif size == 0:
+        if method != b"DELETE" and not (
+            session_writes and routing.session_write_allows_empty(method_text, target_text)
+        ):
+            raise invalid()
+    elif not _CONTENT_TYPE.fullmatch(headers.get("content-type", "")):
         raise invalid()
-    return _Request(method.decode("ascii"), target.decode("ascii"), headers, size)
+    return _Request(method_text, target_text, headers, size)
 
 
 class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, path: Path, store: Store):
+    def __init__(self, path: Path, store: Store, *, activate: bool = True):
         self.store = store
+        self.sessions: SessionRuntime | None = None
         self.agent_credentials = SessionCredentials()
         self.generation = uuid4().hex
         self.clients: set[socket.socket] = set()
@@ -131,7 +142,8 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         try:
             self.server_bind()
             path.chmod(0o600)
-            self.server_activate()
+            if activate:
+                self.server_activate()
         except BaseException:
             self.server_close()
             raise
@@ -211,7 +223,8 @@ class _Connection(socketserver.StreamRequestHandler):
             raw: bytes | None = None
             close = False
             try:
-                request = _request(self.rfile)
+                runtime = self.unix.sessions
+                request = _request(self.rfile, session_writes=runtime is not None)
                 if request is None:
                     return
                 close = "close" in {
@@ -248,17 +261,10 @@ class _Connection(socketserver.StreamRequestHandler):
                     principal = store.authenticate(token)
                     session = self.session
                     negotiating = request.method == "POST" and request.target == "/v3/sessions"
-                    if negotiating:
+                    if negotiating and runtime is None:
                         self.session = None
-                    elif (
-                        session is None
-                        or not secrets.compare_digest(session.credential, token)
-                        or not secrets.compare_digest(
-                            session.session_id,
-                            request.headers.get("macp-session", ""),
-                        )
-                    ):
-                        raise unauthorized()
+                    elif not negotiating:
+                        self.require_session(session, request, token)
                 raw = self.rfile.read(request.size)
                 if len(raw) != request.size:
                     raise invalid()
@@ -266,13 +272,23 @@ class _Connection(socketserver.StreamRequestHandler):
                     if store.closed:
                         raise WireError(503, "maintenance", "The service is stopping.")
                     principal = store.authenticate(token)
+                    if negotiating and runtime is not None:
+                        starting = (
+                            not routing.is_session_offer(raw)
+                            if "macp-session" in request.headers
+                            else routing.is_session_start(raw)
+                        )
+                        if starting:
+                            self.require_session(session, request, token)
+                            negotiating = False
                     if negotiating:
+                        self.session = None
                         leases = store.consumer_leases(principal)
                         minor, capabilities = negotiate(raw)
                         self.session = _Session(
                             secrets.token_urlsafe(32), token, capabilities, leases
                         )
-                        result: tuple[int, Object] | EventStream = (
+                        result: tuple[int, Object] | EventStream | None = (
                             200,
                             dict(
                                 version={"major": 3, "minor": minor},
@@ -287,15 +303,36 @@ class _Connection(socketserver.StreamRequestHandler):
                         )
                     else:
                         assert session is not None
-                        result = route(
-                            store,
-                            replace(principal, leases=session.leases),
-                            session.capabilities,
-                            request.method,
-                            request.target,
-                            raw,
-                            request.headers.get("last-event-id"),
+                        principal = replace(principal, leases=session.leases)
+                        result = (
+                            route(
+                                store, principal, session.capabilities, request.method,
+                                request.target, raw, request.headers.get("last-event-id"),
+                            )
+                            if runtime is None else None
                         )
+                if result is None:
+                    assert runtime is not None and session is not None
+                    bound_leases = session.leases
+
+                    def authorize_managed() -> Principal:
+                        with store.condition:
+                            if store.closed:
+                                raise WireError(503, "maintenance", "The service is stopping.")
+                            return replace(store.authenticate(token), leases=bound_leases)
+
+                    # The loop needs the store condition to apply manager transitions.
+                    result = routing.session_write_route(
+                        runtime, session.capabilities, request.method, request.target, raw,
+                        authorize=authorize_managed,
+                    )
+                    if result is None:
+                        with store.condition:
+                            principal = authorize_managed()
+                            result = route(
+                                store, principal, session.capabilities, request.method,
+                                request.target, raw, request.headers.get("last-event-id"),
+                            )
                 if isinstance(result, EventStream):
                     assert session is not None
                     self.stream(session, result)
@@ -323,6 +360,17 @@ class _Connection(socketserver.StreamRequestHandler):
                 self.error(error, request_id, close)
             if close:
                 return
+
+    @staticmethod
+    def require_session(session: _Session | None, request: _Request, token: str) -> None:
+        if (
+            session is None
+            or not secrets.compare_digest(session.credential, token)
+            or not secrets.compare_digest(
+                session.session_id, request.headers.get("macp-session", "")
+            )
+        ):
+            raise unauthorized()
 
     def error(self, error: WireError, request_id: str, close: bool) -> None:
         envelope = dict(
@@ -422,8 +470,15 @@ class _Connection(socketserver.StreamRequestHandler):
 class Service:
     """Running service and trusted control-plane operations."""
 
-    def __init__(self, workspace: Workspace, fault: Fault | None = None):
+    def __init__(
+        self,
+        workspace: Workspace,
+        fault: Fault | None = None,
+        *,
+        sessions: SessionConfig | None = None,
+    ):
         self._resources = ExitStack()
+        self._stop_lock = threading.Lock()
         try:
             home = private_directory(workspace.path)
             self._resources.enter_context(writer_lock(home))
@@ -433,15 +488,24 @@ class Service:
             self.socket_path = local_socket
             if len(os.fsencode(local_socket)) > _MAX_UNIX_PATH:
                 key = hashlib.sha256(os.fsencode(home)).hexdigest()[:32]
-                runtime = private_directory(Path("/tmp") / f"macpd-{os.getuid()}-{key}")
-                self.socket_path = runtime / "macpd.sock"
-                self._resources.callback(_remove_socket_directory, runtime)
+                socket_home = private_directory(Path("/tmp") / f"macpd-{os.getuid()}-{key}")
+                self.socket_path = socket_home / "macpd.sock"
+                self._resources.callback(_remove_socket_directory, socket_home)
             if self.socket_path.exists() or self.socket_path.is_symlink():
                 verify_path(self.socket_path, 0o600, stat.S_ISSOCK)
                 self.socket_path.unlink()
             self._resources.callback(self.socket_path.unlink, missing_ok=True)
-            self._server = _UnixServer(self.socket_path, self._store)
+            self._server = _UnixServer(self.socket_path, self._store, activate=sessions is None)
             self._resources.callback(self._server.server_close)
+            if sessions is not None:
+                from macpd.sessions.runtime import SessionRuntime
+
+                runtime = SessionRuntime(
+                    sessions, self._store, self.agent_ops_server, self.revoke_agent_ops
+                )
+                self._server.sessions = runtime
+                self._resources.callback(runtime.close)
+                self._server.server_activate()
             self._thread = threading.Thread(
                 target=lambda: self._server.serve_forever(poll_interval=0.05),
                 name="macpd",
@@ -454,15 +518,25 @@ class Service:
 
     def stop(self) -> None:
         """Fence requests, shut down client sockets, and release the writer lock."""
-        with self._store.condition:
+        with self._stop_lock:
             if self._store.closed:
                 return
-            self._store.closed = True
-            self._store.condition.notify_all()
-        self._server.shutdown()
-        self._server.interrupt_clients()
-        self._thread.join()
-        self._resources.close()
+            if self._server.sessions is not None:
+                self._server.sessions.fence()
+            with self._store.condition:
+                self._store.closed = True
+                self._store.condition.notify_all()
+            try:
+                self._server.shutdown()
+            finally:
+                self._server.interrupt_clients()
+                try:
+                    self._thread.join()
+                    if self._server.sessions is not None:
+                        # Close the listener before waiting for managed quit grace.
+                        self._server.socket.close()
+                finally:
+                    self._resources.close()
 
     def __enter__(self) -> Service:
         return self
@@ -547,6 +621,8 @@ def _remove_socket_directory(path: Path) -> None:
         pass
 
 
-def start_service(workspace: Workspace, *, fault: Fault | None = None) -> Service:
+def start_service(
+    workspace: Workspace, *, fault: Fault | None = None, sessions: SessionConfig | None = None
+) -> Service:
     """Start an isolated local daemon in the caller's process."""
-    return Service(workspace, fault)
+    return Service(workspace, fault, sessions=sessions)

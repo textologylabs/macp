@@ -110,9 +110,9 @@ def _upgrade(database: sqlite3.Connection) -> None:
 def _managed_runtime_missing(database: sqlite3.Connection) -> bool:
     count = database.execute(
         """SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table'
-           AND name IN ('managed_handoffs', 'native_turn_events')"""
+           AND name IN ('managed_session_starts', 'managed_handoffs', 'native_turn_events')"""
     ).fetchone()[0]
-    return int(count) != 2
+    return int(count) != 3
 
 
 def _ensure_managed_runtime(database: sqlite3.Connection) -> None:

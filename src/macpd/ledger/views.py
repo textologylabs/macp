@@ -456,32 +456,37 @@ def permission_requests(store: Store, principal: Principal) -> Object:
                 continue
         except (WireError, ValueError):
             continue
-        inputs = _object(row["input"])
-        action_fields = inputs.get("action")
-        action = action_fields.get("kind") if isinstance(action_fields, dict) else None
-        if action not in ("command", "edit", "other"):
-            action = "other"
-        detail = inputs.get("detail")
-        detail = _strings(detail, "command", "path", "cwd") if isinstance(detail, dict) else {}
-        request = dict(
-            id=row["id"],
-            sessionId=row["session"],
-            deliveryId=row["delivery"],
-            conversationId=row["conversation"],
-            toolCallId=row["tool_call"],
-            tool=row["tool"],
-            summary=row["summary"],
-            action=dict(kind=action),
-            detail=detail,
-            state="pending",
-            createdAt=row["created"],
-            expiresAt=row["expires"],
-        )
-        suggestion = _rule(_object(row["suggested_rule"]))
-        if suggestion.get("kind") == action:
-            request["suggestedRule"] = suggestion
-        requests.append(request)
+        requests.append(permission_request_view(row))
     return dict(requests=requests)
+
+
+def permission_request_view(row: Row) -> Object:
+    """Project a permission row already scoped to its owner and conversation."""
+    inputs = _object(row["input"])
+    action_fields = inputs.get("action")
+    action = action_fields.get("kind") if isinstance(action_fields, dict) else None
+    if action not in ("command", "edit", "other"):
+        action = "other"
+    detail = inputs.get("detail")
+    detail = _strings(detail, "command", "path", "cwd") if isinstance(detail, dict) else {}
+    request = dict(
+        id=row["id"],
+        sessionId=row["session"],
+        deliveryId=row["delivery"],
+        conversationId=row["conversation"],
+        toolCallId=row["tool_call"],
+        tool=row["tool"],
+        summary=row["summary"],
+        action=dict(kind=action),
+        detail=detail,
+        state=row["state"],
+        createdAt=row["created"],
+        expiresAt=row["expires"],
+    )
+    suggestion = _rule(_object(row["suggested_rule"]))
+    if suggestion.get("kind") == action:
+        request["suggestedRule"] = suggestion
+    return request
 
 
 def rules(store: Store, principal: Principal, session_id: str) -> Object:

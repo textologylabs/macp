@@ -2625,5 +2625,17 @@
         "guided-conversation"
       ]
     }
+  },
+  {
+    "name": "agent-session-state-conflict",
+    "schema": "error",
+    "valid": true,
+    "value": {
+      "error": {
+        "code": "ledger_conflict",
+        "message": "This operation is unavailable in the current state.",
+        "requestId": "session-conflict"
+      }
+    }
   }
 ]

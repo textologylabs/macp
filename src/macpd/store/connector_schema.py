@@ -1,6 +1,15 @@
 """Additive schema for session, delivery and permission records."""
 
 MANAGED_RUNTIME_SCHEMA = """
+CREATE TABLE IF NOT EXISTS managed_session_starts (
+    owner TEXT NOT NULL REFERENCES endpoints(id),
+    key TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    session TEXT NOT NULL UNIQUE,
+    endpoint TEXT NOT NULL UNIQUE REFERENCES endpoints(id),
+    conversation TEXT NOT NULL UNIQUE REFERENCES conversations(id),
+    PRIMARY KEY(owner, key)
+);
 CREATE TABLE IF NOT EXISTS managed_handoffs (
     delivery TEXT NOT NULL PRIMARY KEY REFERENCES deliveries(id),
     handed_at TEXT NOT NULL,

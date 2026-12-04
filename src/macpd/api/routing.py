@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlsplit
 
 from macpd import connectors
@@ -24,6 +26,9 @@ from macpd.store.wire import (
 
 from .validation import body
 
+if TYPE_CHECKING:
+    from macpd.sessions.runtime import SessionRuntime
+
 _HIERARCHY = re.compile(r"/v3/conversations/(room|direct)/([^/]+)/topics/([^/]+)/messages")
 _SEEN = re.compile(r"/v3/messages/([^/]+)/seen-receipts")
 _SOURCE = re.compile(r"/v3/messages/([^/]+)/source")
@@ -34,6 +39,10 @@ _ROOM_ACTION = re.compile(r"/v3/rooms/([^/]+)/actions")
 _REQUEST_ACTION = re.compile(r"/v3/requests/([^/]+)/actions")
 _CONNECTOR_NOTICE = re.compile(r"/v3/connectors/([^/]+)/notice")
 _SESSION = re.compile(r"/v3/sessions/([^/]+)")
+_SESSION_ACTION = re.compile(r"/v3/sessions/([^/]+)/actions")
+_RETRY_DELIVERY = re.compile(r"/v3/deliveries/([^/]+)/retry")
+_DECIDE_PERMISSION = re.compile(r"/v3/permission-requests/([^/]+)/decision")
+_PERMISSION_RULE = re.compile(r"/v3/permission-rules/([^/]+)")
 _RULES = re.compile(r"/v3/sessions/([^/]+)/rules")
 _DELIVERIES = re.compile(r"/v3/messages/([^/]+)/deliveries")
 _ACTIVITY = re.compile(r"/v3/deliveries/([^/]+)/activity")
@@ -74,6 +83,90 @@ def negotiate(raw: bytes) -> tuple[int, frozenset[str]]:
             ),
         )
     return 0, features
+
+
+def is_session_offer(raw: bytes) -> bool:
+    """Select the reserved legacy offer path before applying its strict schema."""
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(value, dict) and "supported" in value
+
+
+def is_session_start(raw: bytes) -> bool:
+    try:
+        body("session-start", raw)
+    except WireError:
+        return False
+    return True
+
+
+def session_write_allows_empty(method: str, target: str) -> bool:
+    return method == "POST" and _RETRY_DELIVERY.fullmatch(urlsplit(target).path) is not None
+
+
+def session_write_route(
+    runtime: SessionRuntime,
+    capabilities: frozenset[str],
+    method: str,
+    target: str,
+    raw: bytes,
+    *,
+    authorize: Callable[[], Principal],
+) -> tuple[int, Object] | None:
+    from . import session_routes
+
+    uri = urlsplit(target)
+    path = uri.path
+    if method == "POST" and path == "/v3/sessions":
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        value = body("session-start", raw)
+        return runtime.call(lambda manager: session_routes.start(manager, authorize, value))
+    if method == "PATCH" and (match := _SESSION.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        session_id, value = identifier(match[1]), body("session-patch", raw)
+        return 200, runtime.call(
+            lambda manager: session_routes.patch(manager, authorize, session_id, value)
+        )
+    if method == "POST" and (match := _SESSION_ACTION.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        session_id, value = identifier(match[1]), body("session-action", raw)
+        return 200, runtime.call(
+            lambda manager: session_routes.action(manager, authorize, session_id, value)
+        )
+    if method == "POST" and (match := _RETRY_DELIVERY.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        _empty(raw)
+        delivery_id = identifier(match[1])
+        return 201, runtime.call(
+            lambda manager: session_routes.retry(manager, authorize, delivery_id)
+        )
+    if method == "POST" and (match := _DECIDE_PERMISSION.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        card_id, value = identifier(match[1]), body("permission-decision", raw)
+        return 200, runtime.call(
+            lambda manager: session_routes.decide(manager, authorize, card_id, value)
+        )
+    if method == "DELETE" and (match := _PERMISSION_RULE.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        _query(uri.query)
+        _empty(raw)
+        rule_id = identifier(match[1])
+        return 200, runtime.call(
+            lambda manager: session_routes.revoke_rule(manager, authorize, rule_id)
+        )
+    return None
+
+
+def _empty(raw: bytes) -> None:
+    if raw:
+        body("empty", raw)
 
 
 def _query(raw: str, *keys: str, required: str | None = None) -> dict[str, str]:
