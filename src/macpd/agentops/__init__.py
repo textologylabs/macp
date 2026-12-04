@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal, TypedDict
+from typing import Literal, Protocol, TypedDict
 
 AgentOperation = Literal["answer", "start_guide"]
 Binding = Literal["manager", "mcp", "spool"]
 AgentOpError = Literal[
-    "unknown_request", "already_answered", "request_closed", "wrong_operation",
-    "invalid_payload", "not_member", "unsupported", "stale_registration",
+    "unknown_request",
+    "already_answered",
+    "request_closed",
+    "wrong_operation",
+    "invalid_payload",
+    "not_member",
+    "unsupported",
+    "stale_registration",
+    "invalid_plan",
+    "source_outside_folder",
 ]
 
 
@@ -21,7 +29,16 @@ class AnswerInput(AnswerOptions):
     text: str
 
 
-class StartGuideInput(TypedDict):
+class GuideSource(TypedDict):
+    path: str
+    excerpt: str
+
+
+class GuideSourceOptions(TypedDict, total=False):
+    sources: list[GuideSource]
+
+
+class StartGuideInput(GuideSourceOptions):
     kind: Literal["drill", "walkthrough"]
     plan: Mapping[str, object]
 
@@ -33,19 +50,20 @@ class OperationResult(TypedDict):
 class OperationError(Exception):
     """A stable error from the agent-operation handler."""
 
-    code: AgentOpError
+    def __init__(self, code: AgentOpError) -> None:
+        super().__init__(code)
+        self.code = code
 
 
-async def apply(  # type: ignore[empty-body]  # Interface stub.
-    session: str, delivery: str, op: AgentOperation, input: AnswerInput | StartGuideInput,
-    key: str, via: Binding,
-) -> OperationResult:
-    """Apply one validated operation to its authenticated session and active delivery.
+class AgentOperationHandler(Protocol):
+    """An operation handler bound to the current service store."""
 
-    The managed binding resolves the current delivery server-side. The manager alone
-    files managed answers. The spool binding is reserved for attached sessions.
-    The operation name selects its input shape. The service scopes replay to delivery
-    and input digest, with the operation included in the digest. User-supplied ids
-    confer no authority.
-    """
-    ...
+    async def apply(
+        self,
+        session: str,
+        delivery: str,
+        op: AgentOperation,
+        input: AnswerInput | StartGuideInput,
+        key: str,
+        via: Binding,
+    ) -> OperationResult: ...

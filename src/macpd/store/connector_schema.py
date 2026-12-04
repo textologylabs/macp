@@ -52,7 +52,17 @@ CREATE TABLE IF NOT EXISTS deliveries (
     usage_scope TEXT,
     retry_of TEXT UNIQUE REFERENCES deliveries(id),
     slot_released INTEGER NOT NULL DEFAULT 0 CHECK(slot_released IN (0, 1)),
+    allowed_ops TEXT NOT NULL DEFAULT '[]',
     UNIQUE(session, id)
+);
+CREATE TABLE IF NOT EXISTS agent_operation_receipts (
+    delivery TEXT NOT NULL REFERENCES deliveries(id),
+    operation TEXT NOT NULL CHECK(operation IN ('answer', 'start_guide')),
+    input_digest TEXT NOT NULL,
+    result TEXT NOT NULL,
+    guide TEXT,
+    committed TEXT NOT NULL,
+    PRIMARY KEY(delivery, operation)
 );
 CREATE TABLE IF NOT EXISTS delivery_items (
     delivery TEXT NOT NULL REFERENCES deliveries(id),

@@ -21,6 +21,10 @@ from types import TracebackType
 from typing import cast
 from uuid import uuid4
 
+from macpd.agentops import private as agent_ops_private
+from macpd.agentops.credentials import PATH as AGENT_OPS_PATH
+from macpd.agentops.credentials import SessionCredentials
+from macpd.sessions.adapter import StdioServer
 from macpd.store.kernel import EVENT_RETENTION, Fault, Object, Store
 from macpd.store.private import private_directory, verify_path, writer_lock
 from macpd.store.wire import MAX_BODY, WireError, encode, invalid, number, unauthorized
@@ -119,6 +123,7 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def __init__(self, path: Path, store: Store):
         self.store = store
+        self.agent_credentials = SessionCredentials()
         self.generation = uuid4().hex
         self.clients: set[socket.socket] = set()
         self.client_lock = threading.Lock()
@@ -218,6 +223,25 @@ class _Connection(socketserver.StreamRequestHandler):
                     raise unauthorized()
                 token = authorization[1]
                 store = self.unix.store
+                if request.method == "POST" and request.target == AGENT_OPS_PATH:
+                    close = True
+                    with store.condition:
+                        if store.closed:
+                            raise WireError(503, "maintenance", "The service is stopping.")
+                        pending = agent_ops_private.begin(store, self.unix.agent_credentials, token)
+                    if "macp-session" in request.headers:
+                        raise invalid()
+                    raw = self.rfile.read(request.size)
+                    if len(raw) != request.size:
+                        raise invalid()
+                    with store.condition:
+                        if store.closed:
+                            raise WireError(503, "maintenance", "The service is stopping.")
+                        agent_result = agent_ops_private.finish(
+                            store, self.unix.agent_credentials, token, pending, raw
+                        )
+                    self.respond(200, agent_result, close=True)
+                    return
                 with store.condition:
                     if store.closed:
                         raise WireError(503, "maintenance", "The service is stopping.")
@@ -450,6 +474,21 @@ class Service:
         traceback: TracebackType | None,
     ) -> None:
         self.stop()
+
+    def agent_ops_server(self, session_id: str) -> StdioServer:
+        """Rotate the MCP binding before dispatch to a new turn.
+
+        The host puts this descriptor's environment only on the bundled MCP child.
+        """
+        with self._store.condition:
+            if self._store.closed:
+                raise RuntimeError("The service is stopping.")
+            return self._server.agent_credentials.descriptor(session_id, self.socket_path)
+
+    def revoke_agent_ops(self, session_id: str) -> None:
+        """Fence the old MCP child before moving a session to a new turn or owner."""
+        with self._store.condition:
+            self._server.agent_credentials.revoke(session_id)
 
     def set_membership(self, endpoint_id: str, room_id: str, *, active: bool) -> None:
         with self._store.condition:

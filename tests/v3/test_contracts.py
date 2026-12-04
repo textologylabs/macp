@@ -37,6 +37,9 @@ def test_installed_json_resources_match_public_contract():
     resources = {path.name: path for path in resource_root.iterdir() if path.name.endswith(".json")}
     for name in ("delivery-transitions.json", "session-transitions.json"):
         assert resources.pop(name).read_bytes() == (CONTRACTS / name).read_bytes()
+    for connector in ("claude-code", "codex", "kiro"):
+        manifest = CONTRACTS.parents[1] / "connectors" / f"macp.{connector}" / "connector.json"
+        assert resources.pop(f"builtin-{connector}.json").read_bytes() == manifest.read_bytes()
     assert resources
     for name, path in resources.items():
         assert json.loads(path.read_bytes()) == SCHEMAS[Path(name).stem]

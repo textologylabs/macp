@@ -1,6 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MACP v3 agent operation",
+  "$defs": {
+    "errorCode": {
+      "enum": [
+        "unknown_request", "already_answered", "request_closed", "wrong_operation",
+        "invalid_payload", "not_member", "unsupported", "stale_registration",
+        "invalid_plan", "source_outside_folder"
+      ]
+    },
+    "guideSource": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "excerpt": {"type": "string", "minLength": 1, "maxLength": 32768}
+      },
+      "required": ["path", "excerpt"]
+    }
+  },
   "type": "object",
   "properties": {
     "op": {
@@ -69,6 +86,11 @@
           "input": {
             "type": "object",
             "properties": {
+              "sources": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/guideSource"},
+                "maxItems": 32
+              },
               "kind": {
                 "enum": [
                   "drill",

@@ -1,5 +1,40 @@
 [
   {
+    "name": "agent-op-guide-source-excerpt",
+    "schema": "agent-op",
+    "valid": true,
+    "value": {
+      "op": "start_guide",
+      "input": {
+        "kind": "walkthrough",
+        "plan": {},
+        "sources": [
+          {
+            "path": "notes.md",
+            "excerpt": "A verified excerpt."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "agent-op-guide-source-missing-excerpt",
+    "schema": "agent-op",
+    "valid": false,
+    "value": {
+      "op": "start_guide",
+      "input": {
+        "kind": "walkthrough",
+        "plan": {},
+        "sources": [
+          {
+            "path": "notes.md"
+          }
+        ]
+      }
+    }
+  },
+  {
     "name": "session-request-offer",
     "schema": "session-request",
     "valid": true,

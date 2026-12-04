@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import cache
@@ -193,6 +193,7 @@ class Ledger:
         expires: str,
         *,
         retry_of: str | None = None,
+        allowed_ops: Collection[str] | None = None,
     ) -> sqlite3.Row:
         if kind not in {"request", "pair", "approval", "decision"} or not items:
             raise invalid()
@@ -204,6 +205,10 @@ class Ledger:
                 raise conflict()
             delivery_id = uuid4().hex
             attempt = 1
+            supported = {"answer", "start_guide"} if kind == "request" and session["kind"] == "managed" else set()
+            grant = supported & {"answer"} if allowed_ops is None else set(allowed_ops)
+            if not grant <= supported:
+                raise invalid()
             if retry_of is not None:
                 previous = self._delivery(retry_of)
                 if (
@@ -221,9 +226,15 @@ class Ledger:
                 if [DeliveryItem(*row) for row in old_items] != list(items):
                     raise conflict()
                 attempt = previous["attempt"] + 1
+                previous_grant = set(json.loads(previous["allowed_ops"]))
+                if allowed_ops is None:
+                    grant = previous_grant
+                elif not grant <= previous_grant:
+                    raise conflict()
             self.store.run(
-                """INSERT INTO deliveries(id, session, kind, state, created, expires, attempt, retry_of)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO deliveries(id, session, kind, state, created, expires, attempt, retry_of,
+                                           allowed_ops)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 delivery_id,
                 session_id,
                 kind,
@@ -232,6 +243,7 @@ class Ledger:
                 expires,
                 attempt,
                 retry_of,
+                encode(sorted(grant)),
             )
             first_item = transitions("delivery")["factOrdinals"]["firstItem"]
             conversation = None
@@ -374,105 +386,122 @@ class Ledger:
         route_ref: str | None = None,
     ) -> sqlite3.Row:
         with self.store.condition, self.store.write():
-            delivery = self._delivery(delivery_id)
-            session = self._session(delivery["session"])
-            previous = delivery["state"]
-            states = transitions("delivery")["states"]
-            if state not in states[previous]["next"]:
-                raise conflict()
-            if (state == "failed" and not _known_reason(failure)) or (
-                failure is not None
-                and (state not in {"failed", "cancelled"} or not _known_reason(failure))
-            ):
-                raise invalid()
-            contract = transitions("delivery")
-            guards, slot = contract["guards"], contract["slot"]
-            if (
-                failure == contract["interruption"]["reason"]
-                and state != contract["interruption"]["state"]
-            ):
-                raise conflict()
-            quit_rule = contract["appQuit"]
-            if failure == quit_rule["managedAfterHandoff"]["reason"] and (
-                state != quit_rule["managedAfterHandoff"]["state"]
-                or session["kind"] != "managed"
-                or previous in quit_rule["preserveBeforeHandoff"]
-            ):
-                raise conflict()
-            kind = session["kind"]
-            now = self._now()
-            if state == "held":
-                valid = guards["held"][kind]
-                observed = (
-                    "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
-                )
-                if held_reason not in valid or held_reason != observed:
-                    raise conflict()
-            elif held_reason is not None:
-                raise invalid()
-            if previous == "held" and state == "pending":
-                observed = (
-                    "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
-                )
-                if delivery["held_reason"] is not None and delivery["held_reason"] == observed:
-                    raise conflict()
-            if state == slot["acquireOnEntry"] and (
-                session["state"] in {"blocked", *transitions("session")["terminal"]}
-                or self._slot_conflict(session) is not None
-            ):
-                raise conflict()
-            if state == "answered":
-                rule = guards["answered"]
-                if delivery["kind"] not in rule["kinds"] or (
-                    rule["requiresCommittedReply"]
-                    and not self._committed_reply(delivery, session, outcome_message)
-                ):
-                    raise conflict()
-            if state == "declined" and kind not in guards["declined"]["adapters"]:
-                raise conflict()
-            if state == "resolved":
-                rule = guards["resolved"]
-                if delivery["kind"] not in rule["kinds"] or (
-                    rule["requiresCommittedDisposition"]
-                    and not self._committed_disposition(delivery, session, outcome_message)
-                ):
-                    raise conflict()
-            if state == "expired":
-                if timestamp(now) < timestamp(delivery["expires"]):
-                    raise conflict()
-                if previous in {"delivered", "read"}:
-                    rule = guards["expiredAfterAcceptance"]
-                    if kind not in rule["adapters"] or (
-                        rule["requiresReleasedSlot"] and not delivery["slot_released"]
-                    ):
-                        raise conflict()
-            if outcome_message is not None and (
-                state not in {"answered", "resolved"}
-                or not self._committed_reply(delivery, session, outcome_message)
-            ):
-                raise conflict()
-            terminal = state in terminal_deliveries()
-            self.store.run(
-                """UPDATE deliveries SET state = ?, held_reason = ?, failure = ?, outcome_message = ?,
-                   route_ref = COALESCE(?, route_ref), slot_released = ?,
-                   started = CASE WHEN ? THEN COALESCE(started, ?) ELSE started END WHERE id = ?""",
-                state,
-                held_reason,
-                failure,
-                outcome_message,
-                route_ref,
-                bool(delivery["slot_released"] or (terminal and slot["releaseOnTerminal"])),
-                state == "delivered",
-                now,
-                delivery_id,
+            updated = self._advance_delivery(
+                delivery_id, state, attester=attester, held_reason=held_reason, failure=failure,
+                outcome_message=outcome_message, route_ref=route_ref,
             )
-            if state in {"queued", "delivered", "read"} or terminal:
-                fact = states[state].get("terminalFact", state)
-                self._record_fact(delivery_id, delivery_ordinal(), fact, attester, None, now)
-            if terminal:
-                self._cancel_delivery_permissions(delivery_id, now)
             self.store.inject("ledger_before_commit")
-            return self._delivery(delivery_id)
+            return updated
+
+    def _advance_delivery(
+        self,
+        delivery_id: str,
+        state: str,
+        *,
+        attester: str,
+        held_reason: str | None = None,
+        failure: str | None = None,
+        outcome_message: str | None = None,
+        route_ref: str | None = None,
+    ) -> sqlite3.Row:
+        delivery = self._delivery(delivery_id)
+        session = self._session(delivery["session"])
+        previous = delivery["state"]
+        states = transitions("delivery")["states"]
+        if state not in states[previous]["next"]:
+            raise conflict()
+        if (state == "failed" and not _known_reason(failure)) or (
+            failure is not None
+            and (state not in {"failed", "cancelled"} or not _known_reason(failure))
+        ):
+            raise invalid()
+        contract = transitions("delivery")
+        guards, slot = contract["guards"], contract["slot"]
+        if (
+            failure == contract["interruption"]["reason"]
+            and state != contract["interruption"]["state"]
+        ):
+            raise conflict()
+        quit_rule = contract["appQuit"]
+        if failure == quit_rule["managedAfterHandoff"]["reason"] and (
+            state != quit_rule["managedAfterHandoff"]["state"]
+            or session["kind"] != "managed"
+            or previous in quit_rule["preserveBeforeHandoff"]
+        ):
+            raise conflict()
+        kind = session["kind"]
+        now = self._now()
+        if state == "held":
+            valid = guards["held"][kind]
+            observed = (
+                "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
+            )
+            if held_reason not in valid or held_reason != observed:
+                raise conflict()
+        elif held_reason is not None:
+            raise invalid()
+        if previous == "held" and state == "pending":
+            observed = (
+                "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
+            )
+            if delivery["held_reason"] is not None and delivery["held_reason"] == observed:
+                raise conflict()
+        if state == slot["acquireOnEntry"] and (
+            session["state"] in {"blocked", *transitions("session")["terminal"]}
+            or self._slot_conflict(session) is not None
+        ):
+            raise conflict()
+        if state == "answered":
+            rule = guards["answered"]
+            if delivery["kind"] not in rule["kinds"] or (
+                rule["requiresCommittedReply"]
+                and not self._committed_reply(delivery, session, outcome_message)
+            ):
+                raise conflict()
+        if state == "declined" and kind not in guards["declined"]["adapters"]:
+            raise conflict()
+        if state == "resolved":
+            rule = guards["resolved"]
+            if delivery["kind"] not in rule["kinds"] or (
+                rule["requiresCommittedDisposition"]
+                and not self._committed_disposition(delivery, session, outcome_message)
+            ):
+                raise conflict()
+        if state == "expired":
+            if timestamp(now) < timestamp(delivery["expires"]):
+                raise conflict()
+            if previous in {"delivered", "read"}:
+                rule = guards["expiredAfterAcceptance"]
+                if kind not in rule["adapters"] or (
+                    rule["requiresReleasedSlot"] and not delivery["slot_released"]
+                ):
+                    raise conflict()
+        if outcome_message is not None and (
+            state not in {"answered", "resolved"}
+            or not self._committed_reply(delivery, session, outcome_message)
+        ):
+            raise conflict()
+        terminal = state in terminal_deliveries()
+        self.store.run(
+            """UPDATE deliveries SET state = ?, held_reason = ?, failure = ?, outcome_message = ?,
+               route_ref = COALESCE(?, route_ref), slot_released = ?,
+               started = CASE WHEN ? THEN COALESCE(started, ?) ELSE started END WHERE id = ?""",
+            state,
+            held_reason,
+            failure,
+            outcome_message,
+            route_ref,
+            bool(delivery["slot_released"] or (terminal and slot["releaseOnTerminal"])),
+            state == "delivered",
+            now,
+            delivery_id,
+        )
+        if state in {"queued", "delivered", "read"} or terminal:
+            fact = states[state].get("terminalFact", state)
+            self._record_fact(delivery_id, delivery_ordinal(), fact, attester, None, now)
+        if terminal:
+            self._cancel_delivery_permissions(delivery_id, now)
+        return self._delivery(delivery_id)
 
     def release_stalled_slot(self, delivery_id: str) -> None:
         with self.store.condition, self.store.write():

@@ -73,6 +73,8 @@ def _valid(root: dict[str, Any], schema: dict[str, Any], value: Any) -> bool:
         return False
     if "enum" in schema and value not in schema["enum"]:
         return False
+    if "not" in schema and _valid(root, schema["not"], value):
+        return False
     if "oneOf" in schema and sum(_valid(root, item, value) for item in schema["oneOf"]) != 1:
         return False
     if any(not _valid(root, item, value) for item in schema.get("allOf", ())):
@@ -92,6 +94,8 @@ def _valid(root: dict[str, Any], schema: dict[str, Any], value: Any) -> bool:
                 return False
             if "pattern" in schema and not re.search(schema["pattern"], value):
                 return False
+        case "boolean":
+            return type(value) is bool
         case "integer":
             return type(value) is int and schema["minimum"] <= value <= schema["maximum"]
         case "array":

@@ -17,6 +17,7 @@ CONNECTOR_TABLES = {
     "sessions",
     "deliveries",
     "delivery_items",
+    "agent_operation_receipts",
     "delivery_facts",
     "turn_events",
     "permission_requests",

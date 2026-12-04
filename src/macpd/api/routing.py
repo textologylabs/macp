@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from macpd import connectors
 from macpd.ledger import views
 from macpd.receipts import find_holds, hold
 from macpd.store.kernel import Object, Principal, Store
@@ -31,6 +32,7 @@ _ROOM = re.compile(r"/v3/rooms/([^/]+)")
 _COORDINATION = re.compile(r"/v3/rooms/([^/]+)/coordination")
 _ROOM_ACTION = re.compile(r"/v3/rooms/([^/]+)/actions")
 _REQUEST_ACTION = re.compile(r"/v3/requests/([^/]+)/actions")
+_CONNECTOR_NOTICE = re.compile(r"/v3/connectors/([^/]+)/notice")
 _SESSION = re.compile(r"/v3/sessions/([^/]+)")
 _RULES = re.compile(r"/v3/sessions/([^/]+)/rules")
 _DELIVERIES = re.compile(r"/v3/messages/([^/]+)/deliveries")
@@ -116,6 +118,10 @@ def route(
     uri = urlsplit(target)
     path, query = uri.path, uri.query
     if method == "GET":
+        if path == "/v3/connectors":
+            _feature(capabilities, _AGENT_SESSIONS)
+            _query(query)
+            return 200, connectors.listing(store, principal)
         if path == "/v3/sessions":
             _feature(capabilities, _AGENT_SESSIONS)
             _query(query)
@@ -213,6 +219,11 @@ def route(
         )
     if query:
         raise invalid()
+    if method == "POST" and (match := _CONNECTOR_NOTICE.fullmatch(path)):
+        _feature(capabilities, _AGENT_SESSIONS)
+        if raw.strip(b" \t\r\n") not in (b"", b"{}"):
+            raise invalid()
+        return 200, connectors.acknowledge(store, principal, identifier(match[1]))
     if method == "POST" and path == "/v3/messages":
         return store.post(principal, body("message-post", raw), capabilities)
     if method == "POST" and path == "/v3/inbox/receipts":

@@ -5,7 +5,7 @@ from itertools import product
 from pathlib import Path
 from typing import get_args, get_type_hints
 
-from macpd.agentops import AgentOperation, AnswerInput, StartGuideInput
+from macpd.agentops import AgentOperation, AgentOpError, AnswerInput, GuideSource, StartGuideInput
 from macpd.sessions.adapter import (
     ActionKind,
     Ended,
@@ -189,6 +189,8 @@ def test_wire_event_and_operation_vocabularies_match_interfaces():
     assert set(load_schema("frame")["properties"]["allowed"]["items"]["enum"]) == set(
         get_args(AgentOperation)
     )
+    assert set(operation["$defs"]["errorCode"]["enum"]) == set(get_args(AgentOpError))
+    assert set(operation["$defs"]["guideSource"]["required"]) == set(get_type_hints(GuideSource))
     inputs = {"answer": AnswerInput, "start_guide": StartGuideInput}
     for rule in operation["allOf"]:
         name = rule["if"]["properties"]["op"]["const"]

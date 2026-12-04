@@ -331,28 +331,33 @@ class Store:
     def post(
         self, principal: Principal, payload: Object, capabilities: frozenset[str]
     ) -> tuple[int, Object]:
+        with self.write():
+            status, receipt = self._post_in_transaction(principal, payload, capabilities)
+            if status == 200:
+                return status, receipt
+            self.inject("before_commit")
+        self.inject("after_commit")
+        return status, receipt
+
+    def _post_in_transaction(
+        self, principal: Principal, payload: Object, capabilities: frozenset[str]
+    ) -> tuple[int, Object]:
         key = payload["idempotencyKey"]
         fields = {name: value for name, value in payload.items() if name != "idempotencyKey"}
         digest = hashlib.sha256(encode(fields, sort_keys=True)).hexdigest()
-        with self.write():
-            topic, member = self.destination(principal, payload["destination"])
-            existing = self.row(
-                "SELECT digest, receipt FROM messages WHERE sender = ? AND key = ?",
-                principal.endpoint_id,
-                key,
-            )
-            if existing is not None:
-                receipt: Object = json.loads(existing["receipt"])
-                committed = self.message_row(principal, receipt["messageId"])
-                if committed["topic"] != topic["id"] or existing["digest"] != digest:
-                    raise WireError(409, "idempotency_conflict", "This key has already been used.")
-                return 200, receipt
-            receipt = self._post_new(
-                principal, topic, member, payload, fields, digest, capabilities
-            )
-            self.inject("before_commit")
-        self.inject("after_commit")
-        return 201, receipt
+        topic, member = self.destination(principal, payload["destination"])
+        existing = self.row(
+            "SELECT digest, receipt FROM messages WHERE sender = ? AND key = ?",
+            principal.endpoint_id,
+            key,
+        )
+        if existing is not None:
+            receipt: Object = json.loads(existing["receipt"])
+            committed = self.message_row(principal, receipt["messageId"])
+            if committed["topic"] != topic["id"] or existing["digest"] != digest:
+                raise WireError(409, "idempotency_conflict", "This key has already been used.")
+            return 200, receipt
+        return 201, self._post_new(principal, topic, member, payload, fields, digest, capabilities)
 
     def _post_new(
         self,
