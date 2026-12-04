@@ -1,5 +1,24 @@
 """Additive schema for session, delivery and permission records."""
 
+MANAGED_RUNTIME_SCHEMA = """
+CREATE TABLE IF NOT EXISTS managed_handoffs (
+    delivery TEXT NOT NULL PRIMARY KEY REFERENCES deliveries(id),
+    handed_at TEXT NOT NULL,
+    stop_reason TEXT,
+    stop_at TEXT,
+    CHECK((stop_reason IS NULL) = (stop_at IS NULL))
+);
+CREATE TABLE IF NOT EXISTS native_turn_events (
+    delivery TEXT NOT NULL REFERENCES managed_handoffs(delivery),
+    seq INTEGER NOT NULL CHECK(seq > 0),
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 0 CHECK(applied IN (0, 1)),
+    PRIMARY KEY(delivery, seq)
+);
+"""
+
 CONNECTOR_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT NOT NULL PRIMARY KEY,
@@ -142,4 +161,4 @@ CREATE INDEX IF NOT EXISTS deliveries_by_session ON deliveries(session, created,
 CREATE INDEX IF NOT EXISTS delivery_items_by_message ON delivery_items(message);
 CREATE INDEX IF NOT EXISTS permission_requests_by_delivery ON permission_requests(delivery);
 CREATE INDEX IF NOT EXISTS permission_rules_by_session ON permission_rules(session);
-"""
+""" + MANAGED_RUNTIME_SCHEMA

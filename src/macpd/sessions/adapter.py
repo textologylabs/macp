@@ -70,6 +70,11 @@ class Session(TypedDict):
 
 
 class Delivery(TypedDict):
+    """Native submission. For managed turns, expires_at is the hard turn deadline.
+
+    The frame's expiresAt records the original queue deadline.
+    """
+
     id: str
     frame: Mapping[str, object]
     prompt: str
@@ -205,6 +210,8 @@ class SettlePermission(Protocol):
 
 class PermissionCall(TypedDict, total=False):
     tool_call_id: str
+    # This evidence comes from the native tool call, never the card's display fields.
+    tool_input: Mapping[str, object]
 
 
 class Permission(EventEnvelope, PermissionCall):
@@ -212,6 +219,8 @@ class Permission(EventEnvelope, PermissionCall):
 
     Classify path-based operations with multiple targets or ambiguous paths as
     other. They are ineligible for remembered rules and automatic allowance.
+    Recognized Write/Edit calls supply their original input as transient evidence.
+    The manager validates its shape and retains only the corroborated target.
     """
 
     kind: Literal["permission"]

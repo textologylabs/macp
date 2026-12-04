@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from typing import cast
 
 from macpd.agentops import (
@@ -17,6 +18,7 @@ from macpd.agentops import (
 from macpd.agentops.ops import answer_text, binding_for, checked_guide, operation_digest
 from macpd.guides import NativeReply
 from macpd.ledger import Ledger, terminal_deliveries, timestamp
+from macpd.sessions.limits import TURN_LIMIT
 from macpd.store.kernel import Object, Principal, Store
 from macpd.store.wire import MAX_BODY, WireError, encode, utc_now
 
@@ -36,15 +38,48 @@ class Handler:
     ) -> OperationResult:
         return apply_to_store(self.store, session, delivery, op, input, key, via)
 
+    def answer_in_transaction(
+        self, ledger: Ledger, session: str, delivery: str, input: AnswerInput, *,
+        observed_at: str,
+    ) -> OperationResult:
+        """Commit a manager's closing reply within its existing ledger transaction."""
+        if ledger.store is not self.store:
+            raise ValueError("The answer must use this handler's store")
+        self.store.run("SAVEPOINT manager_answer")
+        try:
+            result = _apply(
+                self.store, session, delivery, "answer", cast(Object, input), "manager",
+                ledger=ledger, observed_at=observed_at,
+            )
+        except BaseException as error:
+            self.store.run("ROLLBACK TO manager_answer")
+            if isinstance(error, WireError):
+                raise _operation_error(error) from error
+            raise
+        finally:
+            self.store.run("RELEASE manager_answer")
+        return result
+
 
 def _turn_ended(store: Store, delivery: str) -> bool:
-    return (
-        store.row("SELECT 1 FROM turn_events WHERE delivery = ? AND kind = 'ended'", delivery)
-        is not None
-    )
+    return store.row(
+        """SELECT 1 FROM turn_events WHERE delivery = ? AND kind = 'ended'
+           UNION ALL
+           SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended' LIMIT 1""",
+        delivery, delivery,
+    ) is not None
 
 
-def active_delivery(store: Store, session_id: str) -> str | None:
+def _past_deadline(ledger: Ledger, delivery: str, expires: str, now: str) -> bool:
+    handed = ledger.handoff_at(delivery)
+    # Legacy accepted rows have no handoff record. Preserve their existing expiry guard.
+    deadline = timestamp(expires) if handed is None else timestamp(handed) + TURN_LIMIT
+    return timestamp(now) >= deadline
+
+
+def active_delivery(
+    store: Store, session_id: str, *, clock: Callable[[], str] | None = None,
+) -> str | None:
     """Capture the current managed turn for an authenticated binding."""
 
     with store.condition:
@@ -54,10 +89,17 @@ def active_delivery(store: Store, session_id: str) -> str | None:
                WHERE s.id = ? AND s.kind = 'managed' AND d.state IN ('delivered', 'read')""",
             session_id,
         )
-        if row is None or timestamp(row["expires"]) <= timestamp(utc_now()):
+        if row is None:
             return None
         delivery = str(row["id"])
-        return None if _turn_ended(store, delivery) else delivery
+        ledger = Ledger(store, clock=clock or utc_now)
+        if (
+            _past_deadline(ledger, delivery, row["expires"], ledger._now())
+            or ledger.managed_stop(delivery) is not None
+            or _turn_ended(store, delivery)
+        ):
+            return None
+        return delivery
 
 
 def _request(
@@ -112,6 +154,7 @@ def _answer(
     item: sqlite3.Row,
     request: Object,
     topic: str,
+    ledger: Ledger,
 ) -> OperationResult:
     text = answer_text(payload)
     body: Object = {"text": text}
@@ -141,7 +184,7 @@ def _answer(
     _, message = store._post_in_transaction(principal, post, frozenset({"guided-conversation"}))
     message_id = str(message["messageId"])
     store.inject("agent_ops_after_post")
-    Ledger(store)._advance_delivery(
+    ledger._advance_delivery(
         delivery, "answered", attester="manager", outcome_message=message_id
     )
     return {"message_id": message_id}
@@ -154,6 +197,9 @@ def _apply(
     op: AgentOperation,
     payload: Object,
     via: Binding,
+    *,
+    ledger: Ledger | None = None,
+    observed_at: str | None = None,
 ) -> OperationResult:
     expected = binding_for(op)
     if via == "spool":
@@ -173,11 +219,13 @@ def _apply(
     if session["kind"] != "managed":
         raise OperationError("unsupported")
     grant = json.loads(delivery["allowed_ops"])
-    now = utc_now()
+    ledger = ledger or Ledger(store)
+    now = ledger._now()
     closed = (
         session["active_delivery"] != delivery_id
         or delivery["state"] in terminal_deliveries()
-        or timestamp(delivery["expires"]) <= timestamp(now)
+        or _past_deadline(ledger, delivery_id, delivery["expires"], observed_at or now)
+        or ledger.managed_stop(delivery_id) is not None
     )
     if op == "start_guide" and (closed or _turn_ended(store, delivery_id)):
         raise OperationError("request_closed")
@@ -223,7 +271,9 @@ def _apply(
         staged = encode(guide.body)
         result: OperationResult = {"message_id": None}
     else:
-        result = _answer(store, principal, delivery_id, payload, digest, item, request, topic)
+        result = _answer(
+            store, principal, delivery_id, payload, digest, item, request, topic, ledger,
+        )
     store.run(
         """INSERT INTO agent_operation_receipts(delivery, operation, input_digest, result, guide, committed)
            VALUES (?, ?, ?, ?, ?, ?)""",
@@ -234,6 +284,14 @@ def _apply(
         staged,
         now,
     )
+    if op == "start_guide" and ledger.handoff_at(delivery_id) is not None:
+        from macpd.sessions.proofs import Proofs
+
+        Proofs(ledger).record(
+            session_id, "guide.plan", result="proven", source="first-use",
+            tool_version=session["tool_version"], driver_version=session["driver_version"],
+            in_transaction=True,
+        )
     store.inject("agent_ops_before_commit")
     return result
 
@@ -255,10 +313,14 @@ def apply_to_store(
         with store.condition, store.write():
             return _apply(store, session_id, delivery_id, op, cast(Object, input), via)
     except WireError as error:
-        if error.code in {"forbidden", "not_found"}:
-            raise OperationError("not_member") from error
-        if error.code == "unsupported_capability":
-            raise OperationError("unsupported") from error
-        if error.code == "invalid_request":
-            raise OperationError("invalid_payload") from error
-        raise OperationError("request_closed") from error
+        raise _operation_error(error) from error
+
+
+def _operation_error(error: WireError) -> OperationError:
+    if error.code in {"forbidden", "not_found"}:
+        return OperationError("not_member")
+    if error.code == "unsupported_capability":
+        return OperationError("unsupported")
+    if error.code == "invalid_request":
+        return OperationError("invalid_payload")
+    return OperationError("request_closed")

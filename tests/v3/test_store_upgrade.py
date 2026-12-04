@@ -24,6 +24,8 @@ CONNECTOR_TABLES = {
     "permission_rules",
     "capability_proofs",
     "connector_notices",
+    "managed_handoffs",
+    "native_turn_events",
 }
 
 
@@ -215,3 +217,20 @@ def test_delivery_facts_have_distinct_delivery_and_item_ordinals(tmp_path):
             None,
             None,
         )
+
+
+def test_existing_version_four_installs_managed_runtime_once(tmp_path):
+    home = tmp_path / "workspace"
+    bootstrap_workspace(home)
+    added = {"managed_handoffs", "native_turn_events"}
+    with closing(connect(home)) as db:
+        db.execute("DROP TABLE native_turn_events")
+        db.execute("DROP TABLE managed_handoffs")
+        original = _snapshot(db, _table_names(db))
+    for _ in range(2):
+        with closing(connect(home)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert _table_names(db) == original.keys() | added
+            assert _snapshot(db, original) == original
+            assert _snapshot(db, added) == dict.fromkeys(added, [])
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []

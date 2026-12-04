@@ -15,7 +15,7 @@
     "cancelled": {"next": [], "terminalFact": "cancelled"}
   },
   "guards": {
-    "held": {"managed": ["outstanding", "slot", "blocked"], "attached": ["outstanding", "blocked"]},
+    "held": {"managed": ["outstanding", "slot", "blocked", "agent-budget"], "attached": ["outstanding", "blocked", "agent-budget"]},
     "answered": {"kinds": ["request"], "requiresCommittedReply": true},
     "declined": {"adapters": ["attached"]},
     "resolved": {"kinds": ["pair", "approval", "decision"], "requiresCommittedDisposition": true},
@@ -38,7 +38,8 @@
   },
   "interruption": {"state": "cancelled", "reason": "interrupted"},
   "appQuit": {
+    "queuedAfterHandoff": true,
     "preserveBeforeHandoff": ["pending", "held", "queued"],
-    "managedAfterHandoff": {"state": "cancelled", "reason": "app-quit"}
+    "managedAfterHandoff": {"state": "failed", "reason": "app-quit"}
   }
 }

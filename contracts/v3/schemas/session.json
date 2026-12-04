@@ -178,6 +178,7 @@
             "enum": [
               "slot",
               "outstanding",
+              "agent-budget",
               "blocked"
             ]
           },

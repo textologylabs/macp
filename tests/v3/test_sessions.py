@@ -1,0 +1,366 @@
+"""Manager integration at the public adapter and durable ledger boundaries."""
+
+import asyncio
+import json
+from datetime import timedelta
+from functools import wraps
+
+import pytest
+
+
+def asynchronous(scenario):
+    @wraps(scenario)
+    def run(*args, **kwargs):
+        return asyncio.run(scenario(*args, **kwargs))
+
+    return run
+
+
+async def dispatch(case, session, text="Please review this message."):
+    message = case.ask(session, text)
+    await case.manager.pump()
+    return message, case.delivery(message)["id"]
+
+
+async def finish(case, delivery, text="Done"):
+    await case.driver.emit(delivery, "accepted")
+    await case.driver.emit(delivery, "text", block=text)
+    await case.driver.emit(delivery, "ended", outcome="completed")
+
+
+async def card(case, delivery, name):
+    await case.driver.permission(
+        delivery,
+        name,
+        tool_call_id=f"tool-{name}",
+        tool="Bash",
+        summary="Run a command",
+        action="command",
+        detail={"command": "echo sample", "cwd": str(case.folder)},
+        expires_at=case.clock.now() + timedelta(hours=2),
+    )
+
+
+@asynchronous
+async def test_global_capacity_and_per_session_fifo(managed):
+    sessions = [await managed.open(f"agent-{n}") for n in range(4)]
+    messages = [managed.ask(session, f"First request {n}") for n, session in enumerate(sessions)]
+    second = managed.ask(sessions[0], "Second request")
+    await managed.manager.pump()
+    active = {item["id"] for item in managed.driver.deliveries}
+    assert len(active) == 3
+    waiting = managed.delivery(second)
+    assert waiting["state"] == "held"
+    assert waiting["held_reason"] == "outstanding"
+    fourth = managed.delivery(messages[3])
+    assert (fourth["state"], fourth["held_reason"]) == ("held", "slot")
+    await finish(managed, managed.delivery(messages[0])["id"])
+    await managed.manager.pump()
+    assert managed.delivery(messages[0])["state"] == "answered"
+    assert len(managed.driver.deliveries) == 4
+    assert managed.driver.deliveries[-1]["id"] == fourth["id"]
+    assert len({item["id"] for item in managed.driver.deliveries}) == 4
+
+
+@asynchronous
+async def test_quiet_time_excludes_unfinished_external_tool(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(
+        delivery,
+        "activity",
+        id="call",
+        origin="external",
+        tool_kind="read",
+        title="Inspect file",
+        status="started",
+    )
+    managed.clock.advance(minutes=18)
+    await managed.manager.pulse()
+    assert delivery not in managed.driver.interrupts
+    await managed.driver.emit(
+        delivery, "activity", id="call", origin="external", status="completed"
+    )
+    managed.clock.advance(minutes=14)
+    await managed.manager.pulse()
+    assert delivery not in managed.driver.interrupts
+    managed.clock.advance(minutes=1)
+    await managed.manager.pulse()
+    assert delivery in managed.driver.interrupts
+    managed.clock.advance(seconds=11)
+    await managed.manager.pulse()
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("failed", "timeout")
+
+
+@asynchronous
+async def test_open_tool_cannot_extend_hard_deadline(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(
+        delivery,
+        "activity",
+        id="long",
+        tool_kind="read",
+        title="Inspect",
+        status="started",
+        origin="external",
+    )
+    managed.clock.advance(minutes=59)
+    await managed.manager.pulse()
+    assert delivery not in managed.driver.interrupts
+    managed.clock.advance(minutes=1)
+    await managed.manager.pulse()
+    managed.clock.advance(seconds=11)
+    await managed.manager.pulse()
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("failed", "timeout")
+
+
+@asynchronous
+async def test_permission_expiry_denies_once_and_suspends_silence(managed):
+    session = await managed.open()
+    _, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await card(managed, delivery, "review")
+    managed.clock.advance(minutes=29)
+    await managed.manager.pulse()
+    assert delivery not in managed.driver.interrupts
+    settled = managed.driver.turns[delivery].permission_settlements
+    assert "review" not in settled
+    managed.clock.advance(minutes=1)
+    await managed.manager.pulse()
+    await asyncio.sleep(0)
+    assert settled["review"]["decision"] == "deny"
+    await managed.manager.pulse()
+    assert list(settled) == ["review"]
+    row = managed.store.row("SELECT state FROM permission_requests WHERE delivery = ?", delivery)
+    assert row["state"] == "expired"
+
+
+@asynchronous
+async def test_stop_invalidates_card_and_reaps_unresponsive_driver(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await card(managed, delivery, "open")
+    managed.driver.ignore_stop = True
+    await managed.manager.stop(session["id"])
+    await asyncio.sleep(0)
+    assert managed.driver.turns[delivery].permission_settlements == {"open": None}
+    managed.clock.advance(seconds=11)
+    await managed.manager.pulse()
+    await managed.manager.pulse()
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("cancelled", "interrupted")
+    assert managed.host.reaps.count(session["id"]) == 1
+    assert (
+        managed.store.row(
+            "SELECT COUNT(*) AS n FROM delivery_facts WHERE delivery = ? AND fact = 'cancelled' AND ordinal = 0",
+            delivery,
+        )["n"]
+        == 1
+    )
+
+
+@asynchronous
+async def test_only_closing_text_becomes_the_reply(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="I will check.")
+    await managed.driver.emit(
+        delivery,
+        "activity",
+        id="work",
+        origin="external",
+        tool_kind="read",
+        title="Inspect",
+        status="completed",
+    )
+    await managed.driver.emit(delivery, "text", block="Found ")
+    await managed.driver.emit(
+        delivery,
+        "activity",
+        id="guide",
+        origin="service",
+        tool_kind="other",
+        title="Guide",
+        status="completed",
+    )
+    await managed.driver.emit(delivery, "text", block="two points.")
+    await managed.driver.emit(delivery, "ended", outcome="completed")
+    row = managed.delivery(message)
+    assert row["state"] == "answered"
+    reply = managed.store.row("SELECT payload FROM messages WHERE id = ?", row["outcome_message"])
+    assert json.loads(reply["payload"])["body"]["text"] == "Found two points."
+
+
+@asynchronous
+async def test_native_success_without_post_tool_text_is_retryable(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="I will look.")
+    await managed.driver.emit(
+        delivery,
+        "activity",
+        id="work",
+        origin="external",
+        tool_kind="read",
+        title="Inspect",
+        status="completed",
+    )
+    await managed.driver.emit(delivery, "ended", outcome="completed")
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"], row["outcome_message"]) == ("failed", "no-reply", None)
+    assert len(managed.driver.deliveries) == 1
+
+
+@asynchronous
+async def test_shutdown_preserves_only_work_that_never_reached_driver(managed):
+    session = await managed.open()
+    first, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    second = managed.ask(session, "Queue this request")
+    await managed.manager.pump()
+    await managed.manager.shutdown()
+    managed.clock.advance(seconds=11)
+    await managed.manager.pulse()
+    ended = managed.delivery(first)
+    assert (ended["state"], ended["failure"]) == ("failed", "app-quit")
+    waiting = managed.delivery(second)
+    assert waiting["state"] in {"pending", "held", "queued"}
+    assert waiting["id"] not in {item["id"] for item in managed.driver.deliveries}
+
+
+@asynchronous
+async def test_hold_expires_at_24_hours_without_native_handoff(managed):
+    session = await managed.open()
+    first, _ = await dispatch(managed, session)
+    second = managed.ask(session, "This request must expire in the queue.")
+    await managed.manager.pump()
+    assert managed.delivery(second)["state"] == "held"
+    managed.clock.advance(hours=24)
+    await managed.manager.pulse()
+    await managed.manager.pump()
+    waiting = managed.delivery(second)
+    assert waiting["state"] == "expired"
+    assert waiting["id"] not in {item["id"] for item in managed.driver.deliveries}
+    assert managed.delivery(first)["id"] != waiting["id"]
+
+
+@asynchronous
+async def test_journaled_end_recovers_once_after_projection_failure(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="A durable reply")
+
+    def crash(phase):
+        if phase == "ledger_before_commit":
+            raise RuntimeError("injected projection interruption")
+
+    managed.store.fault = crash
+    with pytest.raises(RuntimeError, match="injected projection interruption"):
+        await managed.driver.emit(delivery, "ended", outcome="completed")
+    assert (
+        managed.store.row(
+            "SELECT COUNT(*) AS n FROM messages WHERE parent = ?", message["messageId"]
+        )["n"]
+        == 0
+    )
+    await managed.restart()
+    await managed.manager.recover()
+    row = managed.delivery(message)
+    assert row["state"] == "answered"
+    assert (
+        managed.store.row(
+            "SELECT COUNT(*) AS n FROM messages WHERE parent = ?", message["messageId"]
+        )["n"]
+        == 1
+    )
+    assert (
+        managed.store.row(
+            "SELECT COUNT(*) AS n FROM agent_operation_receipts WHERE delivery = ? AND operation = 'answer'",
+            delivery,
+        )["n"]
+        == 1
+    )
+    assert managed.driver.deliveries == []
+
+
+@asynchronous
+async def test_remembered_command_settles_without_second_pending_card(managed):
+    session = await managed.open()
+    _, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await card(managed, delivery, "first")
+    request = managed.store.row("SELECT id FROM permission_requests WHERE delivery = ?", delivery)
+    await managed.manager.decide(managed.owner, request["id"], "allow", remember=True)
+    await asyncio.sleep(0)
+    assert managed.driver.turns[delivery].permission_settlements["first"]["decision"] == "allow"
+    await card(managed, delivery, "second")
+    await asyncio.sleep(0)
+    assert managed.driver.turns[delivery].permission_settlements["second"]["decision"] == "allow"
+    assert (
+        managed.store.row(
+            "SELECT COUNT(*) AS n FROM permission_requests WHERE delivery = ? AND state = 'pending'",
+            delivery,
+        )["n"]
+        == 0
+    )
+
+
+@asynchronous
+async def test_personal_profile_is_refused_before_any_native_open(managed):
+    from macpd.sessions.adapter import AdapterError
+
+    session = await managed.open()
+    before = len(managed.driver.opened)
+    with pytest.raises(AdapterError) as error:
+        await managed.manager.create(
+            managed.owner,
+            endpoint=session["endpoint"],
+            conversation=session["conversation"],
+            name="personal",
+            folder=managed.folder,
+            profile="personal",
+        )
+    assert error.value.code == "unsupported"
+    assert len(managed.driver.opened) == before
+
+
+def test_fake_driver_requires_explicit_registration():
+    from macpd.sessions.drivers import registry
+
+    assert "fake" not in registry()
+    assert set(registry(enable_fake=True)) == {"fake"}
+    with pytest.raises(ValueError):
+        registry({"fake": object})
+
+
+@asynchronous
+async def test_handoff_before_queue_expiry_preserves_the_turn_deadline(managed):
+    session = await managed.open()
+    message = managed.ask(session, "Please finish this late-admitted request")
+    managed.manager.intake.ingest()
+    managed.manager.intake.schedule()
+    queued = managed.delivery(message)
+    assert queued["state"] == "queued"
+    original_expiry = queued["expires"]
+    from macpd.ledger import timestamp
+
+    managed.clock.value = timestamp(original_expiry) - timedelta(minutes=1)
+    await managed.manager.pump()
+    await managed.driver.emit(queued["id"], "accepted")
+    await managed.driver.emit(queued["id"], "text", block="Finished on time.")
+    managed.clock.advance(minutes=2)
+    await managed.manager.pulse()
+    await managed.driver.emit(queued["id"], "ended", outcome="completed")
+    row = managed.delivery(message)
+    assert row["state"] == "answered"
+    assert row["expires"] == original_expiry
+    assert managed.replies(message)

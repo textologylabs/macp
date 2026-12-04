@@ -16,7 +16,7 @@ from uuid import uuid4
 from macpd.receipts import HOLD_SCHEMA
 from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA, RESPONSE_ACCESS_BACKFILL
 
-from .connector_schema import CONNECTOR_SCHEMA
+from .connector_schema import CONNECTOR_SCHEMA, MANAGED_RUNTIME_SCHEMA
 from .private import private_directory, private_open, read_private, replace_private, writer_lock
 from .schema import SCHEMA, SCHEMA_VERSION
 from .wire import encode, identifier
@@ -107,6 +107,27 @@ def _upgrade(database: sqlite3.Connection) -> None:
         raise
 
 
+def _managed_runtime_missing(database: sqlite3.Connection) -> bool:
+    count = database.execute(
+        """SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table'
+           AND name IN ('managed_handoffs', 'native_turn_events')"""
+    ).fetchone()[0]
+    return int(count) != 2
+
+
+def _ensure_managed_runtime(database: sqlite3.Connection) -> None:
+    if not _managed_runtime_missing(database):
+        return
+    database.execute("BEGIN IMMEDIATE")
+    try:
+        if _managed_runtime_missing(database):
+            _apply_schema(database, MANAGED_RUNTIME_SCHEMA)
+        database.commit()
+    except BaseException:
+        database.rollback()
+        raise
+
+
 def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
     path = home / "messages.db"
     os.close(private_open(path, os.O_RDWR | (os.O_CREAT if initialize else 0)))
@@ -131,6 +152,8 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
         database.execute("PRAGMA foreign_keys=ON")
         if 1 <= version < SCHEMA_VERSION:
             _upgrade(database)
+        elif version == SCHEMA_VERSION:
+            _ensure_managed_runtime(database)
         return database
     except BaseException:
         database.close()

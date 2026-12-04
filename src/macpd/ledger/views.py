@@ -15,7 +15,9 @@ if TYPE_CHECKING:
 
     from macpd.store.kernel import Object, Principal, Store
 
-_HELD_REASONS = frozenset(("slot", "outstanding", "blocked"))
+_HELD_REASONS = frozenset(
+    reason for reasons in transitions("delivery")["guards"]["held"].values() for reason in reasons
+)
 
 _ACTIVITY_PAGE_SIZE = 100
 _ACTIVITY_TITLES = {

@@ -2030,6 +2030,23 @@
     }
   },
   {
+    "name": "delivery-page-agent-budget-held",
+    "schema": "delivery-page",
+    "valid": true,
+    "value": {
+      "deliveries": [
+        {
+          "id": "del-1",
+          "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recipientEndpointId": "agent-1",
+          "state": "held",
+          "heldReason": "agent-budget",
+          "facts": []
+        }
+      ]
+    }
+  },
+  {
     "name": "delivery-page-null-ordinal",
     "schema": "delivery-page",
     "valid": false,

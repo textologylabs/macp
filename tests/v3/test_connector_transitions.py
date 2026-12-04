@@ -87,13 +87,14 @@ def test_delivery_admission_terminal_facts_and_ordinals():
     }
     assert table["interruption"] == {"state": "cancelled", "reason": "interrupted"}
     assert table["appQuit"] == {
+        "queuedAfterHandoff": True,
         "preserveBeforeHandoff": ["pending", "held", "queued"],
-        "managedAfterHandoff": {"state": "cancelled", "reason": "app-quit"},
+        "managedAfterHandoff": {"state": "failed", "reason": "app-quit"},
     }
     assert table["guards"] == {
         "held": {
-            "managed": ["outstanding", "slot", "blocked"],
-            "attached": ["outstanding", "blocked"],
+            "managed": ["outstanding", "slot", "blocked", "agent-budget"],
+            "attached": ["outstanding", "blocked", "agent-budget"],
         },
         "answered": {"kinds": ["request"], "requiresCommittedReply": True},
         "declined": {"adapters": ["attached"]},
@@ -151,6 +152,7 @@ def test_wire_state_and_fact_vocabularies_match_tables():
     assert set(session["properties"]["state"]["enum"]) == SESSION_STATES
     assert set(session["properties"]["open"]["items"]["properties"]["state"]["enum"]) == states
     assert set(delivery["state"]["enum"]) == states
+    assert set(session["properties"]["open"]["items"]["properties"]["heldReason"]["enum"]) == set(held_reasons["managed"] + held_reasons["attached"])
     assert set(delivery["heldReason"]["enum"]) == set(held_reasons["managed"] + held_reasons["attached"])
     assert set(delivery["facts"]["items"]["properties"]["fact"]["enum"]) >= DELIVERY_TERMINALS
     assert delivery["facts"]["items"]["properties"]["ordinal"]["type"] == "integer"

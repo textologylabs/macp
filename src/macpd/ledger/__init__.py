@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 from collections.abc import Callable, Collection, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import cache
@@ -13,6 +14,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
+from macpd.store.kernel import Principal
 from macpd.store.wire import (
     MAX_INTEGER,
     WireError,
@@ -27,7 +29,7 @@ from macpd.store.wire import (
 from .permissions import classify
 
 if TYPE_CHECKING:
-    from macpd.store.kernel import Principal, Store
+    from macpd.store.kernel import Store
 
 Object = dict[str, Any]
 
@@ -194,14 +196,16 @@ class Ledger:
         *,
         retry_of: str | None = None,
         allowed_ops: Collection[str] | None = None,
+        in_transaction: bool = False,
+        allow_expired: bool = False,
     ) -> sqlite3.Row:
         if kind not in {"request", "pair", "approval", "decision"} or not items:
             raise invalid()
-        with self.store.condition, self.store.write():
+        with self.store.condition, (nullcontext() if in_transaction else self.store.write()):
             session = self._session(session_id)
             now = self._now()
             expires = utc_timestamp(expires)
-            if expires <= now or session["state"] in transitions("session")["terminal"]:
+            if (expires <= now and not allow_expired) or session["state"] in transitions("session")["terminal"]:
                 raise conflict()
             delivery_id = uuid4().hex
             attempt = 1
@@ -319,6 +323,173 @@ class Ledger:
         )
         return str(conversation)
 
+    def _agent_originated(self, delivery: sqlite3.Row) -> bool:
+        return delivery["kind"] == "request" and self.store.row(
+            """SELECT 1 FROM delivery_items AS i JOIN messages AS m ON m.id = i.message
+               JOIN endpoints AS author ON author.id = m.sender
+               WHERE i.delivery = ? AND author.kind = 'agent'""",
+            delivery["id"],
+        ) is not None
+
+    def _hold_reason(self, session: sqlite3.Row, delivery: sqlite3.Row) -> str | None:
+        if self._agent_originated(delivery):
+            return "agent-budget"
+        if session["state"] == "blocked":
+            return "blocked"
+        return self._slot_conflict(session)
+
+    def managed_request_current(self, session: sqlite3.Row, item: sqlite3.Row) -> bool:
+        """Check both sides of the original request against live membership."""
+        endpoint = self.store.row("SELECT scope FROM endpoints WHERE id = ?", session["endpoint"])
+        if endpoint is None:
+            return False
+        principal = Principal(session["endpoint"], "agent", endpoint["scope"])
+        try:
+            message = self.store.message_row(principal, item["message"])
+            recipient = self.store.access(principal, message["conversation"])
+        except WireError:
+            return False
+        if message["conversation"] != session["conversation"] or message["sender"] == session["endpoint"]:
+            return False
+        direct = self.store.row(
+            "SELECT 1 FROM conversations WHERE id = ? AND kind = 'direct' AND state = 'open'",
+            message["conversation"],
+        )
+        requester = self.store.member(message["sender"], message["conversation"])
+        request = self.store.row(
+            """SELECT r.requester_epoch, o.epoch, o.state FROM request_details AS r
+               JOIN obligations AS o USING(message, recipient)
+               WHERE r.id = ? AND r.message = ? AND r.recipient = ?""",
+            item["request"], item["message"], session["endpoint"],
+        )
+        return bool(
+            direct is not None
+            and requester is not None
+            and request is not None
+            and requester["epoch"] == request["requester_epoch"]
+            and recipient["epoch"] == request["epoch"] == item["recipient_epoch"]
+            and request["state"] == "pending"
+            and json.loads(message["payload"])["revision"] == item["message_revision"]
+        )
+
+    def claim_managed_handoff(
+        self, delivery_id: str, *, allowed_ops: Collection[str] | None = None,
+    ) -> bool:
+        """Reserve one native submission, without attesting driver acceptance."""
+        with self.store.condition, self.store.write():
+            delivery = self._delivery(delivery_id)
+            session = self._session(delivery["session"])
+            if (
+                session["kind"] != "managed"
+                or session["state"] != "ready"
+                or session["native_id"] is None
+                or delivery["state"] != "queued"
+                or self.handoff_at(delivery_id) is not None
+            ):
+                return False
+            now = self._now()
+            if delivery["expires"] <= now:
+                self._advance_delivery(delivery_id, "expired", attester="manager")
+                return False
+            items = self.store.rows("SELECT * FROM delivery_items WHERE delivery = ?", delivery_id)
+            if self._agent_originated(delivery) or not items or any(
+                not self.managed_request_current(session, item) for item in items
+            ):
+                self._advance_delivery(delivery_id, "cancelled", attester="manager")
+                return False
+            if allowed_ops is not None:
+                grant = set(allowed_ops)
+                if not grant <= set(json.loads(delivery["allowed_ops"])):
+                    raise conflict()
+                self.store.run(
+                    "UPDATE deliveries SET allowed_ops = ? WHERE id = ?",
+                    encode(sorted(grant)), delivery_id,
+                )
+            self.store.run(
+                "INSERT INTO managed_handoffs(delivery, handed_at) VALUES (?, ?)", delivery_id, now
+            )
+            self.store.inject("ledger_before_commit")
+            return True
+
+    def handoff_at(self, delivery_id: str) -> str | None:
+        row = self.store.row("SELECT handed_at FROM managed_handoffs WHERE delivery = ?", delivery_id)
+        return row["handed_at"] if row is not None else None
+
+    def record_managed_stop(self, delivery_id: str, reason: str, at: str) -> bool:
+        """Persist the first stop intent in the caller's transaction."""
+        if reason not in {"app-quit", "interrupted", "timeout"}:
+            raise invalid()
+        if self.handoff_at(delivery_id) is None or self._delivery(delivery_id)["state"] in terminal_deliveries():
+            raise conflict()
+        if self.managed_stop(delivery_id) is not None:
+            return False
+        self.store.run(
+            "UPDATE managed_handoffs SET stop_reason = ?, stop_at = ? WHERE delivery = ?",
+            reason, utc_timestamp(at), delivery_id,
+        )
+        self._cancel_delivery_permissions(delivery_id, self._now())
+        return True
+
+    def managed_stop(self, delivery_id: str) -> tuple[str, str] | None:
+        row = self.store.row(
+            "SELECT stop_reason, stop_at FROM managed_handoffs WHERE delivery = ?", delivery_id
+        )
+        return (row["stop_reason"], row["stop_at"]) if row and row["stop_reason"] is not None else None
+
+    def adapter_sequence(self, delivery_id: str) -> int:
+        row = self.store.row(
+            "SELECT COALESCE(MAX(seq), 0) AS seq FROM native_turn_events WHERE delivery = ?", delivery_id
+        )
+        assert row is not None
+        return int(row["seq"])
+
+    def record_adapter_event(
+        self, delivery_id: str, seq: int, at: str, kind: str, payload: Object,
+    ) -> bool:
+        """Journal serial native evidence in the caller's transaction."""
+        at, data = utc_timestamp(at), encode(payload, sort_keys=True)
+        if type(seq) is not int or not 1 <= seq <= MAX_INTEGER or kind not in TURN_KINDS:
+            raise invalid()
+        if existing := self.store.row(
+            "SELECT at, kind, payload FROM native_turn_events WHERE delivery = ? AND seq = ?",
+            delivery_id, seq,
+        ):
+            if tuple(existing) == (at, kind, data):
+                return False
+            raise conflict()
+        if (
+            self.handoff_at(delivery_id) is None
+            or self._delivery(delivery_id)["state"] in terminal_deliveries()
+            or seq != self.adapter_sequence(delivery_id) + 1
+            or self.store.row(
+                "SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended'", delivery_id
+            )
+        ):
+            raise conflict()
+        self.store.run(
+            "INSERT INTO native_turn_events(delivery, seq, at, kind, payload) VALUES (?, ?, ?, ?, ?)",
+            delivery_id, seq, at, kind, data,
+        )
+        return True
+
+    def pending_adapter_events(self, delivery_id: str) -> list[sqlite3.Row]:
+        return self.store.rows(
+            "SELECT * FROM native_turn_events WHERE delivery = ? AND applied = 0 ORDER BY seq",
+            delivery_id,
+        )
+
+    def apply_adapter_event(self, delivery_id: str, seq: int) -> None:
+        """Mark the next event projected, committing with its effects."""
+        row = self.store.row(
+            "SELECT MIN(seq) AS seq FROM native_turn_events WHERE delivery = ? AND applied = 0",
+            delivery_id,
+        )
+        if row is None or row["seq"] != seq:
+            raise conflict()
+        self.store.run(
+            "UPDATE native_turn_events SET applied = 1 WHERE delivery = ? AND seq = ?", delivery_id, seq
+        )
+
     def _slot_conflict(self, session: sqlite3.Row) -> str | None:
         slot = transitions("delivery")["slot"]
         placeholders = ",".join("?" for _ in slot["owningStates"])
@@ -423,32 +594,31 @@ class Ledger:
         ):
             raise conflict()
         quit_rule = contract["appQuit"]
-        if failure == quit_rule["managedAfterHandoff"]["reason"] and (
+        if failure in {quit_rule["managedAfterHandoff"]["reason"], "service-restart"} and (
             state != quit_rule["managedAfterHandoff"]["state"]
             or session["kind"] != "managed"
-            or previous in quit_rule["preserveBeforeHandoff"]
+            or previous in quit_rule["preserveBeforeHandoff"] and not (
+                previous == "queued" and quit_rule["queuedAfterHandoff"]
+                and self.handoff_at(delivery_id) is not None
+            )
         ):
             raise conflict()
         kind = session["kind"]
         now = self._now()
         if state == "held":
             valid = guards["held"][kind]
-            observed = (
-                "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
-            )
+            observed = self._hold_reason(session, delivery)
             if held_reason not in valid or held_reason != observed:
                 raise conflict()
         elif held_reason is not None:
             raise invalid()
         if previous == "held" and state == "pending":
-            observed = (
-                "blocked" if session["state"] == "blocked" else self._slot_conflict(session)
-            )
+            observed = self._hold_reason(session, delivery)
             if delivery["held_reason"] is not None and delivery["held_reason"] == observed:
                 raise conflict()
         if state == slot["acquireOnEntry"] and (
             session["state"] in {"blocked", *transitions("session")["terminal"]}
-            or self._slot_conflict(session) is not None
+            or self._hold_reason(session, delivery) is not None
         ):
             raise conflict()
         if state == "answered":
@@ -589,6 +759,21 @@ class Ledger:
         )
         return {"deliveryId": delivery, "seq": seq, "at": now, "kind": kind, kind: payload}
 
+    def record_managed_usage(self, delivery_id: str, payload: Object | None) -> None:
+        """Store one validated raw usage sample within the caller's transaction."""
+        self._write_usage(delivery_id, _event_payload("usage", payload) if payload is not None else None)
+
+    def _write_usage(self, delivery_id: str, payload: Object | None) -> None:
+        values = (
+            (encode(payload["figures"]), payload["source"], payload["scope"])
+            if payload is not None
+            else (None, None, None)
+        )
+        self.store.run(
+            "UPDATE deliveries SET usage = ?, usage_source = ?, usage_scope = ? WHERE id = ?",
+            *values, delivery_id,
+        )
+
     def append_event(self, delivery_id: str, kind: str, payload: Object) -> Object:
         if kind not in TURN_KINDS - {"permission"}:
             raise invalid()
@@ -628,13 +813,7 @@ class Ledger:
             if kind == "ended":
                 self._cancel_delivery_permissions(delivery_id, self._now())
             if kind == "usage":
-                self.store.run(
-                    "UPDATE deliveries SET usage = ?, usage_source = ?, usage_scope = ? WHERE id = ?",
-                    encode(payload["figures"]),
-                    payload["source"],
-                    payload["scope"],
-                    delivery_id,
-                )
+                self._write_usage(delivery_id, payload)
             event = self._event(delivery_id, kind, payload, self._now())
             self.store.inject("ledger_before_commit")
             return event
@@ -777,6 +956,9 @@ class Ledger:
         tool_version: str | None = None,
         model_requested: str | None = None,
         brief: str | None = None,
+        session_id: str | None = None,
+        driver_version: str | None = None,
+        declared_capabilities: Object | None = None,
     ) -> sqlite3.Row:
         """Provision an already-bound endpoint after the manager's initial check."""
         if (
@@ -805,12 +987,20 @@ class Ledger:
                     raise invalid()
             else:
                 state = initial["consentPending"]
-            now, session_id = self._now(), "ses_" + uuid4().hex
+            now = self._now()
+            session_id = "ses_" + uuid4().hex if session_id is None else session_id
+            if len(session_id) != 36 or not session_id.startswith("ses_") or any(
+                char not in "0123456789abcdef" for char in session_id[4:]
+            ):
+                raise invalid()
+            if self.store.row("SELECT 1 FROM sessions WHERE id = ?", session_id):
+                raise conflict()
             self.store.run(
                 """INSERT INTO sessions(id, connector, adapter, kind, endpoint, conversation, name,
                    folder, profile, permissions, state, state_at, created, owner, check_passed,
-                   reason, detail, native_id, tool_version, model_requested, brief)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   reason, detail, native_id, tool_version, model_requested, brief,
+                   driver_version, declared_capabilities)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 session_id,
                 connector,
                 adapter,
@@ -832,6 +1022,30 @@ class Ledger:
                 tool_version,
                 model_requested,
                 brief,
+                driver_version,
+                encode(declared_capabilities or {}),
+            )
+            return self._session(session_id)
+
+    def bind_managed_native(
+        self, session_id: str, native_id: str, *, expected_native_id: str | None = None,
+        driver_version: str | None = None, declared_capabilities: Object | None = None,
+    ) -> sqlite3.Row:
+        with self.store.condition, self.store.write():
+            session = self._session(session_id)
+            if (
+                session["kind"] != "managed"
+                or session["native_id"] != expected_native_id
+                or session["state"] in transitions("session")["terminal"]
+                or not native_id
+            ):
+                raise conflict()
+            self.store.run(
+                """UPDATE sessions SET native_id = ?, driver_version = COALESCE(?, driver_version),
+                   declared_capabilities = COALESCE(?, declared_capabilities) WHERE id = ?""",
+                native_id, driver_version,
+                encode(declared_capabilities) if declared_capabilities is not None else None,
+                session_id,
             )
             return self._session(session_id)
 
@@ -934,11 +1148,12 @@ class Ledger:
         detail: Object,
         expires: str,
         tool_input: Object | None = None,
+        in_transaction: bool = False,
     ) -> sqlite3.Row:
         """Register the driver's pending call, or settle it immediately from a matching rule."""
         if not tool.strip() or not summary.strip() or action not in {"edit", "other", "command"}:
             raise invalid()
-        with self.store.condition, self.store.write():
+        with self.store.condition, (nullcontext() if in_transaction else self.store.write()):
             session = self._session(session_id)
             delivery = self._delivery(delivery_id)
             if (
