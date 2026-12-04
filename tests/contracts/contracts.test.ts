@@ -52,8 +52,7 @@ test("shared Draft 2020-12 contract fixtures", async (context) => {
     .sort();
   assert.ok(schemas.length > 0, "no contract schemas found");
 
-  // Conditional branches can require properties defined by the enclosing schema.
-  const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
+  const ajv = new Ajv2020({ allErrors: true, strict: true });
   addFormats(ajv);
   for (const file of schemas) {
     const schema = readJson(join(schemaRoot, file));

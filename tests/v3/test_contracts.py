@@ -63,6 +63,43 @@ def test_guide_semantic_fixture(case):
             guide_steps(steps, mode="walkthrough")
 
 
+@pytest.mark.parametrize("name", ["message-post", "history-page", "inbox-page"])
+def test_embedded_guided_definitions_match_message_contract(name):
+    message = SCHEMAS["message"]
+    candidate = SCHEMAS[name]
+    candidate_defs = candidate["$defs"]
+    if name != "message-post":
+        assert candidate_defs["message"] == {
+            key: value
+            for key, value in message.items()
+            if key not in {"$schema", "$defs", "title"}
+        }
+        assert set(candidate_defs) - {"message", "entry"} == set(message["$defs"])
+    for definition, value in message["$defs"].items():
+        assert candidate_defs[definition] == value
+
+
+@pytest.mark.parametrize("name", ["history-page", "inbox-page"])
+@pytest.mark.parametrize("level", ["root", "child", "grandchild"])
+def test_projection_contract_rejects_more_than_32_siblings(name, level):
+    fixture = next(case for case in CASES if case["name"] == f"{name}-guided-three-levels")
+    page = deepcopy(fixture["value"])
+    message = page["messages"][-1] if name == "history-page" else page["entries"][0]["message"]
+    step_lists = {"root": message["body"]["guided"]["steps"]}
+    step_lists["child"] = step_lists["root"][0]["children"]
+    step_lists["grandchild"] = step_lists["child"][0]["children"]
+    siblings = step_lists[level]
+    anchor = siblings[0]["anchor"]
+    siblings[:] = [
+        dict(stepId=f"bound-{index}", text="Review a step.", anchor=anchor)
+        for index in range(32)
+    ]
+    validator = Draft202012Validator(SCHEMAS[name])
+    validator.validate(page)
+    siblings.append(dict(stepId="extra", text="Review one more step.", anchor=anchor))
+    assert not validator.is_valid(page)
+
+
 def test_installed_request_schemas_match_public_contract():
     from importlib.resources import files
 

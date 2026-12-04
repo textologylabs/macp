@@ -99,6 +99,10 @@
             }
           },
           "then": {
+            "properties": {
+              "supported": {},
+              "repair": {}
+            },
             "required": [
               "supported",
               "repair"
@@ -114,6 +118,9 @@
             }
           },
           "then": {
+            "properties": {
+              "currentVersion": {}
+            },
             "required": [
               "currentVersion"
             ]
@@ -128,6 +135,9 @@
             }
           },
           "then": {
+            "properties": {
+              "retryAfterSeconds": {}
+            },
             "required": [
               "retryAfterSeconds"
             ]

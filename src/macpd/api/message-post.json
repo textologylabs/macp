@@ -436,6 +436,7 @@
     "anchoredRootStep": {
       "type": "object",
       "properties": {
+        "anchor": {},
         "children": {
           "type": "array",
           "items": {
@@ -450,6 +451,7 @@
     "anchoredChildStep": {
       "type": "object",
       "properties": {
+        "anchor": {},
         "children": {
           "type": "array",
           "items": {
@@ -463,6 +465,9 @@
     },
     "anchoredGrandchildStep": {
       "type": "object",
+      "properties": {
+        "anchor": {}
+      },
       "required": [
         "anchor"
       ]

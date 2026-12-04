@@ -1284,6 +1284,371 @@
     }
   },
   {
+    "name": "history-page-guided-three-levels",
+    "schema": "history-page",
+    "valid": true,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "Review the plan and its supporting details.",
+            "guided": {
+              "kind": "start",
+              "mode": "drill",
+              "answersMessageId": "message-1",
+              "guideEndpointId": "agent-1",
+              "planId": "plan-1",
+              "revision": 1,
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "steps": [
+                {
+                  "stepId": "root-1",
+                  "text": "Review root-1.",
+                  "anchor": {
+                    "source": {
+                      "kind": "message",
+                      "messageId": "message-1",
+                      "revision": 1
+                    },
+                    "start": 0,
+                    "end": 15,
+                    "quote": "Plan for today."
+                  },
+                  "children": [
+                    {
+                      "stepId": "child",
+                      "text": "Review child.",
+                      "anchor": {
+                        "source": {
+                          "kind": "message",
+                          "messageId": "message-1",
+                          "revision": 1
+                        },
+                        "start": 0,
+                        "end": 15,
+                        "quote": "Plan for today."
+                      },
+                      "children": [
+                        {
+                          "stepId": "grandchild",
+                          "text": "Review grandchild.",
+                          "anchor": {
+                            "source": {
+                              "kind": "message",
+                              "messageId": "message-1",
+                              "revision": 1
+                            },
+                            "start": 0,
+                            "end": 15,
+                            "quote": "Plan for today."
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "stepId": "root-2",
+                  "text": "Review root-2.",
+                  "anchor": {
+                    "source": {
+                      "kind": "message",
+                      "messageId": "message-1",
+                      "revision": 1
+                    },
+                    "start": 0,
+                    "end": 15,
+                    "quote": "Plan for today."
+                  }
+                }
+              ]
+            }
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "history-page-guided-four-levels",
+    "schema": "history-page",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "Review the plan and its supporting details.",
+            "guided": {
+              "kind": "offer",
+              "mode": "walkthrough",
+              "guideEndpointId": "agent-1",
+              "planId": "plan-1",
+              "revision": 1,
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "steps": [
+                {
+                  "stepId": "root",
+                  "text": "Review root.",
+                  "children": [
+                    {
+                      "stepId": "child",
+                      "text": "Review child.",
+                      "children": [
+                        {
+                          "stepId": "grandchild",
+                          "text": "Review grandchild.",
+                          "children": [
+                            {
+                              "stepId": "too-deep",
+                              "text": "Review too-deep."
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "history-page-guided-unanchored-grandchild",
+    "schema": "history-page",
+    "valid": false,
+    "value": {
+      "destination": {
+        "kind": "room",
+        "conversationId": "room-1",
+        "topicId": "topic-1"
+      },
+      "highWater": 5,
+      "nextAfter": 5,
+      "messages": [
+        {
+          "messageId": "message-1",
+          "revision": 1,
+          "topicPosition": 2,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "human-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "ask",
+          "body": {
+            "text": "Plan for today. Review risks."
+          },
+          "mentions": [
+            "agent-1"
+          ]
+        },
+        {
+          "messageId": "reply-1",
+          "revision": 1,
+          "topicPosition": 5,
+          "committedAt": "2026-11-30T12:00:00.000Z",
+          "senderEndpointId": "agent-1",
+          "destination": {
+            "kind": "room",
+            "conversationId": "room-1",
+            "topicId": "topic-1"
+          },
+          "intent": "send",
+          "body": {
+            "text": "Review the plan and its supporting details.",
+            "guided": {
+              "kind": "start",
+              "mode": "drill",
+              "answersMessageId": "message-1",
+              "guideEndpointId": "agent-1",
+              "planId": "plan-1",
+              "revision": 1,
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "steps": [
+                {
+                  "stepId": "root-1",
+                  "text": "Review root-1.",
+                  "anchor": {
+                    "source": {
+                      "kind": "message",
+                      "messageId": "message-1",
+                      "revision": 1
+                    },
+                    "start": 0,
+                    "end": 15,
+                    "quote": "Plan for today."
+                  },
+                  "children": [
+                    {
+                      "stepId": "child",
+                      "text": "Review child.",
+                      "anchor": {
+                        "source": {
+                          "kind": "message",
+                          "messageId": "message-1",
+                          "revision": 1
+                        },
+                        "start": 0,
+                        "end": 15,
+                        "quote": "Plan for today."
+                      },
+                      "children": [
+                        {
+                          "stepId": "grandchild",
+                          "text": "Review grandchild."
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "stepId": "root-2",
+                  "text": "Review root-2.",
+                  "anchor": {
+                    "source": {
+                      "kind": "message",
+                      "messageId": "message-1",
+                      "revision": 1
+                    },
+                    "start": 0,
+                    "end": 15,
+                    "quote": "Plan for today."
+                  }
+                }
+              ]
+            }
+          },
+          "mentions": [],
+          "replyTo": "question-1",
+          "sourceAnchor": {
+            "source": {
+              "kind": "message",
+              "messageId": "message-1",
+              "revision": 1
+            },
+            "start": 0,
+            "end": 15,
+            "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
     "name": "history-page-own-and-peer",
     "schema": "history-page",
     "valid": true,
@@ -1483,6 +1848,317 @@
             "start": 0,
             "end": 15,
             "quote": "Plan for today."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-guided-three-levels",
+    "schema": "inbox-page",
+    "valid": true,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 4,
+      "highWater": 5,
+      "nextAfter": 5,
+      "entries": [
+        {
+          "deliveryId": "delivery-5",
+          "position": 5,
+          "message": {
+            "messageId": "reply-1",
+            "revision": 1,
+            "topicPosition": 5,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "agent-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "send",
+            "body": {
+              "text": "Review the plan and its supporting details.",
+              "guided": {
+                "kind": "start",
+                "mode": "drill",
+                "answersMessageId": "message-1",
+                "guideEndpointId": "agent-1",
+                "planId": "plan-1",
+                "revision": 1,
+                "source": {
+                  "kind": "message",
+                  "messageId": "message-1",
+                  "revision": 1
+                },
+                "steps": [
+                  {
+                    "stepId": "root-1",
+                    "text": "Review root-1.",
+                    "anchor": {
+                      "source": {
+                        "kind": "message",
+                        "messageId": "message-1",
+                        "revision": 1
+                      },
+                      "start": 0,
+                      "end": 15,
+                      "quote": "Plan for today."
+                    },
+                    "children": [
+                      {
+                        "stepId": "child",
+                        "text": "Review child.",
+                        "anchor": {
+                          "source": {
+                            "kind": "message",
+                            "messageId": "message-1",
+                            "revision": 1
+                          },
+                          "start": 0,
+                          "end": 15,
+                          "quote": "Plan for today."
+                        },
+                        "children": [
+                          {
+                            "stepId": "grandchild",
+                            "text": "Review grandchild.",
+                            "anchor": {
+                              "source": {
+                                "kind": "message",
+                                "messageId": "message-1",
+                                "revision": 1
+                              },
+                              "start": 0,
+                              "end": 15,
+                              "quote": "Plan for today."
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "stepId": "root-2",
+                    "text": "Review root-2.",
+                    "anchor": {
+                      "source": {
+                        "kind": "message",
+                        "messageId": "message-1",
+                        "revision": 1
+                      },
+                      "start": 0,
+                      "end": 15,
+                      "quote": "Plan for today."
+                    }
+                  }
+                ]
+              }
+            },
+            "mentions": [],
+            "replyTo": "question-1",
+            "sourceAnchor": {
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "start": 0,
+              "end": 15,
+              "quote": "Plan for today."
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-guided-four-levels",
+    "schema": "inbox-page",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 4,
+      "highWater": 5,
+      "nextAfter": 5,
+      "entries": [
+        {
+          "deliveryId": "delivery-5",
+          "position": 5,
+          "message": {
+            "messageId": "reply-1",
+            "revision": 1,
+            "topicPosition": 5,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "agent-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "send",
+            "body": {
+              "text": "Review the plan and its supporting details.",
+              "guided": {
+                "kind": "offer",
+                "mode": "walkthrough",
+                "guideEndpointId": "agent-1",
+                "planId": "plan-1",
+                "revision": 1,
+                "source": {
+                  "kind": "message",
+                  "messageId": "message-1",
+                  "revision": 1
+                },
+                "steps": [
+                  {
+                    "stepId": "root",
+                    "text": "Review root.",
+                    "children": [
+                      {
+                        "stepId": "child",
+                        "text": "Review child.",
+                        "children": [
+                          {
+                            "stepId": "grandchild",
+                            "text": "Review grandchild.",
+                            "children": [
+                              {
+                                "stepId": "too-deep",
+                                "text": "Review too-deep."
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "mentions": [],
+            "replyTo": "question-1",
+            "sourceAnchor": {
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "start": 0,
+              "end": 15,
+              "quote": "Plan for today."
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox-page-guided-unanchored-grandchild",
+    "schema": "inbox-page",
+    "valid": false,
+    "value": {
+      "consumerId": "adapter-1",
+      "confirmedThrough": 4,
+      "highWater": 5,
+      "nextAfter": 5,
+      "entries": [
+        {
+          "deliveryId": "delivery-5",
+          "position": 5,
+          "message": {
+            "messageId": "reply-1",
+            "revision": 1,
+            "topicPosition": 5,
+            "committedAt": "2026-11-30T12:00:00.000Z",
+            "senderEndpointId": "agent-1",
+            "destination": {
+              "kind": "room",
+              "conversationId": "room-1",
+              "topicId": "topic-1"
+            },
+            "intent": "send",
+            "body": {
+              "text": "Review the plan and its supporting details.",
+              "guided": {
+                "kind": "start",
+                "mode": "drill",
+                "answersMessageId": "message-1",
+                "guideEndpointId": "agent-1",
+                "planId": "plan-1",
+                "revision": 1,
+                "source": {
+                  "kind": "message",
+                  "messageId": "message-1",
+                  "revision": 1
+                },
+                "steps": [
+                  {
+                    "stepId": "root-1",
+                    "text": "Review root-1.",
+                    "anchor": {
+                      "source": {
+                        "kind": "message",
+                        "messageId": "message-1",
+                        "revision": 1
+                      },
+                      "start": 0,
+                      "end": 15,
+                      "quote": "Plan for today."
+                    },
+                    "children": [
+                      {
+                        "stepId": "child",
+                        "text": "Review child.",
+                        "anchor": {
+                          "source": {
+                            "kind": "message",
+                            "messageId": "message-1",
+                            "revision": 1
+                          },
+                          "start": 0,
+                          "end": 15,
+                          "quote": "Plan for today."
+                        },
+                        "children": [
+                          {
+                            "stepId": "grandchild",
+                            "text": "Review grandchild."
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "stepId": "root-2",
+                    "text": "Review root-2.",
+                    "anchor": {
+                      "source": {
+                        "kind": "message",
+                        "messageId": "message-1",
+                        "revision": 1
+                      },
+                      "start": 0,
+                      "end": 15,
+                      "quote": "Plan for today."
+                    }
+                  }
+                ]
+              }
+            },
+            "mentions": [],
+            "replyTo": "question-1",
+            "sourceAnchor": {
+              "source": {
+                "kind": "message",
+                "messageId": "message-1",
+                "revision": 1
+              },
+              "start": 0,
+              "end": 15,
+              "quote": "Plan for today."
+            }
           }
         }
       ]
