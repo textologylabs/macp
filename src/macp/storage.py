@@ -11,11 +11,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from macp.session_ids import CANONICAL_ADDRESS, LEGACY_AGENT
+
 Json = dict[str, object]
 KEY = r"[a-f0-9]{64}"
 ID = r"[a-f0-9]{32}"
-ADDRESS = r"(?:claude|codex):[a-z0-9]+(?:-[a-z0-9]+)*"
-SESSION_ADDRESS = r"(?:claude|codex):[a-f0-9]{32}"
+LEGACY_ADDRESS = rf"{LEGACY_AGENT}:[a-z0-9]+(?:-[a-z0-9]+)*"
+SESSION_ADDRESS = CANONICAL_ADDRESS
+ADDRESS = rf"(?:{SESSION_ADDRESS}|{LEGACY_ADDRESS})"
 
 
 class StorageError(Exception):

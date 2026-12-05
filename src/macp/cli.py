@@ -28,23 +28,32 @@ from macp import (
     __version__,
     claude_session,
     codex_session,
+    kiro_session,
     orphans,
     registry,
     routing,
     session_ids,
 )
 from macp.host import host_identity
-from macp.session_ids import HostBinding, Reservation, SessionIdError, TitleObservation
+from macp.session_ids import (
+    AGENT,
+    AGENTS,
+    LEGACY_AGENT,
+    HostBinding,
+    Reservation,
+    SessionIdError,
+    TitleObservation,
+)
 from macp.storage import KEY as PROJECT_KEY
-from macp.storage import Actor, StorageError
+from macp.storage import LEGACY_ADDRESS, Actor, StorageError
 from macp.storage import load as load_json
 
-AGENT = r"(?:claude|codex)"
 LEGACY_SEAT = r"[A-Z0-9]{1,8}"
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
-CANONICAL = rf"{AGENT}:[0-9a-f]{{32}}"
+CANONICAL = session_ids.CANONICAL_ADDRESS
 ADDRESS = rf"(?:{CANONICAL}|{AGENT})"
-STORED_ADDRESS = rf"{AGENT}(?:\.{LEGACY_SEAT}|:{SLUG})?"
+LEGACY_STORED_ADDRESS = rf"{LEGACY_AGENT}(?:\.{LEGACY_SEAT}|:{SLUG})?"
+STORED_ADDRESS = rf"(?:{ADDRESS}|{LEGACY_STORED_ADDRESS})"
 STAMP = r"[0-9]{8}T[0-9]{6}Z"
 OPENERS = {"request", "question"}
 TYPES = OPENERS | {"ack", "progress", "answer", "close"}
@@ -374,7 +383,7 @@ class Message:
 def message_name(value: str) -> tuple[str, int]:
     match = re.fullmatch(rf"{STAMP}__({STORED_ADDRESS})__([1-9][0-9]*)\.md", value)
     if not match:
-        match = re.fullmatch(rf"{STAMP}-({STORED_ADDRESS})-([1-9][0-9]*)\.md", value)
+        match = re.fullmatch(rf"{STAMP}-({LEGACY_STORED_ADDRESS})-([1-9][0-9]*)\.md", value)
     if not match:
         raise Refused("invalid MACP message name")
     return checked_address(match[1], stored=True), int(match[2])
@@ -401,7 +410,7 @@ class Thread:
         legacy = match is None
         if legacy:
             # 1.0 addresses were bare agents or agent.SEAT. The topic can contain hyphens.
-            old_address = rf"{AGENT}(?:\.{LEGACY_SEAT})?"
+            old_address = rf"{LEGACY_AGENT}(?:\.{LEGACY_SEAT})?"
             match = re.fullmatch(rf"{STAMP}-({old_address})-to-({old_address})-({SLUG})", base)
         if not match:
             raise Refused("invalid MACP thread name")
@@ -759,7 +768,7 @@ class Macp:
         return record["agent"] + ":" + slug_title(record["name"])
 
     def legacy_record_path(self, address: str) -> Path:
-        if ":" not in checked_address(address, stored=True):
+        if not re.fullmatch(LEGACY_ADDRESS, checked_address(address, stored=True)):
             raise Refused("historical lookup requires a 2.0 named address")
         return self.registry / address.replace(":", "-", 1)
 
@@ -924,11 +933,11 @@ class Macp:
 
     @staticmethod
     def observe_title(binding: HostBinding) -> TitleObservation | None:
-        return (
-            codex_session.observe_title(binding)
-            if binding.agent == "codex"
-            else claude_session.observe_title(binding)
-        )
+        if binding.agent == "codex":
+            return codex_session.observe_title(binding)
+        if binding.agent == "claude":
+            return claude_session.observe_title(binding)
+        return None
 
     def apply_observation(self, snapshot: Reservation, observation: TitleObservation) -> None:
         reservation = session_ids.read_reservation(self.root, snapshot.address)
@@ -981,16 +990,31 @@ class Macp:
         if not args.detect_host and args.host_session is None:
             return None
         try:
-            binding = (
-                codex_session.calling_binding()
-                if args.address == "codex"
-                else claude_session.calling_binding(directory)
-            )
+            if args.address == "kiro":
+                if args.kiro_session_start:
+                    if sys.stdin.isatty():
+                        raise Refused("--kiro-session-start requires Kiro CLI V3 hook input")
+                    binding = kiro_session.calling_binding(session_start=sys.stdin.buffer)
+                elif args.host_session is not None:
+                    binding = kiro_session.calling_binding(host_session=args.host_session)
+                else:
+                    binding = kiro_session.calling_binding()
+            elif args.address == "codex":
+                binding = codex_session.calling_binding()
+            else:
+                binding = claude_session.calling_binding(directory)
+        except kiro_session.SessionError as error:
+            raise Refused(f"could not verify the Kiro CLI V3 terminal chat ({error})") from None
         except (codex_session.SessionError, claude_session.SessionError):
             if args.host_session is not None:
                 raise Refused("the supplied host session could not be verified") from None
             return None
-        if args.host_session is not None and args.host_session != binding.host_id:
+        # Kiro verifies the supplied ID in its native store and normalizes its sess_ prefix.
+        if (
+            args.address != "kiro"
+            and args.host_session is not None
+            and args.host_session != binding.host_id
+        ):
             raise Refused("the supplied host session does not match the verified caller")
         return binding
 
@@ -1028,6 +1052,12 @@ class Macp:
 
     def register(self, args: argparse.Namespace) -> None:
         address: str = args.address
+        if args.kiro_session_start and (
+            address != "kiro" or not args.detect_host or args.token is not None
+        ):
+            raise Refused(
+                "--kiro-session-start is only for new --as kiro --detect-host registrations"
+            )
         if args.token is not None:
             if args.test_only or args.detect_host or args.host_session is not None:
                 raise Refused("authenticated renewal changes only the title and last-scan")
@@ -1037,6 +1067,11 @@ class Macp:
             if not re.fullmatch(AGENT, address):
                 raise Refused("new registration requires --as with a bare agent")
             binding = self.registration_binding(args, Path.cwd())
+            if address == "kiro" and binding is None:
+                raise Refused(
+                    "Kiro CLI V3 terminal registration requires a verified host session "
+                    "via --detect-host or --host-session"
+                )
             observation = None
             if binding is not None:
                 with self.locked():
@@ -2312,6 +2347,11 @@ def parser() -> Parser:
     host = register.add_mutually_exclusive_group()
     host.add_argument("--host-session")
     host.add_argument("--detect-host", action="store_true")
+    register.add_argument(
+        "--kiro-session-start",
+        action="store_true",
+        help="read Kiro CLI V3 SessionStart JSON from stdin with --as kiro --detect-host",
+    )
     add("unregister")
     sessions = add("sessions", address=False, token=False)
     sessions.add_argument("--json", action="store_true")
@@ -2322,7 +2362,7 @@ def parser() -> Parser:
     target = opening.add_mutually_exclusive_group(required=True)
     target.add_argument("--to", type=address_argument)
     target.add_argument("--to-title")
-    opening.add_argument("--to-agent", choices=("claude", "codex"))
+    opening.add_argument("--to-agent", choices=AGENTS)
     opening.add_argument("--json", action="store_true")
     opening.add_argument("--topic", required=True)
     opening.add_argument("--body-file", required=True)
