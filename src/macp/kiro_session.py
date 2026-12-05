@@ -97,6 +97,14 @@ def _hook_session(source: BinaryIO) -> str:
     return _session_id(event.get("session_id"))
 
 
+_LISTING_ENVIRONMENT = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "KIRO_HOME")
+
+
+def _listing_environment() -> dict[str, str]:
+    """Drop the chat's own Kiro variables: with them the CLI lists no local sessions."""
+    return {name: os.environ[name] for name in _LISTING_ENVIRONMENT if name in os.environ}
+
+
 def _session_listing(executable: Path, cwd: str) -> bytes:
     """Run the workspace's native CLI listing with network and file writes disabled."""
     if sys.platform != "darwin":
@@ -121,6 +129,7 @@ def _session_listing(executable: Path, cwd: str) -> bytes:
                 "json",
             ],
             cwd=cwd,
+            env=_listing_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

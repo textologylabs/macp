@@ -193,3 +193,17 @@ def test_internal_chat_helper_is_only_valid_for_hook_detection(monkeypatch):
 
     with pytest.raises(kiro_session.SessionError, match="public kiro-cli terminal caller"):
         kiro_session.calling_binding(host_session="3d39cee5-b34f-43a6-8d34-d73dc6eb2298")
+
+
+def test_listing_environment_drops_the_chat_own_kiro_variables(monkeypatch):
+    # Found live on 5 Dec 2026: inside a Kiro chat, KIRO_SESSION_ID and its
+    # siblings make `chat --list-sessions` return an empty list.
+    monkeypatch.setenv("HOME", "/home/someone")
+    monkeypatch.setenv("KIRO_HOME", "/home/someone/.kiro")
+    monkeypatch.setenv("KIRO_SESSION_ID", "root")
+    monkeypatch.setenv("KIRO_REMOTE_SESSIONS_ENDPOINT", "https://example.invalid")
+    environment = kiro_session._listing_environment()
+    assert environment["HOME"] == "/home/someone"
+    assert environment["KIRO_HOME"] == "/home/someone/.kiro"
+    assert "KIRO_SESSION_ID" not in environment
+    assert "KIRO_REMOTE_SESSIONS_ENDPOINT" not in environment
