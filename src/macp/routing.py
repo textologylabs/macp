@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 
 from macp import registry
 from macp.storage import (
-    ADDRESS,
     ID,
+    LEGACY_ADDRESS,
     Actor,
     Json,
     StorageError,
@@ -74,7 +74,9 @@ class _Marker:
         if source == "fresh" and value["actor"] is None:
             return cls("fresh", registry.parse_timestamp(value["at"]), None)
         if source == "2.0" and value["actor"] is not None:
-            return cls("2.0", registry.parse_timestamp(value["at"]), Actor.parse(value["actor"]))
+            actor = Actor.parse(value["actor"])
+            match(actor.address, LEGACY_ADDRESS)
+            return cls("2.0", registry.parse_timestamp(value["at"]), actor)
         raise StorageError("routing marker has contradictory source or actor")
 
     def wire(self) -> bytes:
@@ -194,7 +196,7 @@ def _inventory(macp: Macp, store: Store) -> Json:
 def _migrate(macp: Macp, store: Store, args: argparse.Namespace) -> Json:
     if not args.operator_confirmed or args.expect_revision != 0:
         raise StorageError("routing migrate requires --expect-revision 0 and --operator-confirmed")
-    address = match(args.address, ADDRESS)
+    address = match(args.address, LEGACY_ADDRESS)
     token = match(args.token, ID)
     existing = store.read(CONTROL)
     if existing is not None:

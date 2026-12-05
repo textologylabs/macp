@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 from macp import registry, routing
+from macp.session_ids import AGENT
 from macp.storage import (
     ID,
     KEY,
@@ -37,7 +38,6 @@ if TYPE_CHECKING:
 
 ParserT = TypeVar("ParserT", bound=argparse.ArgumentParser)
 STAMP = r"[0-9]{8}T[0-9]{6}Z"
-AGENT = r"(?:claude|codex)"
 TOPIC = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 THREAD = rf"({STAMP})__({SESSION_ADDRESS})__({SESSION_ADDRESS}|{AGENT})__({TOPIC})"
 STATES = {"live", "idle", "retired", "displaced", "missing"}

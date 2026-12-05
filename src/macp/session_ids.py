@@ -20,12 +20,14 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from macp.storage import Store
 
-AGENT = r"(?:claude|codex)"
+LEGACY_AGENT = r"(?:claude|codex)"
+AGENTS = ("claude", "codex", "kiro")
+AGENT = rf"(?:{'|'.join(AGENTS)})"
 CANONICAL_ADDRESS = rf"{AGENT}:[a-f0-9]{{32}}"
 _RESERVATION_NAME = re.compile(rf"({AGENT})-([a-f0-9]{{32}})\.json")
 _PROJECT_LOCATOR = re.compile(r"[a-zA-Z0-9-]+")
 _SOURCE_ID = re.compile(r"[a-f0-9]{64}")
-_NATIVE_PROVIDER = {"claude": "claude-code", "codex": "codex"}
+_NATIVE_PROVIDER = {"claude": "claude-code", "codex": "codex", "kiro": "kiro"}
 _STATUS = {"live", "idle", "retired", "displaced"}
 _DOMAIN = b"macp:session-id:v2.1"
 _METADATA_LIMIT = 8 * 1024 * 1024
