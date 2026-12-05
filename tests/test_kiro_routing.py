@@ -26,8 +26,19 @@ def register_kiro(runtime, command=HOST_REGISTRATION):
 
 @pytest.fixture
 def kiro_cli(runtime, monkeypatch):
-    def install(*, executable_name="kiro-cli", hook_event="SessionStart"):
-        executable = f"/synthetic/bin/{executable_name}"
+    def install(*, executable_name="chat-cli-3.8.2", hook_event="SessionStart"):
+        account = runtime.directory / "synthetic-account"
+        installed = account / ".local" / "bin" / "kiro-cli"
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_text("#!/bin/sh\n")
+        installed.chmod(0o700)
+        executable = runtime.directory / executable_name
+        if executable != installed and not executable.exists():
+            if executable_name == "chat-cli-3.8.2":
+                executable.hardlink_to(installed)
+            else:
+                executable.write_text("#!/bin/sh\n")
+                executable.chmod(0o700)
         hook = json.dumps(
             {"hook_event_name": hook_event, "session_id": f"sess_{NATIVE_ID}"}
         ).encode()
@@ -49,12 +60,15 @@ def kiro_cli(runtime, monkeypatch):
         driver = (
             "import io, os, sys\n"
             "from pathlib import Path\n"
+            "from types import SimpleNamespace\n"
             "from macp import cli, kiro_session\n"
+            "kiro_session._SYSTEM_BIN_DIRS = ()\n"
+            f"kiro_session.pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir={str(account)!r})\n"
             f"sys.stdin = io.TextIOWrapper(io.BytesIO({hook!r}))\n"
             "kiro_session._parent_process = lambda pid: "
-            f"(1, os.geteuid(), Path({executable!r}))\n"
+            f"(1, os.geteuid(), Path({str(executable)!r}))\n"
             "def native_listing(path, cwd):\n"
-            f"    assert path == Path({executable!r}) and cwd == {str(runtime.directory)!r}\n"
+            f"    assert path == Path({str(installed)!r}) and cwd == {str(runtime.directory)!r}\n"
             f"    return {listing!r}\n"
             "kiro_session._session_listing = native_listing\n"
             "sys.exit(cli.main())\n"

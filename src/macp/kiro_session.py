@@ -5,8 +5,10 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import pwd
 import re
 import selectors
+import stat
 import subprocess
 import sys
 import time
@@ -19,7 +21,8 @@ from macp.session_ids import HostBinding
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _START_EVENTS = ("SessionStart", "AgentSpawn", "agentSpawn")
 _PUBLIC_EXECUTABLE = "kiro-cli"
-_CLI_EXECUTABLES = {_PUBLIC_EXECUTABLE, "kiro-cli-chat"}
+_HOOK_EXECUTABLE = "kiro-cli-chat"
+_SYSTEM_BIN_DIRS = (Path("/usr/local/bin"), Path("/opt/homebrew/bin"), Path("/usr/bin"))
 _EVENT_LIMIT = 16 * 1024
 _LIST_LIMIT = 1024 * 1024
 _LIST_TIMEOUT = 8
@@ -58,19 +61,59 @@ def _parent_process(pid: int) -> tuple[int, int, Path]:
     raise OSError("the platform does not expose supported process information")
 
 
+def _executable_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if stat.S_ISREG(info.st_mode) and os.access(path, os.X_OK):
+        return info.st_dev, info.st_ino
+    return None
+
+
+def _installed_public_executables(uid: int) -> dict[tuple[int, int], Path]:
+    directories = list(_SYSTEM_BIN_DIRS)
+    try:
+        home = Path(pwd.getpwuid(uid).pw_dir)
+    except (KeyError, OSError):
+        pass
+    else:
+        if home.is_absolute():
+            directories.insert(0, home / ".local" / "bin")
+
+    installed: dict[tuple[int, int], Path] = {}
+    for directory in directories:
+        path = directory / _PUBLIC_EXECUTABLE
+        identity = _executable_identity(path)
+        if identity is not None:
+            installed.setdefault(identity, path)
+    return installed
+
+
 def _cli_ancestor(*, public_only: bool = False) -> Path | None:
     """Recognize the terminal CLI surface without using process identity as chat identity."""
-    executables = {_PUBLIC_EXECUTABLE} if public_only else _CLI_EXECUTABLES
+    effective_uid = os.geteuid()
+    installed = None
     pid = os.getppid()
     try:
         for _ in range(8):
             if pid <= 1:
                 break
             pid, uid, executable = _parent_process(pid)
-            if uid != os.geteuid():
+            if uid != effective_uid:
                 break
-            if executable.is_absolute() and executable.name in executables:
-                return executable
+            if not executable.is_absolute():
+                continue
+            if executable.name == _HOOK_EXECUTABLE:
+                if not public_only:
+                    return executable
+                continue
+            if installed is None:
+                installed = _installed_public_executables(effective_uid)
+            identity = _executable_identity(executable)
+            if identity is not None and identity in installed:
+                # The kernel may report a versioned hardlink to the public path.
+                return installed[identity]
     except (OSError, ValueError, KeyError, IndexError):
         pass
     return None
