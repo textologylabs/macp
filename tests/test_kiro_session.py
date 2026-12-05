@@ -4,6 +4,7 @@ import io
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,10 +78,33 @@ def test_session_start_refuses_invalid_payload(monkeypatch, payload):
         kiro_session.calling_binding(session_start=io.BytesIO(payload))
 
 
-def test_cli_ancestry_checks_native_executable_and_same_user(monkeypatch):
-    executable = Path("/synthetic/bin/kiro-cli")
+@pytest.fixture
+def kiro_install_paths(monkeypatch, tmp_path):
+    account = tmp_path / "account"
+    system = tmp_path / "system" / "bin"
+    public = account / ".local" / "bin" / "kiro-cli"
+    public.parent.mkdir(parents=True)
+    system.mkdir(parents=True)
+    monkeypatch.setattr(kiro_session, "_SYSTEM_BIN_DIRS", (system,))
     monkeypatch.setattr(kiro_session.os, "getppid", lambda: 12)
     monkeypatch.setattr(kiro_session.os, "geteuid", lambda: 501)
+
+    def account_record(uid):
+        assert uid == 501
+        return SimpleNamespace(pw_dir=str(account))
+
+    monkeypatch.setattr(kiro_session.pwd, "getpwuid", account_record)
+    return public, system / "kiro-cli"
+
+
+def _make_executable(path):
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o700)
+    return path
+
+
+def test_cli_ancestry_checks_native_executable_and_same_user(monkeypatch, kiro_install_paths):
+    executable = _make_executable(kiro_install_paths[0])
     parents = {
         12: (11, 501, Path("/bin/sh")),
         11: (10, 501, Path("/synthetic/bin/kiro")),
@@ -94,6 +118,46 @@ def test_cli_ancestry_checks_native_executable_and_same_user(monkeypatch):
     assert kiro_session._cli_ancestor() is None
 
     parents[11] = (1, 501, Path("/synthetic/bin/kiro"))
+    assert kiro_session._cli_ancestor() is None
+
+
+@pytest.mark.parametrize("system_install", [False, True])
+def test_versioned_ancestor_uses_installed_public_path(
+    monkeypatch, tmp_path, kiro_install_paths, system_install
+):
+    installed = _make_executable(kiro_install_paths[system_install])
+    ancestor = tmp_path / "chat-cli-3.8.2"
+    ancestor.hardlink_to(installed)
+    decoy = _make_executable(tmp_path / "kiro-cli")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    parents = {
+        12: (11, 501, tmp_path / "vanished"),
+        11: (10, 501, decoy),
+        10: (1, 501, ancestor),
+    }
+    monkeypatch.setattr(kiro_session, "_parent_process", parents.__getitem__)
+
+    assert kiro_session._cli_ancestor(public_only=True) == installed
+
+
+@pytest.mark.parametrize("ancestor_name", ["kiro-cli", "chat-cli-3.8.2"])
+@pytest.mark.parametrize("install_state", ["missing", "different", "non-executable", "directory"])
+def test_public_detection_refuses_unverified_ancestors(
+    monkeypatch, tmp_path, kiro_install_paths, ancestor_name, install_state
+):
+    installed = kiro_install_paths[0]
+    ancestor = _make_executable(tmp_path / ancestor_name)
+    if install_state == "different":
+        _make_executable(installed)
+    elif install_state == "non-executable":
+        installed.hardlink_to(ancestor)
+        installed.chmod(0o600)
+    elif install_state == "directory":
+        installed.mkdir()
+    monkeypatch.setattr(kiro_session, "_parent_process", lambda _pid: (1, 501, ancestor))
+
+    assert kiro_session._cli_ancestor(public_only=True) is None
     assert kiro_session._cli_ancestor() is None
 
 
@@ -173,11 +237,12 @@ def test_explicit_id_refuses_wrong_scope_or_record(monkeypatch, scope_changes, r
     assert identity not in str(error.value)
 
 
-def test_internal_chat_helper_is_only_valid_for_hook_detection(monkeypatch):
-    public = Path("/synthetic/bin/kiro-cli")
-    helper = Path("/synthetic/libexec/kiro-cli-chat")
-    monkeypatch.setattr(kiro_session.os, "getppid", lambda: 12)
-    monkeypatch.setattr(kiro_session.os, "geteuid", lambda: 501)
+def test_internal_chat_helper_is_only_valid_for_hook_detection(
+    monkeypatch, tmp_path, kiro_install_paths
+):
+    public = _make_executable(kiro_install_paths[0])
+    helper = tmp_path / "kiro-cli-chat"
+    helper.hardlink_to(public)
     parents = {
         12: (11, 501, Path("/bin/sh")),
         11: (10, 501, helper),
