@@ -1,4 +1,9 @@
 # Changelog
+## 2.3.0
+- Register Kiro CLI chats and route mail to them. A chat registers with its own session ID, which MACP checks against the Kiro CLI's local session list.
+- Recognise the installed Kiro CLI when an interactive chat calls MACP through a hard link, and list Kiro sessions with a minimal environment.
+- Include the MACP 3 preview daemon (`macpd`) and its wire contract. The `macp` command does not use it; it is a preview for AgentCrowd.
+- This is the final 2.x feature release. The 2.1 mailbox format is unchanged and needs no migration.
 
 ## 2.2.1
 
