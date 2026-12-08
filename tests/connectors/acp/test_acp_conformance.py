@@ -25,7 +25,7 @@ def test_scripted_conformance(tmp_path, peer_type, scenario):
         asyncio.run(run())
 
 
-def test_peer_scratch_is_the_connector_session_folder(tmp_path):
+def test_peer_scratch_and_launches_come_from_the_connector(tmp_path):
     with managed_case(tmp_path, ScriptedAcpPeer) as case:
 
         async def run():
@@ -33,6 +33,8 @@ def test_peer_scratch_is_the_connector_session_folder(tmp_path):
                 session = await case.open()
                 assert session["state"] == "ready"
                 assert case.host.scratch(session["id"]).is_dir()
+                # S17 checks these command lines, so the connector's launches must reach them.
+                assert any(str(case.host.entry) in launch for launch in case.host.launches)
             finally:
                 await case.peer.close()
 

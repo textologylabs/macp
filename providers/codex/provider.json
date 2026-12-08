@@ -14,10 +14,9 @@
   "connector": {
     "id": "acp",
     "settings": {
-      "launch": {
-        "command": "codex-acp",
-        "args": []
-      }
+      "command": [
+        "codex-acp"
+      ]
     }
   },
   "requires": {

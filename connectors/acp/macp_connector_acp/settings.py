@@ -13,6 +13,13 @@ from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
 SCRATCH = "{scratch}"
 _MAX_TEXT = 4096
 _MAX_ARGUMENTS = 64
+# The process schemas cap login at 256 characters and detail at 512.
+_MAX_LOGIN = 256
+_MAX_DETAIL = 512
+# missing allows 32 names: the requirements plus, possibly, command.
+_MAX_REQUIRES = 31
+_MAX_MODES = 64
+_MAX_MODE_ID = 128
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RESERVED_ENVIRONMENT = frozenset(
     {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", TOKEN_ENV, SOCKET_ENV}
@@ -87,6 +94,7 @@ class AcpSettings:
     session_meta: Mapping[str, Any] | None = None
     config_options: tuple[tuple[str, str], ...] = ()
     initial_mode: str | None = None
+    selectable_modes: frozenset[str] | None = None
     native_id_pattern: re.Pattern[str] | None = None
     service_tool: str | None = None
     actions: Mapping[str, ActionRule] = field(default_factory=dict)
@@ -107,14 +115,14 @@ def _text(value: object, name: str, limit: int = _MAX_TEXT) -> str:
     return value
 
 
-def _optional_text(value: object, name: str) -> str | None:
-    return None if value is None else _text(value, name)
+def _optional_text(value: object, name: str, limit: int = _MAX_TEXT) -> str | None:
+    return None if value is None else _text(value, name, limit)
 
 
-def _texts(value: object, name: str) -> tuple[str, ...]:
+def _texts(value: object, name: str, limit: int = _MAX_TEXT) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise SettingsError(name)
-    return tuple(_text(item, name) for item in value)
+    return tuple(_text(item, name, limit) for item in value)
 
 
 def _pattern(value: object, name: str) -> re.Pattern[str]:
@@ -146,7 +154,7 @@ def _environment(value: object, name: str) -> dict[str, str]:
 
 
 def _requires(value: object) -> tuple[Requirement, ...]:
-    if not isinstance(value, list):
+    if not isinstance(value, list) or len(value) > _MAX_REQUIRES:
         raise SettingsError("requires")
     requirements = []
     for item in value:
@@ -201,9 +209,11 @@ def _auth(value: object) -> AuthSettings:
         accepted_kind=_text(entry.get("acceptedKind"), "auth.acceptedKind"),
         accepted_plans=_pattern(entry.get("acceptedPlans"), "auth.acceptedPlans"),
         mismatch_kinds=_texts(entry.get("mismatchKinds", []), "auth.mismatchKinds"),
-        login=_text(entry.get("login"), "auth.login"),
-        sign_in_detail=_optional_text(entry.get("signInDetail"), "auth.signInDetail"),
-        mismatch_detail=_optional_text(entry.get("mismatchDetail"), "auth.mismatchDetail"),
+        login=_text(entry.get("login"), "auth.login", _MAX_LOGIN),
+        sign_in_detail=_optional_text(entry.get("signInDetail"), "auth.signInDetail", _MAX_DETAIL),
+        mismatch_detail=_optional_text(
+            entry.get("mismatchDetail"), "auth.mismatchDetail", _MAX_DETAIL
+        ),
     )
 
 
@@ -228,6 +238,12 @@ def _config_options(value: object) -> tuple[tuple[str, str], ...]:
             )
         )
     return tuple(options)
+
+
+def _selectable_modes(value: object) -> frozenset[str]:
+    if not isinstance(value, list) or len(value) > _MAX_MODES:
+        raise SettingsError("selectableModes")
+    return frozenset(_texts(value, "selectableModes", _MAX_MODE_ID))
 
 
 def _action(value: object) -> ActionRule:
@@ -277,6 +293,8 @@ def parse_settings(value: object) -> AcpSettings:
         parsed["config_options"] = _config_options(entry["configOptions"])
     if "initialMode" in entry:
         parsed["initial_mode"] = _text(entry["initialMode"], "initialMode")
+    if "selectableModes" in entry:
+        parsed["selectable_modes"] = _selectable_modes(entry["selectableModes"])
     if "nativeIdPattern" in entry:
         parsed["native_id_pattern"] = _pattern(entry["nativeIdPattern"], "nativeIdPattern")
     if "serviceTool" in entry:

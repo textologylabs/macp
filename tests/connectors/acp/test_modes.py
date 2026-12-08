@@ -26,14 +26,12 @@ _LISTED = (
 
 
 @asynccontextmanager
-async def generic(fixture):
+async def generic(fixture, **extra):
     """A driver with command-only settings, so no initial mode is enforced."""
     host = RecordingHost(fixture.root / "scratch", fixture.binary)
+    settings = {"command": [sys.executable, str(fixture.entry)], **extra}
     try:
-        yield (
-            AcpDriver(host, parse_settings({"command": [sys.executable, str(fixture.entry)]})),
-            host,
-        )
+        yield AcpDriver(host, parse_settings(settings)), host
     finally:
         await host.close()
 
@@ -67,6 +65,18 @@ def test_unlisted_mode_is_unsupported_and_sends_nothing(fixture):
             assert await failure(driver.set_mode("first", "missing")) == "unsupported"
             assert requests(fixture.workspace, "session/set_mode") == []
             assert await driver.modes("first") == (_LISTED, "default")
+
+    run(exercise)
+
+
+def test_selectable_modes_restrict_the_owner_choice(fixture):
+    async def exercise():
+        async with generic(fixture, selectableModes=["default", "plan"]) as (driver, _host):
+            await opened(driver, fixture.spec())
+            assert await failure(driver.set_mode("first", "acceptEdits")) == "unsupported"
+            assert requests(fixture.workspace, "session/set_mode") == []
+            assert await driver.set_mode("first", "plan") == "plan"
+            assert await driver.modes("first") == (_LISTED, "plan")
 
     run(exercise)
 

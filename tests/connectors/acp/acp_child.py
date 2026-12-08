@@ -14,6 +14,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from acp_fake import ALLOW, DENY, Peer, _settings  # noqa: E402
 
+LAUNCHES = "acp-child-launches.jsonl"
+
 
 class ConformanceChild(Peer):
     def __init__(self):
@@ -116,4 +118,8 @@ class ConformanceChild(Peer):
 
 
 if __name__ == "__main__":
+    # The connector launches this child, so the case root keeps its command line for
+    # the conformance host's launches surface.
+    with (Path(__file__).parent / LAUNCHES).open("a", encoding="utf-8") as launches:
+        launches.write(json.dumps(sys.orig_argv) + "\n")
     ConformanceChild().run()

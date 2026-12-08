@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import sys
 from datetime import timedelta
@@ -17,8 +18,16 @@ from macp_connector_acp.settings import AcpSettings, SettingsError, parse_settin
 from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
 from macpd.sessions.host import ManagedHost
 
-_PACKAGE = Path(__file__).resolve().parents[3] / "connectors" / "acp" / "macp_connector_acp"
+_ROOT = Path(__file__).resolve().parents[3]
+_PACKAGE = _ROOT / "connectors" / "acp" / "macp_connector_acp"
 _SECRET = "fixture-value-never-echoed"
+_AUTH = {
+    "method": "auth/status",
+    "metaKey": "fixture",
+    "acceptedKind": "account",
+    "acceptedPlans": "team",
+    "login": "Fixture account",
+}
 
 
 def test_parse_accepts_claude_and_empty_settings():
@@ -32,6 +41,14 @@ def test_parse_accepts_claude_and_empty_settings():
     assert (settings.label, settings.tool) == ("Claude ACP", "Claude Code")
     assert parse_settings({}) == parse_settings(None) == AcpSettings()
     assert parse_settings({"futureMember": _SECRET}) == AcpSettings()
+
+
+@pytest.mark.parametrize("folder", ["claude-code", "codex", "kiro"])
+def test_builtin_provider_settings_parse_with_a_launch_command(folder):
+    manifest = json.loads((_ROOT / "providers" / folder / "provider.json").read_bytes())
+    assert manifest["connector"]["id"] == "acp"
+    settings = parse_settings(manifest["connector"]["settings"])
+    assert settings.command and all(settings.command)
 
 
 @pytest.mark.parametrize(
@@ -58,6 +75,15 @@ def test_parse_accepts_claude_and_empty_settings():
         ),
         ({"clientCapabilities": {"fs": {"readTextFile": True}}}, "clientCapabilities"),
         ({"actions": {"Tool": {"action": _SECRET}}}, "actions"),
+        ({"auth": {**_AUTH, "login": "x" * 257}}, "auth.login"),
+        ({"auth": {**_AUTH, "signInDetail": "x" * 513}}, "auth.signInDetail"),
+        ({"auth": {**_AUTH, "mismatchDetail": "x" * 513}}, "auth.mismatchDetail"),
+        (
+            {"requires": [{"name": "tool", "path": "/bin/tool", "access": "read"}] * 32},
+            "requires",
+        ),
+        ({"selectableModes": _SECRET}, "selectableModes"),
+        ({"selectableModes": ["x" * 129]}, "selectableModes"),
     ],
 )
 def test_parse_rejects_malformed_field_without_echoing_it(settings, name):
@@ -66,6 +92,26 @@ def test_parse_rejects_malformed_field_without_echoing_it(settings, name):
     assert error.value.field == name
     assert name in str(error.value)
     assert _SECRET not in str(error.value)
+
+
+def test_bounds_keep_check_results_and_native_ids_within_the_process_schemas():
+    requires = [
+        {"name": f"{index:02d}" + "x" * 62, "path": f"/absent/{index}", "access": "read"}
+        for index in range(31)
+    ]
+    settings = {
+        "command": ["/absent/agent"],
+        "requires": requires,
+        "label": "L" * 128,
+        "nativeIdPattern": ".+",
+    }
+    # Missing components are found before anything is launched, so no host is needed.
+    driver = AcpDriver(None, parse_settings(settings))
+    check = asyncio.run(driver.check())
+    assert check["missing"][0] == "command" and len(check["missing"]) == 32
+    assert check["detail"] is not None and 1 <= len(check["detail"]) <= 512
+    assert driver._native_id("x" * 512)
+    assert not driver._native_id("x" * 513)
 
 
 class LaunchRecorder(ManagedHost):

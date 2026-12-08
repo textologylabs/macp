@@ -14,10 +14,10 @@
   "connector": {
     "id": "acp",
     "settings": {
-      "launch": {
-        "command": "kiro-cli",
-        "args": ["acp"]
-      }
+      "command": [
+        "kiro-cli",
+        "acp"
+      ]
     }
   },
   "requires": {

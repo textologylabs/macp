@@ -14,7 +14,7 @@ The settings are one JSON object with camelCase members. Unknown members are ign
 |---|---|---|
 | `command` | list of 1-64 strings | The agent launch command. Each element has 1-4096 characters and no NUL. Element 0 is an absolute path or a bare program name, which is resolved on the connector's `PATH`. The executable must exist and be executable. |
 | `environment` | object of name to string | Extra variables for the agent process. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and must not be `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR` or the agent-operations token and socket variables. A value of exactly `{scratch}` is replaced by the per-session scratch directory; any other value is used literally. |
-| `requires` | list of `{name, path, access}` | Further files the launch needs. `name` has 1-64 characters and is reported in `missing` when the file is unusable. `path` is absolute. `access` is `execute` or `read`. An entry whose path is the launch executable reports that executable under the entry's name; otherwise an unusable executable reports as `command`. |
+| `requires` | list of up to 31 `{name, path, access}` | Further files the launch needs, so that `missing` never names more than 32 components. `name` has 1-64 characters and is reported in `missing` when the file is unusable. `path` is absolute. `access` is `execute` or `read`. An entry whose path is the launch executable reports that executable under the entry's name; otherwise an unusable executable reports as `command`. |
 | `toolVersion` | object | Optional version probe. `command` is a list like `command` with an absolute element 0. `pattern` is a regular expression with exactly one capturing group; it must match the whole of the probe's standard output, decoded as ASCII, and the group must be a version `X.Y.Z` with 1-5 digits per part. `minimum` is an optional inclusive minimum `X.Y.Z`. `environment` follows the `environment` rules. A failed probe reports `update-needed`. Without a probe, `toolVersion` in the check result is null. |
 | `agentVersion` | string | Optional exact `agentInfo.version` the agent must report in its ACP `initialize` reply. |
 | `clientCapabilities` | object | Merged into the ACP `initialize` client capabilities. The connector always sends `fs.readTextFile` false, `fs.writeTextFile` false and `terminal` false, so `fs` and `terminal` are rejected here. |
@@ -23,7 +23,8 @@ The settings are one JSON object with camelCase members. Unknown members are ign
 | `sessionMeta` | object | Sent unchanged as `_meta` on `session/new` and `session/load`. Omitted when absent. |
 | `configOptions` | list of `{configId, value}` | Strings sent as `configOptions` on `session/new` and `session/load`. When a session requests a model, the connector appends `{configId: "model", value: <model>}`. |
 | `initialMode` | string | Optional mode that `session/new` and `session/load` must report, and that later mode updates must keep unless the owner switches mode (see Modes). Without it the mode is not checked. |
-| `nativeIdPattern` | regular expression | Must match the whole ACP session id. Without it any string of 1-512 characters without control characters is accepted. |
+| `selectableModes` | list of up to 64 strings | Optional allow-list of the mode ids the owner may switch to with `capability/modes/set`, each of 1-128 characters. Without it the owner may switch to any mode the agent lists. |
+| `nativeIdPattern` | regular expression | Must match the whole ACP session id, which always has 1-512 characters. Without it any such string without control characters is accepted. |
 | `serviceTool` | string | The exact tool name under which the agent reports the service's `start_guide` MCP tool. Without it no tool is treated as the service's. |
 | `actions` | object of tool name to rule | How permission requests are classified. `{action: "command", command, cwd}` names the input fields holding the command and its absolute working directory. `{action: "edit", path, strings, flags}` names the field holding the absolute path, the required string fields and the optional boolean fields. A request that does not match its rule exactly, or names a tool without a rule, is classified `other`, which is never eligible for remembered rules or automatic allowance. |
 | `usageSource` | string | The `source` label on usage events. Default `acp`. |
@@ -41,8 +42,8 @@ The settings are one JSON object with camelCase members. Unknown members are ign
 | `acceptedKind` | The account kind managed sessions may use. |
 | `acceptedPlans` | Regular expression that must match the whole plan. |
 | `mismatchKinds` | Kinds that report `login-mismatch` instead of `sign-in-needed`. |
-| `login` | Text reported as `login` in a ready check result. |
-| `signInDetail`, `mismatchDetail` | Optional owner-facing texts for `sign-in-needed` and `login-mismatch`. |
+| `login` | Text of 1-256 characters reported as `login` in a ready check result. |
+| `signInDetail`, `mismatchDetail` | Optional owner-facing texts of 1-512 characters for `sign-in-needed` and `login-mismatch`. |
 
 ### Child environment
 
@@ -89,6 +90,8 @@ Settings for an agent called `example-agent`, installed with a separate launcher
 
 The smallest working settings are a launch command alone, for example `{"command": ["example-agent", "--acp"]}`.
 
+The built-in provider manifests under `providers/` carry their settings in `connector.settings`. The Claude Code manifest holds every setting that does not name an installed file, including the account check, the mode guard and the session options that turn off user hooks, setting sources and other MCP configuration. Members that name installed files (`requires`, `toolVersion` and the `CLAUDE_CODE_EXECUTABLE` variable) are not in the manifest yet. The tests add them for the scripted adapter.
+
 ## Running
 
 The core starts the connector as `python -m macp_connector_acp`. Standard input and output carry the process protocol, one JSON-RPC 2.0 message per line of at most 4 MiB, and nothing else. Standard error is a diagnostic log that never contains the program token or the agent-operations credential. `TMPDIR` is the connector's scratch folder: it keeps a private `macp-acp-sessions` folder there with one subfolder per session.
@@ -107,7 +110,7 @@ The connector answers these methods:
 
 The agent reports its modes in the `modes` object of its `session/new` and `session/load` replies: `availableModes` lists them and `currentModeId` names the current one. The connector keeps up to 64 entries whose `id` and `name` are strings of 1-128 characters, with a `description` of 1-1024 characters when one is given; it skips other entries. An agent that sends no `modes` object has no modes and no current mode. The connector then follows `current_mode_update` notifications and `config_option_update` notifications for the `mode` option.
 
-`capability/modes/list` `{sessionId}` answers `{modes: [{id, name, description?}], current}`, where `current` is null when the agent has not named a mode. `capability/modes/set` `{sessionId, modeId}` sends ACP `session/set_mode` for the session and answers `{current}` once the agent accepts. A mode that is not listed gets `unsupported` and sends no ACP request. An error reply from the agent also gives `unsupported`. A session without an open agent connection gets `native-missing`.
+`capability/modes/list` `{sessionId}` answers `{modes: [{id, name, description?}], current}`, where `current` is null when the agent has not named a mode. `capability/modes/set` `{sessionId, modeId}` sends ACP `session/set_mode` for the session and answers `{current}` once the agent accepts. A mode that is not listed, or not in `selectableModes` when that is set, gets `unsupported` and sends no ACP request. An error reply from the agent also gives `unsupported`. A session without an open agent connection gets `native-missing`.
 
 With `initialMode` set, any mode change the owner did not request ends the connection, and the turn in progress fails with `stream-invalid`. A successful `capability/modes/set` makes the new mode the one later updates must keep. Each new agent connection, for example after `session/recover` or a reconnect before a delivery, starts again from `initialMode`. Without `initialMode`, changes the agent makes by itself are accepted and reported as the current mode.
 

@@ -33,6 +33,7 @@ _SETUP_TIMEOUT = 30
 _CANCEL_TIMEOUT = 15
 _MAX_PERMISSIONS = 64
 _MAX_NATIVE_ID = 512
+_MAX_DETAIL = 512
 _MAX_MODES = 64
 _MAX_MODE_TEXT = 128
 _MAX_MODE_DESCRIPTION = 1024
@@ -319,7 +320,10 @@ class _Connection:
 
     async def set_mode(self, mode_id: str) -> str:
         async with self.mode_lock:
-            if mode_id not in {mode.id for mode in self.modes}:
+            selectable = self.settings.selectable_modes
+            if mode_id not in {mode.id for mode in self.modes} or (
+                selectable is not None and mode_id not in selectable
+            ):
                 raise self.fail("unsupported")
             if self.rpc.dead or self.closing:
                 raise self.fail("stream-invalid")
@@ -552,12 +556,12 @@ class AcpDriver:
         return tuple(names)
 
     def _native_id(self, value: str) -> bool:
+        if not 1 <= len(value) <= _MAX_NATIVE_ID:
+            return False
         pattern = self.settings.native_id_pattern
         if pattern is not None:
             return pattern.fullmatch(value) is not None
-        return 1 <= len(value) <= _MAX_NATIVE_ID and not any(
-            ord(char) < 32 or 127 <= ord(char) < 160 for char in value
-        )
+        return not any(ord(char) < 32 or 127 <= ord(char) < 160 for char in value)
 
     async def _version(self) -> str | None:
         probe = self.settings.tool_version
@@ -695,7 +699,9 @@ class AcpDriver:
         label, auth = self.settings.label, self.settings.auth
         detail = self._details.get(reason) if reason else None
         if missing:
-            detail = f"Missing or unusable {label} launch components ({', '.join(missing)})."
+            listed = f"Missing or unusable {label} launch components ({', '.join(missing)})."
+            # The schema caps detail at 512 characters; missing still names every component.
+            detail = listed if len(listed) <= _MAX_DETAIL else self._details["not-installed"]
         return {
             "state": "blocked" if reason else "ready",
             "tool_version": version,

@@ -14,10 +14,92 @@
   "connector": {
     "id": "acp",
     "settings": {
-      "launch": {
-        "command": "claude-agent-acp",
-        "args": []
-      }
+      "command": [
+        "claude-agent-acp"
+      ],
+      "environment": {
+        "CLAUDE_CODE_TMPDIR": "{scratch}",
+        "CLAUDE_AGENT_ACP_PROTOCOL": "v1"
+      },
+      "agentVersion": "0.109.0",
+      "clientCapabilities": {
+        "auth": {
+          "status": {}
+        }
+      },
+      "auth": {
+        "method": "auth/status",
+        "statusUpdate": "auth/status_update",
+        "kindUpdate": "_auth/status_update",
+        "metaKey": "claudeCode",
+        "acceptedKind": "account",
+        "acceptedPlans": "(?i)(?:claude[ _-])?(?:pro|max|ultra|team|enterprise)",
+        "mismatchKinds": [
+          "gateway",
+          "api_key",
+          "external"
+        ],
+        "login": "Claude subscription",
+        "signInDetail": "Sign in to a paid Claude subscription in Claude Code.",
+        "mismatchDetail": "Claude Code reported a credential other than a paid Claude subscription."
+      },
+      "toolMeta": {
+        "key": "claudeCode",
+        "serverSource": "dynamic"
+      },
+      "sessionMeta": {
+        "claudeCode": {
+          "options": {
+            "settingSources": [],
+            "strictMcpConfig": true,
+            "settings": {
+              "disableAllHooks": true
+            },
+            "persistSession": true,
+            "allowDangerouslySkipPermissions": false,
+            "mcpServersDelivery": "initialize",
+            "settingsDelivery": "initialize",
+            "promptSuggestions": false
+          }
+        }
+      },
+      "configOptions": [
+        {
+          "configId": "mode",
+          "value": "default"
+        }
+      ],
+      "initialMode": "default",
+      "nativeIdPattern": "(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",
+      "serviceTool": "mcp__macp__start_guide",
+      "actions": {
+        "Bash": {
+          "action": "command",
+          "command": "command",
+          "cwd": "cwd"
+        },
+        "Write": {
+          "action": "edit",
+          "path": "file_path",
+          "strings": [
+            "content"
+          ]
+        },
+        "Edit": {
+          "action": "edit",
+          "path": "file_path",
+          "strings": [
+            "old_string",
+            "new_string"
+          ],
+          "flags": [
+            "replace_all"
+          ]
+        }
+      },
+      "usageSource": "claude-agent-acp",
+      "label": "Claude ACP",
+      "tool": "Claude Code"
     }
   },
   "requires": {

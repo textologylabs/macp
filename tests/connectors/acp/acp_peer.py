@@ -44,6 +44,18 @@ class ConformanceAcpHost(FakeHost):
         self.process = self._connector()
 
     @property
+    def launches(self):
+        """The command line of every ACP child the connector started for this case."""
+        log = self.root / "acp-child-launches.jsonl"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return [tuple(json.loads(line)) for line in lines]
+
+    @launches.setter
+    def launches(self, value):
+        # FakeHost starts with an empty list. The children record the real launches.
+        assert value == []
+
+    @property
     def auth(self):
         return json.loads((self.root / ".acp-fake.json").read_text())["auth"]
 

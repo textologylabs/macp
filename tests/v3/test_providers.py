@@ -54,8 +54,8 @@ def test_builtin_providers_are_acp_manifests_only():
         assert manifest["id"] == provider_id
         assert "command" not in manifest
         assert manifest["connector"]["id"] == "acp"
-        launch = manifest["connector"]["settings"]["launch"]
-        assert launch["command"] and isinstance(launch["args"], list)
+        command = manifest["connector"]["settings"]["command"]
+        assert command and all(isinstance(item, str) and item for item in command)
     labels = {provider_id: registry.label(_fixture(provider_id)) for provider_id in _BUILTIN}
     assert labels == {
         "macp.claude-code": "claude-code",
@@ -246,7 +246,7 @@ def test_corrupt_missing_or_duplicate_candidates_leave_other_providers_visible(t
 def test_unrecognised_extensions_do_not_control_launch_or_projection(tmp_path):
     manifest = _fixture()
     manifest["executable"] = "/usr/bin/true"
-    manifest["connector"]["settings"]["launch"] = {"command": "/usr/bin/true"}
+    manifest["connector"]["settings"]["command"] = ["/usr/bin/true"]
     package = _package(tmp_path, "provider", manifest)
     actual = discover((package,), tool_dirs=())[0]
     assert "executable" not in actual
