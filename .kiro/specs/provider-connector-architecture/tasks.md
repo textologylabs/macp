@@ -2,7 +2,7 @@
 
 Work on `main` (owner decision, 6 December 2026: no integration branch). After every task run the gates: `uv run --extra dev pytest -q`, `uv run --extra dev ruff check .`, `uv run --extra dev ruff format --check .` and `npm run test:contracts`. Each task's ClickUp card moves to `in progress` when started and `complete` when merged.
 
-- [ ] 0. Restore the formatting gate
+- [x] 0. Restore the formatting gate
   - Run `ruff format` on the 40 files the merged connectors work left unformatted; no other change.
   - _Requirements: none (housekeeping so every later gate starts green)_
 
