@@ -182,6 +182,7 @@ def test_failed_open_reaps_child_and_revokes_binding(monkeypatch, failure):
                     conversation="direct",
                     name="Opening peer",
                     folder=root,
+                    connector="macp.claude-code",
                     authorize=authorize,
                 )
 

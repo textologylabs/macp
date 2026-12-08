@@ -341,6 +341,7 @@ class Harness:
                 conversation="direct",
                 name="ACP live worker",
                 folder=self.project,
+                connector="macp.claude-code",
                 driver_version=_ADAPTER_VERSION,
                 declared_capabilities={"guide.plan": True},
             )

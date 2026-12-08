@@ -335,7 +335,7 @@ def test_volunteer_race_and_wake_budget_are_independent(workspace):
             == 201
         )
         status, untagged = send(
-            human, workspace, "optional", version=2, text="The string @agent-claude is literal."
+            human, workspace, "optional", version=2, text="The string @agent-one is literal."
         )
         assert status == 201
         with ThreadPoolExecutor(max_workers=2) as pool:

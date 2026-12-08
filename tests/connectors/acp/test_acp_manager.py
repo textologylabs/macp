@@ -85,6 +85,7 @@ def _open(service, workspace, project, *, guide_enabled=True):
             conversation="direct",
             name="Test worker",
             folder=project,
+            connector="macp.claude-code",
             driver_version="0.109.0-fixture",
             declared_capabilities={"guide.plan": guide_enabled},
         )

@@ -271,6 +271,7 @@ class ManagedCase:
             conversation=conversation,
             name=name,
             folder=self.folder,
+            connector="example-agent",
             permissions=permissions,
             driver_version=self.peer.driver_version,
             declared_capabilities=self.peer.declares,

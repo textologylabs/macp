@@ -12,7 +12,6 @@ Object = dict[str, Any]
 PROTECTED = frozenset(
     {
         ".git",
-        ".claude",
         ".mcp.json",
         ".bashrc",
         ".bash_profile",
@@ -74,7 +73,10 @@ def _safe_edit_target(root: Path, lexical: Path) -> bool:
             continue
 
         candidate = current / part
-        if _protected(candidate.relative_to(root)):
+        inside = candidate.relative_to(root)
+        # Inside the project every dot path is protected: agent tools keep their project
+        # settings, hooks and rules in dot folders the core cannot name.
+        if _protected(inside) or any(name.startswith(".") for name in inside.parts):
             return False
         try:
             status = candidate.lstat()

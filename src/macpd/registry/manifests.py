@@ -150,22 +150,11 @@ def trusted_tool_dirs() -> tuple[Path, ...]:
     )
 
 
-def _native_install(binary: str, target: Path, home: Path | None) -> bool:
-    if home is None:
+def _versioned_install(target: Path, home: Path | None) -> bool:
+    """A native installer's link: a file under home with a version folder or name on its path."""
+    if home is None or not target.is_relative_to(home):
         return False
-    if binary == "claude":
-        return (
-            target.parent == home / ".local/share/claude/versions"
-            and _VERSION.fullmatch(target.name) is not None
-        )
-    if binary == "codex":
-        release = target.parent.parent
-        return (
-            target == release / "bin/codex"
-            and release.parent == home / ".codex/packages/standalone/releases"
-            and _VERSION.fullmatch(release.name) is not None
-        )
-    return False
+    return any(_VERSION.fullmatch(part) for part in target.relative_to(home).parts)
 
 
 def _executable(binary: str, tool_dirs: tuple[Path, ...], home: Path | None) -> Path | None:
@@ -173,7 +162,7 @@ def _executable(binary: str, tool_dirs: tuple[Path, ...], home: Path | None) -> 
         try:
             root = directory.resolve(strict=True)
             target = (root / binary).resolve(strict=True)
-            registered = target == root / binary or _native_install(binary, target, home)
+            registered = target == root / binary or _versioned_install(target, home)
             if registered and target.is_file() and os.access(target, os.X_OK):
                 return target
         except (OSError, RuntimeError):

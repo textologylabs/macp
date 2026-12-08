@@ -157,7 +157,7 @@ class SessionManager:
         permissions: PermissionPreset = "ask",
         model: str | None = None,
         brief: str | None = None,
-        connector: str = "macp.claude-code",
+        connector: str,
         adapter: str = "start",
         driver_version: str | None = None,
         declared_capabilities: Object | None = None,

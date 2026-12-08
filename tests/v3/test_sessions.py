@@ -365,6 +365,7 @@ async def test_personal_profile_is_refused_before_any_native_open(managed):
             conversation=session["conversation"],
             name="personal",
             folder=managed.folder,
+            connector="macp.claude-code",
             profile="personal",
         )
     assert error.value.code == "unsupported"

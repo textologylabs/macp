@@ -79,6 +79,7 @@ def supervise(root, scenario):
                 conversation="direct",
                 name="Crash peer",
                 folder=root,
+                connector="macp.claude-code",
             )
         )
         with store.condition:

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
-import stat
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from pathlib import Path
@@ -54,7 +52,6 @@ _START_FIELDS = (
     "model",
     "brief",
 )
-_CONFIG_LIMIT = 64 * 1024
 
 
 def _actor(manager: SessionManager, principal: Principal) -> Principal:
@@ -83,22 +80,6 @@ def _view(manager: SessionManager, actor: Principal, session_id: str) -> Object:
         return views.session(manager.store, actor, session_id)
 
 
-def _local_settings(path: Path) -> Object:
-    """Read only a small regular settings file, never a FIFO or symlink target."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "rb") as handle:
-            if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raw = handle.read(_CONFIG_LIMIT + 1)
-                if len(raw) <= _CONFIG_LIMIT:
-                    value = json.loads(raw)
-                    if isinstance(value, dict):
-                        return value
-    except (OSError, ValueError, RecursionError):
-        pass
-    return {}
-
-
 def _dry_run(folder: Path | None, permissions: str) -> Object:
     warnings = []
     if folder is None:
@@ -109,32 +90,13 @@ def _dry_run(folder: Path | None, permissions: str) -> Object:
         else "The Allow edits preset is selected. Routed actions still require a matching rule or a decision."
     )
     warnings.append({"code": "permission-preset", "text": preset})
-    if folder is not None:
-        settings = [
-            _local_settings(folder / ".claude" / name)
-            for name in ("settings.json", "settings.local.json")
-        ]
-        if any(value.get("hooks") for value in settings):
-            warnings.append(
-                {
-                    "code": "project-hooks",
-                    "text": "The project provides Claude Code hooks.",
-                }
-            )
-        if (folder / ".mcp.json").exists() or any(value.get("mcpServers") for value in settings):
-            warnings.append(
-                {
-                    "code": "project-mcp",
-                    "text": "The project provides MCP server configuration.",
-                }
-            )
-        if any(value.get("permissions") for value in settings):
-            warnings.append(
-                {
-                    "code": "project-permissions",
-                    "text": "The project provides Claude permission rules.",
-                }
-            )
+    if folder is not None and (folder / ".mcp.json").exists():
+        warnings.append(
+            {
+                "code": "project-mcp",
+                "text": "The project provides MCP server configuration.",
+            }
+        )
     return {"warnings": warnings}
 
 

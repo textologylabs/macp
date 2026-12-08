@@ -37,8 +37,8 @@ class EndpointSeed:
 class WorkspaceSeed:
     human: EndpointSeed = EndpointSeed("human", "human-desktop", "owner")
     agents: tuple[EndpointSeed, ...] = (
-        EndpointSeed("agent-claude", "claude-adapter", "member", addressed_only=True),
-        EndpointSeed("agent-kiro", "kiro-adapter", "member", addressed_only=True),
+        EndpointSeed("agent-one", "agent-one-adapter", "member", addressed_only=True),
+        EndpointSeed("agent-two", "agent-two-adapter", "member", addressed_only=True),
     )
     room_id: str = "sample-room"
     topic_id: str = "general"

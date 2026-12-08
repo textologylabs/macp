@@ -61,6 +61,7 @@ async def test_unsupported_profile_refused_before_driver_check(managed, monkeypa
             conversation=session["conversation"],
             name="personal",
             folder=managed.folder,
+            connector="macp.claude-code",
             profile="personal",
         )
     assert caught.value.code == "unsupported"

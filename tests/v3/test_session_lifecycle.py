@@ -167,6 +167,7 @@ def test_hung_quiet_driver_close_preserves_active_app_quit(monkeypatch, managed_
                     conversation=name,
                     name=name,
                     folder=workspace.path,
+                    connector="macp.claude-code",
                 )
             with manager.store.condition:
                 manager.store.post(
@@ -233,6 +234,7 @@ def test_stop_bounds_partial_open_cleanup(monkeypatch, managed_service_home):
                 conversation="direct",
                 name="Partial open",
                 folder=workspace.path,
+                connector="macp.claude-code",
             )
 
         with ThreadPoolExecutor() as executor:

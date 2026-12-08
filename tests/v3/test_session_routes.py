@@ -186,12 +186,7 @@ def test_managed_start_gating_dry_run_and_private_scope(workspace, setup):
                 },
             )
             labels = {item["code"] for item in warnings["warnings"]}
-            assert labels == {
-                "permission-preset",
-                "project-hooks",
-                "project-mcp",
-                "project-permissions",
-            }
+            assert labels == {"permission-preset", "project-mcp"}
             assert "private-" not in json.dumps(warnings)
             missing = dict(request, folder=str(settings.parent / "missing"), dryRun=True)
             status, warnings = client.call("POST", _START, missing)

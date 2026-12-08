@@ -399,6 +399,32 @@ def test_edit_rules_reject_unknown_multipath_protected_and_aliased_targets(ledge
     assert rule(shared) is None
 
 
+def test_edit_rules_protect_dot_paths_inside_the_project_only(tmp_path):
+    def rule(folder, path):
+        detail = {"path": str(path)}
+        return classify(str(folder), "Write", "edit", detail, {"file_path": str(path)})[1]
+
+    nested = tmp_path / ".worktrees" / ".cache" / "project"
+    nested.mkdir(parents=True)
+    for folder in (tmp_path, nested):
+        for name in (".kiro/steering/x.md", ".github/workflows/ci.yml", "src/.env"):
+            assert rule(folder, folder / name) is None
+        assert rule(folder, folder / "src" / "main.py") == {
+            "kind": "edit",
+            "folder": str(folder.resolve()),
+        }
+    # A relative link's ".." is a step up the walk, not a dot path, and cannot leave the project.
+    (nested / "docs").mkdir()
+    (nested / "docs" / "up").symlink_to("../src", target_is_directory=True)
+    assert rule(nested, nested / "docs" / "up" / "main.py") is not None
+    (nested / "out").symlink_to("../elsewhere", target_is_directory=True)
+    assert rule(nested, nested / "out" / "main.py") is None
+    # The project folder's own path is checked against the explicit list only.
+    inside_git = tmp_path / ".git" / "project"
+    inside_git.mkdir(parents=True)
+    assert rule(inside_git, inside_git / "main.py") is None
+
+
 def test_usage_retains_source_scope_and_nullable_counters(ledger_case):
     ledger, _, _ = ledger_case
     delivery = _accepted(ledger_case, _session(ledger_case))

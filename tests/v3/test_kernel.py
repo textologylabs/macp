@@ -980,7 +980,7 @@ def test_invalid_wire_offers_and_payloads_do_not_mutate_workspace(workspace):
             {**post(workspace), "destination": {}},
             {**post(workspace), "destination": "sample-room"},
             {**post(workspace), "replyTo": "bad spaces"},
-            {**post(workspace), "mentions": "agent-claude"},
+            {**post(workspace), "mentions": "agent-one"},
             {**post(workspace), "mentions": [workspace.agents[0].endpoint_id] * 2},
             {**post(workspace), "expectedVersion": 0.25},
             {**post(workspace), "expectedVersion": 9_007_199_254_740_992},
