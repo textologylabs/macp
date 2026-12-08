@@ -48,10 +48,10 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [x] 6.2 Test with the fake connector acting as a provider with Wake.
   - _Requirements: 8.1–8.3_
 
-- [ ] 7. Remove agent knowledge from the core (plan R6)
-  - [ ] 7.1 Move or delete `adapters/native_sessions.py`, `adapters/kiro_host.py` and `adapters/connected_host.py`; audit the top-level `adapters/` and `sdk/adapters/` folders.
-  - [ ] 7.2 Remove agent names from `api/session_routes.py`, `store/workspace.py`, `ledger/permissions.py` and anything else the test finds.
-  - [ ] 7.3 Add the neutrality test: no core import of provider or connector packages, no agent tool names in the core.
+- [x] 7. Remove agent knowledge from the core (plan R6)
+  - [x] 7.1 Move or delete `adapters/native_sessions.py`, `adapters/kiro_host.py` and `adapters/connected_host.py`; audit the top-level `adapters/` and `sdk/adapters/` folders.
+  - [x] 7.2 Remove agent names from `api/session_routes.py`, `store/workspace.py`, `ledger/permissions.py` and anything else the test finds.
+  - [x] 7.3 Add the neutrality test: no core import of provider or connector packages, no agent tool names in the core.
   - _Requirements: 1.1–1.3, 12.1_
 
 - [ ] 8. Live acceptance (plan R7)
