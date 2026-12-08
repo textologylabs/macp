@@ -240,6 +240,9 @@ class FakeConnector:
         self.recoveries.append(session_id)
         if self.control is not None:
             (self.control / f"recovered-{session_id}").write_text(native_id)
+        answer = self.config.get("recoverAnswer")
+        if isinstance(answer, dict):
+            return dict(answer)
         return {"nativeId": native_id, "state": "ready"}
 
     def session_close(self, params: dict[str, object]) -> dict[str, object]:
@@ -273,7 +276,7 @@ class FakeConnector:
         return {}
 
     def fake_configure(self, params: dict[str, object]) -> dict[str, object]:
-        for key in ("deliverError", "recoverError", "ignoreStop", "hang"):
+        for key in ("deliverError", "recoverError", "recoverAnswer", "ignoreStop", "hang"):
             if key in params:
                 self.config[key] = params[key]
         return {}

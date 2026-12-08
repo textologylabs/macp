@@ -408,6 +408,8 @@ async def _remove(
             session = manager._session(row) if row["native_id"] is not None else None
             driver = manager._driver(_spec(row)) if session is not None else None
     try:
+        # A restart in flight would bind a program to the session after its reap.
+        await manager._end_restart(session_id)
         # Invalidate the native channel before releasing the durable turn slot.
         await manager._close_native(session_id, driver, session)
         async with manager._lock:

@@ -31,6 +31,7 @@ class ConformanceConnectorHost(FakeHost):
     """A FakeHost whose launches go through a real ManagedHost and process host."""
 
     limits = None
+    scope = "provider"
 
     def __init__(self, root, clock):
         super().__init__(root, clock)
@@ -43,7 +44,9 @@ class ConformanceConnectorHost(FakeHost):
             self.root / "scratch", self.agent_ops_server, self.credentials.revoke
         )
         self.processes = ProcessHost(
-            self, fake_setup(self.control, limits=self.limits), release=self.release
+            self,
+            fake_setup(self.control, scope=self.scope, limits=self.limits),
+            release=self.release,
         )
         self.sessions = ConnectorSessions(self.processes, self)
 

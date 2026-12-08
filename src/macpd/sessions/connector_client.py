@@ -539,6 +539,12 @@ class SessionClient:
         except BaseException:
             self._sessions.drop(session_id)
             raise
+        # The manager keeps only a ready answer, and a new native session only before
+        # any completed turn. Anything else leaves the connector side closed and reaped.
+        if recovered["state"] != "ready" or (
+            recovered["native_id"] != session["native_id"] and session["has_completed_turn"]
+        ):
+            await self._sessions.reap_session(session_id)
         return recovered
 
     async def close(self, session: Session, *, forget: bool = False) -> None:

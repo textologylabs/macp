@@ -22,5 +22,5 @@ Arguments never carry tokens.
 
 - `initialize`, `shutdown` (answers, then exits 0), and `provider/connector` when `provider` is among the interfaces.
 - Every `session/*` verb when `session` is among the interfaces. `session/check` answers the JSON in `<control>/check.json` if it exists, where `<control>` is `connector.settings.control` from `initialize`. `session/recover` writes `<control>/recovered-<session id>`.
-- Test controls: `fake/emit` (send one `session/event` before its answer), `fake/configure` (`deliverError`, `recoverError`, `ignoreStop`, `hang`), `fake/misbehave` (`crash`, `garbage`, `oversize`, `stderr`) and `fake/state` (recorded calls plus `argv`, `environ`, `cwd` and `pid`).
+- Test controls: `fake/emit` (send one `session/event` before its answer), `fake/configure` (`deliverError`, `recoverError`, `recoverAnswer`, `ignoreStop`, `hang`), `fake/misbehave` (`crash`, `garbage`, `oversize`, `stderr`) and `fake/state` (recorded calls plus `argv`, `environ`, `cwd` and `pid`).
 - Anything else answers `-32601`.

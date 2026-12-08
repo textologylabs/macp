@@ -468,3 +468,41 @@ async def test_deliver_after_idle_stop_recovers_first(tmp_path):
         await run.emit(session, "dlv-1", "accepted")
         assert [event["kind"] for event in sink.events] == ["accepted"]
         assert run.lost == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "completed", "kept"),
+    [
+        ({"state": "closed"}, False, False),
+        ({"state": "away"}, False, False),
+        ({"nativeId": "fake-other", "state": "ready"}, True, False),
+        ({"nativeId": "fake-other", "state": "ready"}, False, True),
+    ],
+    ids=["closed", "away", "new-native-after-a-turn", "new-native-before-a-turn"],
+)
+@pytest.mark.parametrize("scope", ["provider", "session"])
+@asynchronous
+async def test_recover_keeps_only_an_answer_the_manager_accepts(
+    tmp_path, scope, answer, completed, kept
+):
+    async with _running(tmp_path, scope=scope) as run:
+        client, session = await run.open()
+        session_id = session["spec"]["id"]
+        session["has_completed_turn"] = completed
+        program = run.program(session)
+        answer = {"nativeId": session["native_id"], **answer}
+        await program.request("fake/configure", {"recoverAnswer": answer})
+        recovered = await client.recover(session, [], Sink())
+        assert recovered == {"native_id": answer["nativeId"], "state": answer["state"]}
+        assert (run.processes.bound(session_id) is program) is kept
+        assert (session_id in run.sessions._sessions) is kept
+        assert (session_id in run.host.credentials._by_session) is kept
+        if kept:
+            assert run.processes.wire_session(session_id)["nativeId"] == "fake-other"
+        elif scope == "session":
+            assert not program.available
+            assert program.key not in run.processes.programs
+        else:
+            state = await program.request("fake/state", {})
+            assert state["closed"] == [{"sessionId": session_id, "forget": False}]
+        assert run.lost == []

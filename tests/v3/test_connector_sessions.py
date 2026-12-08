@@ -11,6 +11,7 @@ from conformance.connector_peer import ConformanceConnectorHost, ConnectorFakePe
 from conformance.connectors import fake_program
 from conformance.peers import managed_case
 
+from macpd.api import session_routes
 from macpd.process import ProcessLimits, ProgramError
 from macpd.sessions.manager import RESTART_BACKOFF
 
@@ -31,6 +32,21 @@ class SlowStartHost(ConformanceConnectorHost):
 
 class SlowStartPeer(ConnectorFakePeer):
     host_type = SlowStartHost
+
+
+class SessionScopeHost(QuickHost):
+    """One program per session, whose launches can be held back."""
+
+    scope = "session"
+    launch_delay = 0.0
+
+    async def launch(self, session_id, executable, args, *, cwd, env):
+        await asyncio.sleep(self.launch_delay)
+        return await super().launch(session_id, executable, args, cwd=cwd, env=env)
+
+
+class SessionScopePeer(ConnectorFakePeer):
+    host_type = SessionScopeHost
 
 
 def asynchronous(test):
@@ -226,5 +242,40 @@ async def test_a_hanging_restart_does_not_hold_up_the_tick(tmp_path):
             await case.manager.pulse()
             assert case.manager._restarts == {}
             assert len(_launches(case)) == 2
+        finally:
+            await case.peer.close()
+
+
+@asynchronous
+async def test_removing_a_session_mid_restart_leaves_no_program_or_credential(tmp_path):
+    with managed_case(tmp_path, SessionScopePeer) as case:
+        try:
+            session = await case.open()
+            session_id = session["id"]
+            await _crash(case, session)
+            message = case.ask(session)
+            await case.manager.pump()
+            assert case.delivery(message)["held_reason"] == "blocked"
+
+            case.host.launch_delay = 0.3
+            await case.manager.pulse()
+            restart = case.manager._restarts[session_id]
+            await asyncio.sleep(0.05)
+            assert not restart.done()
+
+            await session_routes.action(
+                case.manager, lambda: case.owner, session_id, {"action": "remove"}
+            )
+            assert restart.done()
+            assert case.manager._restarts == {}
+            await asyncio.sleep(0.4)
+            await case.manager.pulse()
+            assert case.session(session)["state"] == "stopped"
+            assert case.delivery(message)["state"] == "cancelled"
+            assert case.host.processes.bound(session_id) is None
+            assert f"session:{session_id}" not in case.host.processes.programs
+            assert session_id not in case.host.credentials._by_session
+            assert case.manager._lost == set()
+            assert [launch[0] for launch in case.host.launches] == [f"session:{session_id}"]
         finally:
             await case.peer.close()

@@ -1031,10 +1031,7 @@ class SessionManager:
         """
         now = self._now()
         for session_id in sorted(self._lost):
-            if session_id in self._restarts:
-                continue
-            retry = self._restart_after.get(session_id)
-            if retry is not None and now < retry:
+            if session_id in self._restarts or session_id in self._reaping:
                 continue
             with self.store.condition:
                 row = self.store.row("SELECT * FROM sessions WHERE id = ?", session_id)
@@ -1047,7 +1044,8 @@ class SessionManager:
                 self._lost.discard(session_id)
                 self._restart_after.pop(session_id, None)
                 continue
-            if needed is None:
+            retry = self._restart_after.get(session_id)
+            if needed is None or (retry is not None and now < retry):
                 continue
             task = asyncio.create_task(self._restart(row))
             self._restarts[session_id] = task
@@ -1066,6 +1064,17 @@ class SessionManager:
         if state != "blocked":
             self._lost.discard(session_id)
             self._restart_after.pop(session_id, None)
+
+    async def _end_restart(self, session_id: str) -> None:
+        """Cancel a session's restart and wait until it has let go of the program.
+
+        The caller holds the session in `_reaping`, so no new restart starts, and
+        its reap afterwards releases whatever the cancelled restart had set up.
+        """
+        task = self._restarts.get(session_id)
+        if task is not None:
+            task.cancel()
+            await asyncio.wait({task})
 
     def _restart_done(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
