@@ -13,7 +13,7 @@ from test_kernel import Client, error
 from test_kernel import workspace as workspace
 
 from macpd.api import IncompatibleStoreError, bootstrap_workspace, session_routes, start_service
-from macpd.identity import JOIN_TTL
+from macpd.identity import EVIDENCE_LIMIT, JOIN_TTL
 from macpd.store.wire import WireError
 from macpd.store.workspace import connect
 
@@ -24,10 +24,17 @@ class FakeProvider:
     label: str = "example-tool"
     verified: bool = True
     calls: list = field(default_factory=list)
+    evidence: object = None
+    meanwhile: object = None
 
     def attest(self, request):
         self.calls.append(request)
-        return {"verified": self.verified, "evidence": {"session": request["endpoint"]["hostRef"]}}
+        if self.meanwhile is not None:
+            self.meanwhile()
+        evidence = self.evidence
+        if evidence is None:
+            evidence = {"session": request["endpoint"]["hostRef"]}
+        return {"verified": self.verified, "evidence": evidence}
 
 
 def _wire(code, call, *args, **kwargs):
@@ -69,7 +76,7 @@ def test_open_registration_gives_a_guest_address_token_and_code(workspace):
         assert first.endpoint_id != second.endpoint_id
         assert first.token != second.token and "token" not in repr(first)
         assert first.trust == second.trust == "guest"
-        assert first.fork_of is None and first.join is not None
+        assert first.join is not None
         assert len(first.join.code) == 6 and first.join.code.isdigit()
 
         listed = service.join_requests(owner)["requests"]
@@ -119,14 +126,15 @@ def test_reregistration_by_token_and_fork_recording(workspace):
             original.token,
             original.consumer_id,
         )
-        assert again.join == original.join and again.fork_of is None
+        assert again.join == original.join
 
         # Without the old token the caller gets a new address, recorded as a possible fork.
         for token in (None, "wrong", workspace.human.token):
             fork = service.register_endpoint("tool", "Chat", host_ref="host-1", token=token)
-            assert fork.endpoint_id != original.endpoint_id
-            assert fork.fork_of == original.endpoint_id and fork.trust == "guest"
-        assert service.describe_endpoint(fork.endpoint_id)["forkOf"] == original.endpoint_id
+            assert fork.endpoint_id != original.endpoint_id and fork.trust == "guest"
+            # The registrant is not told the address it may be a fork of. The owner is.
+            assert not hasattr(fork, "fork_of")
+            assert service.describe_endpoint(fork.endpoint_id)["forkOf"] == original.endpoint_id
         requests = {
             entry["endpointId"]: entry for entry in service.join_requests(owner)["requests"]
         }
@@ -185,7 +193,41 @@ def test_owner_accepts_matching_code_and_may_replace_a_fork(workspace):
         assert service.join_requests(owner) == {"requests": []}
         # The retired endpoint is no longer live, so its host reference is free again.
         fresh = service.register_endpoint("tool", "Chat", host_ref="host-1")
-        assert fresh.fork_of == fork.endpoint_id
+        assert service.describe_endpoint(fresh.endpoint_id)["forkOf"] == fork.endpoint_id
+
+
+def test_replace_retires_the_parent_without_handing_over_its_rooms(workspace):
+    with start_service(workspace) as service:
+        owner = workspace.human.token
+        original = service.register_endpoint("tool", "Chat", host_ref="host-1")
+        service.accept_join(owner, original.join.request_id, original.join.code)
+        room = f"/v3/rooms/{workspace.room_id}"
+        with closing(Client(service.socket_path, owner)) as as_owner:
+            as_owner.negotiate()
+            snapshot = as_owner.call("GET", room)[1]
+            status, invited = as_owner.call(
+                "POST",
+                room + "/actions",
+                dict(
+                    action="invite",
+                    idempotencyKey="invite-original",
+                    expectedVersion=snapshot["revision"],
+                    endpointId=original.endpoint_id,
+                    brief="",
+                ),
+            )
+            assert status == 200, invited
+            fork = service.register_endpoint("tool", "Chat", host_ref="host-1")
+            service.accept_join(owner, fork.join.request_id, fork.join.code, replace=True)
+            members = {
+                item["endpointId"]
+                for item in as_owner.call("GET", room + "/coordination")[1]["members"]
+            }
+        # The fork inherits nothing. The retired endpoint stays listed, as after a revoke,
+        # until the owner removes it from the room.
+        assert original.endpoint_id in members and fork.endpoint_id not in members
+        assert service.describe_endpoint(original.endpoint_id)["presence"] == "closed"
+        _wire("unauthorized", service._store.authenticate, original.token)
 
 
 def test_join_codes_expire_and_reregistration_issues_a_new_one(workspace):
@@ -209,6 +251,28 @@ def test_join_codes_expire_and_reregistration_issues_a_new_one(workspace):
             "SELECT state, code FROM join_requests WHERE id = ?", guest.join.request_id
         )
         assert tuple(state) == ("expired", None)
+
+
+def test_guest_without_host_ref_renews_by_token_after_expiry(workspace):
+    with start_service(workspace) as service:
+        owner = workspace.human.token
+        advance = _clock(service)
+        guest = service.register_endpoint("tool", "Chat")
+        advance(JOIN_TTL)
+        assert service.join_requests(owner) == {"requests": []}
+        renewed = service.register_endpoint("tool", "Chat", token=guest.token)
+        assert (renewed.endpoint_id, renewed.consumer_id) == (guest.endpoint_id, guest.consumer_id)
+        assert renewed.join.request_id != guest.join.request_id
+        accepted = service.accept_join(owner, renewed.join.request_id, renewed.join.code)
+        assert accepted["trust"] == "member"
+        # The token of an endpoint that did not register never renews it.
+        for token in (owner, workspace.agents[0].token, "wrong"):
+            other = service.register_endpoint("tool", "Chat", token=token)
+            assert other.endpoint_id not in {
+                guest.endpoint_id,
+                workspace.human.endpoint_id,
+                workspace.agents[0].endpoint_id,
+            }
 
 
 def test_provider_attestation_verifies_and_is_recorded(workspace):
@@ -254,6 +318,47 @@ def test_provider_attestation_verifies_and_is_recorded(workspace):
         with pytest.raises(WireError):
             service.attest_endpoint(refused.endpoint_id, FakeProvider("owner"))
         assert service.describe_endpoint(refused.endpoint_id)["trust"] == "guest"
+
+
+def test_attestation_waits_for_the_fork_prompt(workspace):
+    with start_service(workspace) as service:
+        owner = workspace.human.token
+        original = service.register_endpoint("tool", "Chat", host_ref="host-1")
+        fork = service.register_endpoint("tool", "Chat", host_ref="host-1")
+        provider = FakeProvider()
+        assert not service.attest_endpoint(fork.endpoint_id, provider) and provider.calls == []
+        assert service.describe_endpoint(fork.endpoint_id)["trust"] == "guest"
+        pending = {entry["endpointId"]: entry for entry in service.join_requests(owner)["requests"]}
+        assert pending[fork.endpoint_id]["forkOf"] == original.endpoint_id
+        # The parent is not a fork, so it may be attested.
+        assert service.attest_endpoint(original.endpoint_id, provider)
+        assert not service.attest_endpoint(fork.endpoint_id, provider)
+
+        # Once the owner has answered the fork prompt, the endpoint may be attested.
+        service.accept_join(owner, fork.join.request_id, fork.join.code)
+        assert service.attest_endpoint(fork.endpoint_id, provider)
+        assert service.describe_endpoint(fork.endpoint_id)["trust"] == "verified"
+
+
+def test_attestation_refuses_bad_evidence_and_changes_meanwhile(workspace):
+    with start_service(workspace) as service:
+        store = service._store
+        guest = service.register_endpoint("tool", "Chat", host_ref="host-1")
+
+        def retitle():
+            with store.condition, store.write():
+                store.run("UPDATE endpoints SET title = 'Other' WHERE id = ?", guest.endpoint_id)
+
+        for provider in (
+            FakeProvider(evidence="x" * EVIDENCE_LIMIT),
+            FakeProvider(evidence={1, 2}),
+            FakeProvider(meanwhile=retitle),
+        ):
+            assert not service.attest_endpoint(guest.endpoint_id, provider)
+            assert len(provider.calls) == 1
+        assert service.describe_endpoint(guest.endpoint_id)["trust"] == "guest"
+        assert store.identity.attestations(guest.endpoint_id) == []
+        assert service.attest_endpoint(guest.endpoint_id, FakeProvider(evidence="x" * 100))
 
 
 def test_sessions_the_core_starts_are_verified_at_birth(workspace):
@@ -406,6 +511,13 @@ def test_away_presence(workspace):
             with store.condition, store.write():
                 store.run("UPDATE sessions SET state = ? WHERE id = ?", state, receipt["session"])
             assert service.describe_endpoint(receipt["endpoint"])["presence"] == presence
+        listed = {entry["endpointId"] for entry in service.directory(owner)["endpoints"]}
+        assert receipt["endpoint"] in listed
+        with store.condition, store.write():
+            store.run("UPDATE sessions SET state = 'closed' WHERE id = ?", receipt["session"])
+        assert service.describe_endpoint(receipt["endpoint"])["presence"] == "closed"
+        listed = {entry["endpointId"] for entry in service.directory(owner)["endpoints"]}
+        assert receipt["endpoint"] not in listed
 
 
 def test_store_from_before_open_registration_is_rejected(tmp_path):

@@ -13,6 +13,13 @@ Trust levels:
 - ``guest``: registered on its own and not yet accepted. It may talk to the owner and in
   rooms it was added to. It may not read the directory or message other endpoints unprompted.
 
+Sessions the core starts are verified but scoped to their own direct, and scoped endpoints may
+not read the directory either: a started session sees what its conversation needs, as before.
+
+Presence comes from the endpoint's latest session where there is one. A self-registered client
+has no session, so it shows as Away only when something calls ``set_presence``. The process
+host and the wire routes are meant to do that; nothing in the core does yet.
+
 On one computer every agent runs as the same user as the store, so trust cannot stop a
 hostile process of that user. It prevents mistakes, such as a wrong session or a fork acting
 as its parent, and shows what is proven.
@@ -74,7 +81,7 @@ class Registration:
     topic_id: str
     token: str = field(repr=False)
     trust: str
-    fork_of: str | None = None
+    # No fork_of: the registrant may be a guest, and guests do not learn other addresses.
     join: JoinCode | None = None
 
 
@@ -146,16 +153,31 @@ class Identity:
         )
         now = self.clock()
         with self.store.write():
-            live = (
-                []
-                if host_ref is None
-                else self.store.rows(
-                    """SELECT e.*, g.verifier FROM endpoints AS e
-                       JOIN credential_grants AS g ON g.endpoint = e.id
-                       WHERE e.host_ref = ? AND e.presence <> 'closed' AND g.verifier IS NOT NULL
-                       ORDER BY e.fork_of IS NOT NULL, e.rowid""",
-                    host_ref,
+            if host_ref is None:
+                # Without a host reference the token alone finds the address, so a guest
+                # without one can still come back for a fresh join code.
+                same = (
+                    None
+                    if proof is None
+                    else self.store.row(
+                        """SELECT e.* FROM endpoints AS e
+                           JOIN credential_grants AS g ON g.endpoint = e.id
+                           JOIN consumers AS c ON c.endpoint = e.id AND c.id = e.id || '.inbox'
+                           WHERE g.verifier = ? AND e.host_ref IS NULL AND e.scope IS NULL
+                             AND e.trust <> 'owner' AND e.presence <> 'closed'""",
+                        proof,
+                    )
                 )
+                if same is not None:
+                    assert token is not None
+                    return self._renew(same, token, now)
+                return self._create(label, title, None, None, now)
+            live = self.store.rows(
+                """SELECT e.*, g.verifier FROM endpoints AS e
+                   JOIN credential_grants AS g ON g.endpoint = e.id
+                   WHERE e.host_ref = ? AND e.presence <> 'closed' AND g.verifier IS NOT NULL
+                   ORDER BY e.fork_of IS NOT NULL, e.rowid""",
+                host_ref,
             )
             same = next(
                 (
@@ -213,7 +235,6 @@ class Identity:
             topic,
             token,
             trust,
-            fork_of,
             self._issue(endpoint, now) if trust == GUEST else None,
         )
 
@@ -233,9 +254,7 @@ class Identity:
                     self._settle(pending["id"], "expired", now)
                 join = self._issue(endpoint, now)
         consumer, direct, topic = _names(endpoint)
-        return Registration(
-            endpoint, consumer, direct, topic, token, row["trust"], row["fork_of"], join
-        )
+        return Registration(endpoint, consumer, direct, topic, token, row["trust"], join)
 
     # Join requests
 
@@ -298,7 +317,10 @@ class Identity:
     ) -> Object:
         """Make a guest a member once the owner confirms the matching code.
 
-        For a possible fork, ``replace`` retires the endpoint it may be a fork of.
+        For a possible fork, ``replace`` retires the endpoint it may be a fork of: it is closed
+        and its credential revoked, as a credential revoke does. The fork inherits nothing.
+        The retired endpoint keeps its room memberships and any coordinator role, as after a
+        revoke, and the owner tidies them up through room management.
         """
         self._owner(principal)
         if not (isinstance(code, str) and code.isascii() and code.isdigit() and len(code) == 6):
@@ -405,7 +427,10 @@ class Identity:
             or row["trust"] == OWNER
             or row["presence"] == "closed"
             or row["host_ref"] is None
+            or (row["trust"] == GUEST and self._live(row["fork_of"]))
         ):
+            # A possible fork of a live endpoint presents its parent's host reference, so a
+            # provider cannot tell them apart. The owner's fork prompt decides it instead.
             return None
         return dict(
             endpoint=dict(
@@ -414,6 +439,16 @@ class Identity:
                 title=row["title"],
                 hostRef=row["host_ref"],
             )
+        )
+
+    def _live(self, endpoint: str | None) -> bool:
+        return endpoint is not None and (
+            self.store.row(
+                """SELECT 1 FROM endpoints AS e JOIN credential_grants AS g ON g.endpoint = e.id
+                   WHERE e.id = ? AND e.presence <> 'closed' AND g.verifier IS NOT NULL""",
+                endpoint,
+            )
+            is not None
         )
 
     def record_attestation(
@@ -521,4 +556,6 @@ class Identity:
         """Every endpoint that is not closed. Guests and scoped endpoints may not read it."""
         if principal.guest or principal.scope is not None:
             raise forbidden()
-        return dict(endpoints=self._entries("e.presence <> 'closed'"))
+        # Filter on the presence shown, which follows the session where there is one.
+        entries = self._entries("e.presence <> 'closed'")
+        return dict(endpoints=[entry for entry in entries if entry["presence"] != "closed"])
