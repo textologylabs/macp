@@ -1,11 +1,17 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
+from claude_settings import claude_settings
 
-from macpd.sessions.drivers._acp_events import AcpStreamError, AcpTurn
+from macp_connector_acp._acp_events import AcpStreamError, AcpTurn
+from macp_connector_acp.settings import parse_settings
 
 NOW = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+SETTINGS = parse_settings(
+    claude_settings(Path("/fixture/node"), Path("/fixture/entry"), Path("/fixture/claude"))
+)
 OPTIONS = [
     {"kind": "allow_once", "optionId": "yes", "name": "Allow once"},
     {"kind": "allow_always", "optionId": "always", "name": "Always allow"},
@@ -29,6 +35,7 @@ class Turn:
             self.sink,
             lambda: self.now,
             service_enabled=service_enabled,
+            settings=SETTINGS,
         )
 
     async def sink(self, event):

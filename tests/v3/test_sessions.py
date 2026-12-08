@@ -371,15 +371,6 @@ async def test_personal_profile_is_refused_before_any_native_open(managed):
     assert len(managed.driver.opened) == before
 
 
-def test_fake_driver_requires_explicit_registration():
-    from macpd.sessions.drivers import registry
-
-    assert "fake" not in registry()
-    assert set(registry(enable_fake=True)) == {"fake"}
-    with pytest.raises(ValueError):
-        registry({"fake": object})
-
-
 @asynchronous
 async def test_handoff_before_queue_expiry_preserves_the_turn_deadline(managed):
     session = await managed.open()

@@ -1,17 +1,15 @@
-"""Translate the pinned Claude ACP stream into serial managed-turn evidence."""
+"""Translate an ACP v1 session stream into serial managed-turn evidence."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePath
 from typing import Any, Literal, TypedDict
 
-from macpd.store.wire import IDENTIFIER, MAX_INTEGER
-
-from ..adapter import (
+from macpd.sessions.adapter import (
     Accepted,
     ActionDetail,
     ActionKind,
@@ -28,7 +26,10 @@ from ..adapter import (
     Text,
     Usage,
 )
-from ..limits import PERMISSION_TIMEOUT
+from macpd.sessions.limits import PERMISSION_TIMEOUT
+from macpd.store.wire import IDENTIFIER, MAX_INTEGER
+
+from .settings import AcpSettings, ActionRule, ToolMeta
 
 
 class AcpStreamError(ValueError):
@@ -82,8 +83,6 @@ _TOOL_STATUS: dict[str, Literal["started", "completed", "failed", "denied"]] = {
     "cancelled": "failed",
 }
 _OPTIONS = {"allow_once", "reject_once", "allow_always", "reject_always"}
-_SERVICE_TOOL = "mcp__macp__start_guide"
-_USAGE_SOURCE = "claude-agent-acp"
 UsageScope = Literal["turn", "snapshot", "cumulative"]
 _STOP: dict[str, tuple[Literal["completed", "failed", "interrupted"], ReasonCode | None]] = {
     "end_turn": ("completed", None),
@@ -143,27 +142,28 @@ def _figures(**values: Any) -> RawUsage:
     }
 
 
-def _claude_meta(frame: dict[str, Any]) -> dict[str, Any]:
+def _tool_meta(frame: dict[str, Any], tool_meta: ToolMeta | None) -> dict[str, Any]:
     meta = frame.get("_meta")
-    if meta is None:
+    if meta is None or tool_meta is None:
         return {}
-    native = _object(meta).get("claudeCode")
+    native = _object(meta).get(tool_meta.key)
     return {} if native is None else _object(native)
 
 
-def _tool_identity(frame: dict[str, Any]) -> tuple[str | None, bool, bool]:
-    meta = _claude_meta(frame)
+def _tool_identity(frame: dict[str, Any], settings: AcpSettings) -> tuple[str | None, bool, bool]:
+    meta = _tool_meta(frame, settings.tool_meta)
     name, alternate = frame.get("name"), meta.get("toolName")
     if name is not None:
         name = _identifier(name)
     if alternate is not None:
         alternate = _identifier(alternate)
     conflict = name is not None and alternate is not None and name != alternate
-    return name or alternate, conflict, _SERVICE_TOOL in (name, alternate)
+    service = settings.service_tool
+    return name or alternate, conflict, service is not None and service in (name, alternate)
 
 
-def _mcp_binding(frame: dict[str, Any]) -> bool:
-    meta = _claude_meta(frame)
+def _mcp_binding(frame: dict[str, Any], tool_meta: ToolMeta | None) -> bool:
+    meta = _tool_meta(frame, tool_meta)
     if any(
         meta.get(key) is not None or frame.get(key) is not None
         for key in ("parentToolUseId", "subagentId", "agentId")
@@ -173,8 +173,9 @@ def _mcp_binding(frame: dict[str, Any]) -> bool:
     if server is None:
         return True
     server = _object(server)
-    # SDK-provisioned stdio servers originate from the session/new descriptor.
-    return server.get("name") == "macp" and server.get("source") == "dynamic"
+    # The configured source marks servers supplied by the session/new descriptor.
+    assert tool_meta is not None
+    return server.get("name") == "macp" and server.get("source") == tool_meta.server_source
 
 
 def _once_options(value: object) -> tuple[str | None, str | None]:
@@ -213,30 +214,34 @@ def _text(value: str) -> bool:
 def _classify(
     tool: str,
     value: dict[str, Any],
+    actions: Mapping[str, ActionRule],
 ) -> tuple[ActionKind, ActionDetail]:
+    rule = actions.get(tool)
     # The shell can change directories across calls; the session folder
     # cannot corroborate a missing native working directory.
-    if tool == "Bash" and set(value) <= {"command", "cwd"}:
-        command, directory = value.get("command"), value.get("cwd")
-        if (
-            isinstance(command, str)
-            and _text(command)
-            and isinstance(directory, str)
-            and _text(directory)
-            and PurePath(directory).is_absolute()
-        ):
-            return "command", {"command": command, "cwd": directory}
-    if tool in {"Write", "Edit"}:
-        required = {"content"} if tool == "Write" else {"old_string", "new_string"}
-        optional = {"replace_all"} if tool == "Edit" else set()
-        path = value.get("file_path")
+    if rule is not None and rule.action == "command":
+        assert rule.command is not None and rule.cwd is not None
+        if set(value) <= {rule.command, rule.cwd}:
+            command, directory = value.get(rule.command), value.get(rule.cwd)
+            if (
+                isinstance(command, str)
+                and _text(command)
+                and isinstance(directory, str)
+                and _text(directory)
+                and PurePath(directory).is_absolute()
+            ):
+                return "command", {"command": command, "cwd": directory}
+    if rule is not None and rule.action == "edit":
+        assert rule.path is not None
+        required, optional = set(rule.strings), set(rule.flags)
+        path = value.get(rule.path)
         if (
             isinstance(path, str)
             and _text(path)
             and PurePath(path).is_absolute()
-            and set(value) <= required | optional | {"file_path"}
+            and set(value) <= required | optional | {rule.path}
             and all(isinstance(value.get(field), str) for field in required)
-            and ("replace_all" not in value or isinstance(value["replace_all"], bool))
+            and all(flag not in value or isinstance(value[flag], bool) for flag in optional)
         ):
             return "edit", {"path": path}
     return "other", {}
@@ -263,11 +268,13 @@ class AcpTurn:
         now: Callable[[], datetime],
         *,
         service_enabled: bool,
+        settings: AcpSettings,
     ) -> None:
         self.delivery = delivery
         self.sink = sink
         self.now = now
         self.service_enabled = service_enabled
+        self.settings = settings
         allowed = delivery["frame"].get("allowed")
         self._guide_granted = isinstance(allowed, (list, tuple)) and "start_guide" in allowed
         self.sequence = 0
@@ -303,7 +310,7 @@ class AcpTurn:
             **self._envelope(),
             "kind": "usage",
             "figures": figures,
-            "source": _USAGE_SOURCE,
+            "source": self.settings.usage_source,
             "scope": scope,
         }
         await self.sink(event)
@@ -349,13 +356,14 @@ class AcpTurn:
             raise AcpStreamError("Invalid ACP tool kind")
         if status is not None and _identifier(status) not in _TOOL_STATUS:
             raise AcpStreamError("Invalid ACP tool status")
-        name, conflict, possibly_service = _tool_identity(update)
-        trusted = not conflict and _mcp_binding(update)
+        name, conflict, possibly_service = _tool_identity(update, self.settings)
+        trusted = not conflict and _mcp_binding(update, self.settings.tool_meta)
         origin: Literal["service", "external"]
         if previous is None:
+            service = self.settings.service_tool
             origin = (
                 "service"
-                if self.service_enabled and trusted and name == _SERVICE_TOOL
+                if self.service_enabled and trusted and service is not None and name == service
                 else "external"
             )
         else:
@@ -437,7 +445,7 @@ class AcpTurn:
                 "cancelled",
             }
         ):
-            # The pinned host always emits the call before asking. Unbound or
+            # The agent emits the tool call before asking. Unbound or
             # repeated requests cannot reuse an earlier prompt's authority.
             if reject is not None:
                 result.set_result(_selected(reject))
@@ -447,13 +455,13 @@ class AcpTurn:
                 result.set_result(_cancelled())
             return result
         self._permission_ids.add(call_id)
-        name, conflict, possibly_service = _tool_identity(frame)
+        name, conflict, possibly_service = _tool_identity(frame, self.settings)
         bundled = self.service_enabled and (possibly_service or previous.possibly_service)
         blocked_service = bundled and not self._guide_granted
         valid = (
             previous.trusted
             and not conflict
-            and _mcp_binding(frame)
+            and _mcp_binding(frame, self.settings.tool_meta)
             and (name is None or name == previous.name)
         )
         expires_at = min(self.delivery["expires_at"], self.now() + PERMISSION_TIMEOUT)
@@ -481,10 +489,12 @@ class AcpTurn:
             result.set_result(_selected(reject))
             return result
 
-        tool = _SERVICE_TOOL if bundled else previous.name or "other"
+        # A bundled call implies a configured service tool name.
+        tool = (self.settings.service_tool or "other") if bundled else previous.name or "other"
         raw = frame.get("rawInput")
         tool_input = raw if isinstance(raw, dict) else {}
-        action, detail = _classify(tool, tool_input) if valid else ("other", {})
+        actions = self.settings.actions
+        action, detail = _classify(tool, tool_input, actions) if valid else ("other", {})
         title = frame.get("title")
         if title is not None and not isinstance(title, str):
             raise AcpStreamError("Invalid ACP permission title")
@@ -505,9 +515,12 @@ class AcpTurn:
 
         envelope = self._envelope()
         summary = title or previous.title or tool
-        command = tool_input.get("command")
-        if valid and tool == "Bash" and isinstance(command, str) and _text(command):
-            summary = command
+        rule = actions.get(tool)
+        if valid and rule is not None and rule.action == "command":
+            assert rule.command is not None
+            command = tool_input.get(rule.command)
+            if isinstance(command, str) and _text(command):
+                summary = command
         event: Permission = {
             "delivery_id": envelope["delivery_id"],
             "seq": envelope["seq"],

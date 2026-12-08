@@ -10,7 +10,7 @@ from unittest.mock import patch
 from macpd.agentops.credentials import TOKEN_ENV, SessionCredentials
 from macpd.agentops.handler import Handler
 from macpd.ledger import Ledger
-from macpd.sessions.drivers import registry
+from macpd.sessions.drivers.fake import FakeAdapter
 from macpd.sessions.manager import SessionManager
 from macpd.store.kernel import Store
 from macpd.store.workspace import bootstrap_workspace
@@ -131,7 +131,7 @@ class ScriptedManagedPeer:
 
     def __init__(self, host, case):
         self.host = host
-        self.driver = registry(enable_fake=True)["fake"](host)
+        self.driver = FakeAdapter(host)
         self.context = {}
 
     def block(self, reason):

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 # Reuse the existing synthetic ACP handshake and JSON-RPC framing.
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hosts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from acp_fake import ALLOW, DENY, Peer, _settings  # noqa: E402
 
 

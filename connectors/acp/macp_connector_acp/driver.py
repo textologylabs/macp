@@ -1,14 +1,14 @@
-"""Managed Claude Code sessions over the pinned Claude ACP v1 adapter."""
+"""Managed sessions over an ACP v1 agent process."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import pwd
-import re
-from collections.abc import Sequence
+import shutil
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from uuid import uuid4
 
 from macpd.sessions.adapter import (
@@ -27,43 +27,44 @@ from macpd.sessions.adapter import (
 
 from ._acp_events import AcpTurn, PermissionResult
 from ._acp_rpc import Object, Rpc, RpcError, RpcId, StreamError
+from .settings import SCRATCH, VERSION, AcpSettings, AuthSettings, ToolVersion
 
-_ADAPTER_VERSION = "0.109.0"
 _SETUP_TIMEOUT = 30
 _CANCEL_TIMEOUT = 15
 _MAX_PERMISSIONS = 64
-_VERSION = r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}"
-_NATIVE_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
-_PAID_PLAN = re.compile(r"(?:claude[ _-])?(?:pro|max|ultra|team|enterprise)", re.I)
-_DETAILS: dict[ReasonCode, str] = {
-    "not-installed": "A configured Claude ACP launch component is missing or unusable.",
-    "update-needed": "The installed versions do not support the required Claude ACP protocol.",
-    "sign-in-needed": "Sign in to a paid Claude subscription in Claude Code.",
-    "login-mismatch": "Claude Code reported a credential other than a paid Claude subscription.",
-    "folder-missing": "The managed session folder is unavailable.",
-    "unsupported": "This session configuration is unavailable for managed Claude ACP.",
-    "launch-failed": "The managed Claude ACP session could not be started.",
-    "stream-invalid": "The managed Claude ACP connection was lost or returned invalid data.",
-    "native-missing": "Claude Code could not find the saved native session.",
-    "model-unavailable": "Claude Code could not select the requested model.",
-    "busy": "This Claude ACP session already has a turn in progress.",
-    "timeout": "Claude ACP did not respond before the operation timed out.",
-}
+_MAX_NATIVE_ID = 512
+_ACCESS = {"execute": os.X_OK, "read": os.R_OK}
+
+
+def _details(settings: AcpSettings) -> dict[ReasonCode, str]:
+    label, tool, auth = settings.label, settings.tool, settings.auth
+    sign_in = auth.sign_in_detail if auth is not None else None
+    mismatch = auth.mismatch_detail if auth is not None else None
+    return {
+        "not-installed": f"A configured {label} launch component is missing or unusable.",
+        "update-needed": f"The installed versions do not support the required {label} protocol.",
+        "sign-in-needed": sign_in or "Sign in to the agent tool, then try again.",
+        "login-mismatch": mismatch
+        or "The agent tool reported a credential that managed sessions cannot use.",
+        "folder-missing": "The managed session folder is unavailable.",
+        "unsupported": f"This session configuration is unavailable for managed {label}.",
+        "launch-failed": f"The managed {label} session could not be started.",
+        "stream-invalid": f"The managed {label} connection was lost or returned invalid data.",
+        "native-missing": f"{tool} could not find the saved native session.",
+        "model-unavailable": f"{tool} could not select the requested model.",
+        "busy": f"This {label} session already has a turn in progress.",
+        "timeout": f"{label} did not respond before the operation timed out.",
+    }
 
 
 class AcpError(AdapterError):
-    def __init__(self, code: ReasonCode) -> None:
+    def __init__(self, code: ReasonCode, detail: str) -> None:
         self.code = code
-        self.detail = _DETAILS[code]
+        self.detail = detail
         super().__init__(self.detail)
 
 
-@dataclass(frozen=True)
-class AcpLaunch:
-    node: Path
-    entry: Path
-    claude: Path
-    persist_session: bool = True
+Fail = Callable[[ReasonCode], AcpError]
 
 
 @dataclass
@@ -81,23 +82,27 @@ def _mapping(value: object) -> Object:
     return value if isinstance(value, dict) else {}
 
 
-def _auth_reason(value: Object) -> ReasonCode | None:
-    if value.get("kind") in ("gateway", "api_key", "external"):
+def _auth_reason(value: Object, auth: AuthSettings) -> ReasonCode | None:
+    if value.get("kind") in auth.mismatch_kinds:
         return "login-mismatch"
     plan = value.get("plan")
-    if value.get("kind") == "account" and isinstance(plan, str) and _PAID_PLAN.fullmatch(plan):
+    if (
+        value.get("kind") == auth.accepted_kind
+        and isinstance(plan, str)
+        and auth.accepted_plans.fullmatch(plan)
+    ):
         return None
     return "sign-in-needed"
 
 
-def _status_reason(value: Object) -> ReasonCode | None:
+def _status_reason(value: Object, auth: AuthSettings) -> ReasonCode | None:
     accounts = value.get("accounts")
     if not isinstance(accounts, list) or value.get("state") != "authenticated":
         return "sign-in-needed"
     active = [_mapping(account) for account in accounts if _mapping(account).get("active") is True]
     if len(active) != 1:
         return "sign-in-needed"
-    return _auth_reason(_mapping(_mapping(active[0].get("_meta")).get("claudeCode")))
+    return _auth_reason(_mapping(_mapping(active[0].get("_meta")).get(auth.meta_key)), auth)
 
 
 def _rpc_reason(error: RpcError, *, load: bool = False) -> ReasonCode:
@@ -108,62 +113,60 @@ def _rpc_reason(error: RpcError, *, load: bool = False) -> ReasonCode:
     return "launch-failed"
 
 
-def _environment(scratch: Path) -> dict[str, str]:
+def _environment(scratch: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
     user = pwd.getpwuid(os.geteuid())
-    return {
+    environment = {
         "HOME": user.pw_dir,
         "USER": user.pw_name,
         "LOGNAME": user.pw_name,
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "TMPDIR": str(scratch),
-        "CLAUDE_CODE_TMPDIR": str(scratch),
     }
+    for name, value in (extra or {}).items():
+        environment[name] = str(scratch) if value == SCRATCH else value
+    return environment
 
 
-def _setup_params(spec: SessionSpec, *, persist_session: bool) -> Object:
-    config = [{"configId": "mode", "value": "default"}]
+def _usable(path: Path, access: int) -> bool:
+    try:
+        return path.is_absolute() and path.is_file() and os.access(path, access)
+    except OSError:
+        return False
+
+
+def _setup_params(spec: SessionSpec, settings: AcpSettings) -> Object:
+    config = [{"configId": name, "value": value} for name, value in settings.config_options]
     if spec["model"] is not None:
         config.append({"configId": "model", "value": spec["model"]})
-    return {
-        "cwd": str(spec["folder"]),
-        "mcpServers": [],
-        "configOptions": config,
-        "_meta": {
-            "claudeCode": {
-                "options": {
-                    "settingSources": [],
-                    "strictMcpConfig": True,
-                    "settings": {"disableAllHooks": True},
-                    "persistSession": persist_session,
-                    "allowDangerouslySkipPermissions": False,
-                    # MCP credentials belong in SDK initialization, never in argv.
-                    "mcpServersDelivery": "initialize",
-                    "settingsDelivery": "initialize",
-                    "promptSuggestions": False,
-                },
-            },
-        },
-    }
+    params: Object = {"cwd": str(spec["folder"]), "mcpServers": []}
+    if config:
+        params["configOptions"] = config
+    if settings.session_meta is not None:
+        params["_meta"] = dict(settings.session_meta)
+    return params
 
 
-def _verify_config(reply: Object, requested_model: str | None) -> None:
+def _verify_config(
+    reply: Object, requested_model: str | None, initial_mode: str | None, fail: Fail
+) -> None:
     options = reply.get("configOptions") or []
     if not isinstance(options, list):
-        raise AcpError("stream-invalid")
+        raise fail("stream-invalid")
     current = {
         option.get("id"): option.get("currentValue")
         for option in options
         if isinstance(option, dict) and isinstance(option.get("id"), str)
     }
-    mode = _mapping(reply.get("modes")).get("currentModeId")
-    modes = [item for item in (mode, current.get("mode")) if item is not None]
-    if not modes or any(item != "default" for item in modes):
-        raise AcpError("unsupported")
+    if initial_mode is not None:
+        mode = _mapping(reply.get("modes")).get("currentModeId")
+        modes = [item for item in (mode, current.get("mode")) if item is not None]
+        if not modes or any(item != initial_mode for item in modes):
+            raise fail("unsupported")
     if requested_model is not None:
         model = _mapping(reply.get("models")).get("currentModelId")
         models = [item for item in (model, current.get("model")) if item is not None]
         if not models or any(item != requested_model for item in models):
-            raise AcpError("model-unavailable")
+            raise fail("model-unavailable")
 
 
 @dataclass
@@ -174,8 +177,10 @@ class _Permission:
 
 
 class _Connection:
-    def __init__(self, host: Host) -> None:
+    def __init__(self, host: Host, settings: AcpSettings, fail: Fail) -> None:
         self.host = host
+        self.settings = settings
+        self.fail = fail
         self.rpc: Rpc
         self.native_id: str | None = None
         self.can_load = False
@@ -188,7 +193,7 @@ class _Connection:
 
     async def failed(self) -> None:
         if not self.closing and not self.auth_failure:
-            self.host.log("Claude ACP stream closed unexpectedly", fields={})
+            self.host.log(f"{self.settings.label} stream closed unexpectedly", fields={})
         if turn := self.turn:
             try:
                 await self._end_lost_turn(turn)
@@ -224,17 +229,19 @@ class _Connection:
             else:
                 await self.rpc.refuse(request_id)
             return
-        if method == "auth/status_update":
-            await self._auth_changed(_status_reason(params))
+        auth = self.settings.auth
+        if auth is not None and method == auth.status_update:
+            await self._auth_changed(_status_reason(params, auth))
             return
-        if method == "_auth/status_update":
+        if auth is not None and method == auth.kind_update:
             status = _mapping(params.get("authStatus"))
             await self._auth_changed(
                 _auth_reason(
                     {
                         "kind": status.get("kind"),
                         "plan": _mapping(status.get("account")).get("plan"),
-                    }
+                    },
+                    auth,
                 )
             )
             return
@@ -256,16 +263,21 @@ class _Connection:
             return
         update = _mapping(params.get("update"))
         update_type = update.get("sessionUpdate")
-        if update_type == "current_mode_update" and update.get("currentModeId") != "default":
-            raise StreamError("Unexpected Claude ACP permission mode.")
-        if update_type == "config_option_update":
+        mode = self.settings.initial_mode
+        if (
+            mode is not None
+            and update_type == "current_mode_update"
+            and update.get("currentModeId") != mode
+        ):
+            raise StreamError("Unexpected ACP permission mode.")
+        if mode is not None and update_type == "config_option_update":
             options = update.get("configOptions")
             if isinstance(options, list) and any(
                 _mapping(option).get("id") == "mode"
-                and _mapping(option).get("currentValue") != "default"
+                and _mapping(option).get("currentValue") != mode
                 for option in options
             ):
-                raise StreamError("Unexpected Claude ACP permission mode.")
+                raise StreamError("Unexpected ACP permission mode.")
         if self.turn is not None and self.auth_failure is None:
             await self.turn.events.update(params)
 
@@ -354,7 +366,7 @@ class _Connection:
             try:
                 await self.close()
             except AcpError:
-                self.host.log("Claude ACP child cleanup failed", fields={})
+                self.host.log(f"{self.settings.label} child cleanup failed", fields={})
 
     async def interrupt(self, delivery_id: str) -> bool:
         turn = self.turn
@@ -411,22 +423,25 @@ class _Connection:
         try:
             return await self.rpc.request(method, params, _SETUP_TIMEOUT)
         except StreamError:
-            raise AcpError("stream-invalid") from None
+            raise self.fail("stream-invalid") from None
         except asyncio.TimeoutError:
-            raise AcpError("timeout") from None
+            raise self.fail("timeout") from None
 
     async def authorize(self) -> None:
-        status = await self.request("auth/status", {})
-        reason = self.auth_failure or _status_reason(status)
+        auth = self.settings.auth
+        if auth is None:
+            return
+        status = await self.request(auth.method, {})
+        reason = self.auth_failure or _status_reason(status, auth)
         if reason is not None:
-            raise AcpError(reason)
+            raise self.fail(reason)
 
     async def close(self) -> None:
         self.closing = True
         try:
             await self.rpc.close()
         except Exception:
-            raise AcpError("launch-failed") from None
+            raise self.fail("launch-failed") from None
 
 
 @dataclass
@@ -444,53 +459,78 @@ class _Preparation:
 
 
 class AcpDriver:
-    def __init__(self, host: Host, config: AcpLaunch) -> None:
+    def __init__(self, host: Host, settings: AcpSettings) -> None:
         self.host = host
-        self.config = config
+        self.settings = settings
+        self._details = _details(settings)
         self._sessions: dict[str, _Connection] = {}
         self._preparing: dict[str, _Preparation] = {}
         self._validated_cli: tuple[tuple[int, int, int, int], str] | None = None
 
+    def _fail(self, code: ReasonCode) -> AcpError:
+        return AcpError(code, self._details[code])
+
+    def _program(self) -> Path | None:
+        if not self.settings.command:
+            return None
+        name = self.settings.command[0]
+        if PurePath(name).is_absolute():
+            return Path(name)
+        found = shutil.which(name, path=os.environ.get("PATH", os.defpath))
+        return None if found is None or not Path(found).is_absolute() else Path(found)
+
     def _missing(self) -> tuple[str, ...]:
+        program = self._program()
+        requires = self.settings.requires
         names = []
-        for name, path, access in (
-            ("node", self.config.node, os.X_OK),
-            ("adapter", self.config.entry, os.R_OK),
-            ("claude", self.config.claude, os.X_OK),
+        # A requirement naming the launch executable reports it under that name.
+        if not any(Path(item.path) == program for item in requires) and (
+            program is None or not _usable(program, os.X_OK)
         ):
-            try:
-                available = path.is_absolute() and path.is_file() and os.access(path, access)
-            except OSError:
-                available = False
-            if not available:
-                names.append(name)
+            names.append("command")
+        for item in requires:
+            path = Path(item.path)
+            access = _ACCESS[item.access] | (os.X_OK if path == program else 0)
+            if not _usable(path, access):
+                names.append(item.name)
         return tuple(names)
 
-    async def _version(self) -> str:
+    def _native_id(self, value: str) -> bool:
+        pattern = self.settings.native_id_pattern
+        if pattern is not None:
+            return pattern.fullmatch(value) is not None
+        return 1 <= len(value) <= _MAX_NATIVE_ID and not any(
+            ord(char) < 32 or 127 <= ord(char) < 160 for char in value
+        )
+
+    async def _version(self) -> str | None:
+        probe = self.settings.tool_version
+        if probe is None:
+            return None
         try:
-            info = self.config.claude.stat()
+            info = Path(probe.command[0]).stat()
             key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
             if self._validated_cli is not None and self._validated_cli[0] == key:
                 return self._validated_cli[1]
-            version = await self._probe_version()
+            version = await self._probe_version(probe)
         except AdapterError:
             raise
         except asyncio.TimeoutError:
-            raise AcpError("timeout") from None
+            raise self._fail("timeout") from None
         except (OSError, RuntimeError, ValueError, KeyError):
-            raise AcpError("launch-failed") from None
+            raise self._fail("launch-failed") from None
         self._validated_cli = (key, version)
         return version
 
-    async def _probe_version(self) -> str:
+    async def _probe_version(self, probe: ToolVersion) -> str:
         sid = f"acp-version-{uuid4()}"
         scratch = self.host.scratch(sid)
         child = await self.host.launch(
             sid,
-            self.config.claude,
-            ("--version",),
+            Path(probe.command[0]),
+            probe.command[1:],
             cwd=scratch,
-            env=_environment(scratch),
+            env=_environment(scratch, probe.environment),
         )
 
         async def read_version() -> str:
@@ -498,16 +538,19 @@ class AcpDriver:
             while chunk := await child.read_stdout(256):
                 output.extend(chunk)
                 if len(output) > 256:
-                    raise AcpError("update-needed")
-            match = re.fullmatch(
-                rb"(" + _VERSION.encode("ascii") + rb")(?: \(Claude Code\))?\s*", output
-            )
+                    raise self._fail("update-needed")
+            try:
+                match = probe.pattern.fullmatch(output.decode("ascii"))
+            except UnicodeDecodeError:
+                match = None
             if await child.wait() != 0 or match is None:
-                raise AcpError("update-needed")
-            version = match[1].decode("ascii")
-            # 2.1.323 rejects stdin delivery of the SDK initialization fields.
-            if tuple(int(part) for part in version.split(".")) <= (2, 1, 323):
-                raise AcpError("update-needed")
+                raise self._fail("update-needed")
+            version = match[1]
+            if not isinstance(version, str) or VERSION.fullmatch(version) is None:
+                raise self._fail("update-needed")
+            release = tuple(int(part) for part in version.split("."))
+            if probe.minimum is not None and release < probe.minimum:
+                raise self._fail("update-needed")
             return version
 
         async def drain() -> None:
@@ -525,23 +568,23 @@ class AcpDriver:
                 await asyncio.gather(stderr, return_exceptions=True)
 
     async def _connect(self, sid: str, cwd: Path | None = None) -> _Connection:
-        connection = _Connection(self.host)
+        connection = _Connection(self.host, self.settings, self._fail)
         try:
+            program = self._program()
+            if program is None:
+                raise self._fail("not-installed")
             scratch = self.host.scratch(sid)
-            env = _environment(scratch)
-            env["CLAUDE_AGENT_ACP_PROTOCOL"] = "v1"
-            env["CLAUDE_CODE_EXECUTABLE"] = str(self.config.claude)
             process = await self.host.launch(
                 sid,
-                self.config.node,
-                (str(self.config.entry),),
+                program,
+                self.settings.command[1:],
                 cwd=cwd if cwd is not None else scratch,
-                env=env,
+                env=_environment(scratch, self.settings.environment),
             )
         except AdapterError:
             raise
         except (OSError, RuntimeError, ValueError, KeyError):
-            raise AcpError("launch-failed") from None
+            raise self._fail("launch-failed") from None
         connection.rpc = Rpc(process, connection.incoming, connection.failed)
         try:
             hello = await connection.request(
@@ -551,16 +594,20 @@ class AcpDriver:
                     "clientCapabilities": {
                         "fs": {"readTextFile": False, "writeTextFile": False},
                         "terminal": False,
-                        "auth": {"status": {}},
+                        **self.settings.client_capabilities,
                     },
                 },
             )
+            expected = self.settings.agent_version
             if (
                 type(hello.get("protocolVersion")) is not int
                 or hello["protocolVersion"] != 1
-                or _mapping(hello.get("agentInfo")).get("version") != _ADAPTER_VERSION
+                or (
+                    expected is not None
+                    and _mapping(hello.get("agentInfo")).get("version") != expected
+                )
             ):
-                raise AcpError("update-needed")
+                raise self._fail("update-needed")
             connection.can_load = (
                 _mapping(hello.get("agentCapabilities")).get("loadSession") is True
             )
@@ -569,7 +616,7 @@ class AcpDriver:
         except BaseException as error:
             await connection.close()
             if isinstance(error, RpcError):
-                raise AcpError(_rpc_reason(error)) from None
+                raise self._fail(_rpc_reason(error)) from None
             raise
 
     async def check(self) -> Check:
@@ -589,13 +636,14 @@ class AcpDriver:
                 reason = "timeout"
             except (OSError, RuntimeError, ValueError, KeyError):
                 reason = "launch-failed"
-        detail = _DETAILS.get(reason) if reason else None
+        label, auth = self.settings.label, self.settings.auth
+        detail = self._details.get(reason) if reason else None
         if missing:
-            detail = f"Missing or unusable Claude ACP launch components ({', '.join(missing)})."
+            detail = f"Missing or unusable {label} launch components ({', '.join(missing)})."
         return {
             "state": "blocked" if reason else "ready",
             "tool_version": version,
-            "login": "Claude subscription" if reason is None else None,
+            "login": auth.login if reason is None and auth is not None else None,
             "missing": missing,
             "reason": reason,
             "detail": detail,
@@ -603,18 +651,18 @@ class AcpDriver:
 
     async def _setup(self, spec: SessionSpec, native_id: str | None = None) -> _Connection:
         if self._missing():
-            raise AcpError("not-installed")
+            raise self._fail("not-installed")
         if spec["profile"] != "neutral":
-            raise AcpError("unsupported")
+            raise self._fail("unsupported")
         if not spec["folder"].is_absolute() or not spec["folder"].is_dir():
-            raise AcpError("folder-missing")
-        if native_id is not None and _NATIVE_ID.fullmatch(native_id) is None:
-            raise AcpError("native-missing")
+            raise self._fail("folder-missing")
+        if native_id is not None and not self._native_id(native_id):
+            raise self._fail("native-missing")
         await self._version()
         sid = spec["id"]
         connection = await self._connect(sid, spec["folder"])
         try:
-            params = _setup_params(spec, persist_session=self.config.persist_session)
+            params = _setup_params(spec, self.settings)
             # The credential is carried only in this ACP stdio MCP descriptor.
             server = self.host.agent_ops_server(sid)
             params["mcpServers"] = [
@@ -631,18 +679,18 @@ class AcpDriver:
             method = "session/new"
             if native_id is not None:
                 if not connection.can_load:
-                    raise AcpError("update-needed")
+                    raise self._fail("update-needed")
                 method = "session/load"
                 params["sessionId"] = native_id
             reply = await connection.request(method, params)
             identifier = reply.get("sessionId", native_id)
             if (
                 not isinstance(identifier, str)
-                or _NATIVE_ID.fullmatch(identifier) is None
+                or not self._native_id(identifier)
                 or (native_id is not None and native_id != identifier)
             ):
-                raise AcpError("stream-invalid")
-            _verify_config(reply, spec["model"])
+                raise self._fail("stream-invalid")
+            _verify_config(reply, spec["model"], self.settings.initial_mode, self._fail)
             await connection.authorize()
             connection.native_id = identifier
             return connection
@@ -652,15 +700,15 @@ class AcpDriver:
                 reason = _rpc_reason(error, load=native_id is not None)
                 if spec["model"] is not None and error.code == -32602:
                     reason = "model-unavailable"
-                raise AcpError(reason) from None
+                raise self._fail(reason) from None
             if isinstance(error, (OSError, RuntimeError, ValueError, KeyError)):
-                raise AcpError("launch-failed") from None
+                raise self._fail("launch-failed") from None
             raise
 
     async def open(self, spec: SessionSpec) -> Opened:
         sid = spec["id"]
         if sid in self._sessions:
-            raise AcpError("busy")
+            raise self._fail("busy")
         connection = await self._setup(spec)
         assert connection.native_id is not None
         self._sessions[sid] = connection
@@ -670,10 +718,10 @@ class AcpDriver:
         spec = session["spec"]
         connection = self._sessions.get(spec["id"])
         if connection is None or connection.native_id != session["native_id"]:
-            raise AcpError("native-missing")
+            raise self._fail("native-missing")
         sid = spec["id"]
         if connection.turn is not None or sid in self._preparing:
-            raise AcpError("busy")
+            raise self._fail("busy")
         turn = _Turn(
             delivery["id"],
             AcpTurn(
@@ -681,6 +729,7 @@ class AcpDriver:
                 sink,
                 self.host.now,
                 service_enabled=connection.service_enabled,
+                settings=self.settings,
             ),
         )
         if connection.rpc.dead or connection.closing:
@@ -689,11 +738,11 @@ class AcpDriver:
                 return
             connection = replacement
         if connection.auth_failure:
-            raise AcpError(connection.auth_failure)
+            raise self._fail(connection.auth_failure)
         try:
             await connection.prompt(turn, delivery["prompt"])
         except StreamError:
-            raise AcpError("stream-invalid") from None
+            raise self._fail("stream-invalid") from None
 
     async def _resume_delivery(
         self,

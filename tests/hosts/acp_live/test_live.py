@@ -1,5 +1,6 @@
 """Opt-in, bounded probes of the real Claude ACP v1 managed-session path."""
 
+import importlib.util
 import json
 import os
 import re
@@ -12,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from macp_connector_acp._acp_rpc import Rpc
+from macp_connector_acp.driver import AcpDriver
+from macp_connector_acp.settings import parse_settings
 from macpd.agentops.credentials import TOKEN_ENV
 from macpd.api import Service, bootstrap_workspace
 from macpd.api.service import _MAX_UNIX_PATH
-from macpd.sessions.drivers import registry
-from macpd.sessions.drivers._acp_rpc import Rpc
-from macpd.sessions.drivers.acp import AcpLaunch
 from macpd.sessions.host import ManagedHost, _ManagedProcess
 from macpd.sessions.manager import SessionManager
 from macpd.sessions.runtime import SessionConfig
@@ -38,6 +39,24 @@ _BACKGROUND = re.compile(
 )
 _EXIT_CODE = re.compile(r"\b(?:exit(?:ed with)? code)\s*[:=]?\s*(-?\d{1,3})\b", re.I)
 _TREE = Path(__file__).resolve().parents[3]
+# tests/connectors/acp is not on this module's import path.
+_SETTINGS = importlib.util.spec_from_file_location(
+    "acp_live_claude_settings",
+    Path(__file__).resolve().parents[2] / "connectors" / "acp" / "claude_settings.py",
+)
+assert _SETTINGS is not None and _SETTINGS.loader is not None
+claude_settings = importlib.util.module_from_spec(_SETTINGS)
+_SETTINGS.loader.exec_module(claude_settings)
+
+
+@dataclass(frozen=True)
+class Launch:
+    node: Path
+    entry: Path
+    claude: Path
+    persist_session: bool = True
+
+
 _GUIDE = {
     "kind": "walkthrough",
     "plan": {
@@ -293,7 +312,12 @@ class Harness:
         self.capture = capture
         self.launch = launch
         self.workspace = bootstrap_workspace(root / "store")
-        self.config = SessionConfig(root / "scratch", driver=registry(acp=launch)["acp"])
+        settings = parse_settings(
+            claude_settings.claude_settings(
+                launch.node, launch.entry, launch.claude, persist_session=launch.persist_session
+            )
+        )
+        self.config = SessionConfig(root / "scratch", driver=lambda host: AcpDriver(host, settings))
         self.session_id = self.native_id = None
 
     def log(self, step, **observations):
@@ -655,7 +679,7 @@ def live(request, monkeypatch):
     require_fence(root, results, persist)
     with results.open("x", encoding="utf-8"):
         pass
-    launch = AcpLaunch(node, entry, claude, persist_session=persist)
+    launch = Launch(node, entry, claude, persist_session=persist)
     capture = Capture(monkeypatch, launch, root / "project", budget)
     harness = Harness(root, results, launch, capture)
     harness.log("start", case=case, budget=budget, persist=persist)

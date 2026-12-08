@@ -1,0 +1,292 @@
+"""Parse the connector settings that describe one ACP agent installation."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import PurePath
+from typing import Any, Literal
+
+from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
+
+SCRATCH = "{scratch}"
+_MAX_TEXT = 4096
+_MAX_ARGUMENTS = 64
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_RESERVED_ENVIRONMENT = frozenset(
+    {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", TOKEN_ENV, SOCKET_ENV}
+)
+_RESERVED_CAPABILITIES = frozenset({"fs", "terminal"})
+VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}")
+
+
+class SettingsError(ValueError):
+    """A connector setting is malformed. The message names the field, never its value."""
+
+    def __init__(self, name: str) -> None:
+        self.field = name
+        super().__init__(f"Invalid connector setting: {name}")
+
+
+@dataclass(frozen=True)
+class Requirement:
+    name: str
+    path: PurePath
+    access: Literal["execute", "read"]
+
+
+@dataclass(frozen=True)
+class ToolVersion:
+    command: tuple[str, ...]
+    pattern: re.Pattern[str]
+    minimum: tuple[int, int, int] | None
+    environment: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class AuthSettings:
+    method: str
+    status_update: str | None
+    kind_update: str | None
+    meta_key: str
+    accepted_kind: str
+    accepted_plans: re.Pattern[str]
+    mismatch_kinds: tuple[str, ...]
+    login: str
+    sign_in_detail: str | None
+    mismatch_detail: str | None
+
+
+@dataclass(frozen=True)
+class ToolMeta:
+    key: str
+    server_source: str
+
+
+@dataclass(frozen=True)
+class ActionRule:
+    action: Literal["command", "edit"]
+    command: str | None = None
+    cwd: str | None = None
+    path: str | None = None
+    strings: tuple[str, ...] = ()
+    flags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AcpSettings:
+    command: tuple[str, ...] = ()
+    environment: Mapping[str, str] = field(default_factory=dict)
+    requires: tuple[Requirement, ...] = ()
+    tool_version: ToolVersion | None = None
+    agent_version: str | None = None
+    client_capabilities: Mapping[str, Any] = field(default_factory=dict)
+    auth: AuthSettings | None = None
+    tool_meta: ToolMeta | None = None
+    session_meta: Mapping[str, Any] | None = None
+    config_options: tuple[tuple[str, str], ...] = ()
+    initial_mode: str | None = None
+    native_id_pattern: re.Pattern[str] | None = None
+    service_tool: str | None = None
+    actions: Mapping[str, ActionRule] = field(default_factory=dict)
+    usage_source: str = "acp"
+    label: str = "ACP"
+    tool: str = "The agent tool"
+
+
+def _object(value: object, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise SettingsError(name)
+    return value
+
+
+def _text(value: object, name: str, limit: int = _MAX_TEXT) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= limit or "\0" in value:
+        raise SettingsError(name)
+    return value
+
+
+def _optional_text(value: object, name: str) -> str | None:
+    return None if value is None else _text(value, name)
+
+
+def _texts(value: object, name: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise SettingsError(name)
+    return tuple(_text(item, name) for item in value)
+
+
+def _pattern(value: object, name: str) -> re.Pattern[str]:
+    try:
+        return re.compile(_text(value, name))
+    except re.error:
+        raise SettingsError(name) from None
+
+
+def _command(value: object, name: str, *, absolute: bool = False) -> tuple[str, ...]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_ARGUMENTS:
+        raise SettingsError(name)
+    command = tuple(_text(item, name) for item in value)
+    program = PurePath(command[0])
+    if not program.is_absolute() and (absolute or len(program.parts) != 1):
+        raise SettingsError(name)
+    return command
+
+
+def _environment(value: object, name: str) -> dict[str, str]:
+    environment = {}
+    for key, item in _object(value, name).items():
+        if _ENVIRONMENT_NAME.fullmatch(key) is None or key in _RESERVED_ENVIRONMENT:
+            raise SettingsError(name)
+        if not isinstance(item, str) or len(item) > _MAX_TEXT or "\0" in item:
+            raise SettingsError(name)
+        environment[key] = item
+    return environment
+
+
+def _requires(value: object) -> tuple[Requirement, ...]:
+    if not isinstance(value, list):
+        raise SettingsError("requires")
+    requirements = []
+    for item in value:
+        entry = _object(item, "requires")
+        path = PurePath(_text(entry.get("path"), "requires"))
+        if not path.is_absolute() or entry.get("access") not in ("execute", "read"):
+            raise SettingsError("requires")
+        access: Literal["execute", "read"] = (
+            "execute" if entry.get("access") == "execute" else "read"
+        )
+        requirements.append(Requirement(_text(entry.get("name"), "requires", 64), path, access))
+    return tuple(requirements)
+
+
+def _release(value: str, name: str) -> tuple[int, int, int]:
+    if VERSION.fullmatch(value) is None:
+        raise SettingsError(name)
+    major, minor, patch = (int(part) for part in value.split("."))
+    return major, minor, patch
+
+
+def _tool_version(value: object) -> ToolVersion:
+    entry = _object(value, "toolVersion")
+    pattern = _pattern(entry.get("pattern"), "toolVersion.pattern")
+    if pattern.groups != 1:
+        raise SettingsError("toolVersion.pattern")
+    minimum = entry.get("minimum")
+    return ToolVersion(
+        _command(entry.get("command"), "toolVersion.command", absolute=True),
+        pattern,
+        None
+        if minimum is None
+        else _release(_text(minimum, "toolVersion.minimum"), "toolVersion.minimum"),
+        _environment(entry.get("environment", {}), "toolVersion.environment"),
+    )
+
+
+def _capabilities(value: object) -> dict[str, Any]:
+    capabilities = _object(value, "clientCapabilities")
+    if _RESERVED_CAPABILITIES.intersection(capabilities):
+        raise SettingsError("clientCapabilities")
+    return capabilities
+
+
+def _auth(value: object) -> AuthSettings:
+    entry = _object(value, "auth")
+    return AuthSettings(
+        method=_text(entry.get("method"), "auth.method"),
+        status_update=_optional_text(entry.get("statusUpdate"), "auth.statusUpdate"),
+        kind_update=_optional_text(entry.get("kindUpdate"), "auth.kindUpdate"),
+        meta_key=_text(entry.get("metaKey"), "auth.metaKey"),
+        accepted_kind=_text(entry.get("acceptedKind"), "auth.acceptedKind"),
+        accepted_plans=_pattern(entry.get("acceptedPlans"), "auth.acceptedPlans"),
+        mismatch_kinds=_texts(entry.get("mismatchKinds", []), "auth.mismatchKinds"),
+        login=_text(entry.get("login"), "auth.login"),
+        sign_in_detail=_optional_text(entry.get("signInDetail"), "auth.signInDetail"),
+        mismatch_detail=_optional_text(entry.get("mismatchDetail"), "auth.mismatchDetail"),
+    )
+
+
+def _tool_meta(value: object) -> ToolMeta:
+    entry = _object(value, "toolMeta")
+    return ToolMeta(
+        _text(entry.get("key"), "toolMeta.key"),
+        _text(entry.get("serverSource"), "toolMeta.serverSource"),
+    )
+
+
+def _config_options(value: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, list):
+        raise SettingsError("configOptions")
+    options = []
+    for item in value:
+        entry = _object(item, "configOptions")
+        options.append(
+            (
+                _text(entry.get("configId"), "configOptions"),
+                _text(entry.get("value"), "configOptions"),
+            )
+        )
+    return tuple(options)
+
+
+def _action(value: object) -> ActionRule:
+    entry = _object(value, "actions")
+    action = entry.get("action")
+    if action == "command":
+        return ActionRule(
+            "command",
+            command=_text(entry.get("command"), "actions"),
+            cwd=_text(entry.get("cwd"), "actions"),
+        )
+    if action == "edit":
+        return ActionRule(
+            "edit",
+            path=_text(entry.get("path"), "actions"),
+            strings=_texts(entry.get("strings", []), "actions"),
+            flags=_texts(entry.get("flags", []), "actions"),
+        )
+    raise SettingsError("actions")
+
+
+def parse_settings(value: object) -> AcpSettings:
+    """Validate initialize.params.connector.settings. Unknown members are ignored."""
+    if value is None:
+        return AcpSettings()
+    entry = _object(value, "settings")
+    parsed: dict[str, Any] = {}
+    if "command" in entry:
+        parsed["command"] = _command(entry["command"], "command")
+    if "environment" in entry:
+        parsed["environment"] = _environment(entry["environment"], "environment")
+    if "requires" in entry:
+        parsed["requires"] = _requires(entry["requires"])
+    if "toolVersion" in entry:
+        parsed["tool_version"] = _tool_version(entry["toolVersion"])
+    if "agentVersion" in entry:
+        parsed["agent_version"] = _text(entry["agentVersion"], "agentVersion")
+    if "clientCapabilities" in entry:
+        parsed["client_capabilities"] = _capabilities(entry["clientCapabilities"])
+    if "auth" in entry:
+        parsed["auth"] = _auth(entry["auth"])
+    if "toolMeta" in entry:
+        parsed["tool_meta"] = _tool_meta(entry["toolMeta"])
+    if "sessionMeta" in entry:
+        parsed["session_meta"] = _object(entry["sessionMeta"], "sessionMeta")
+    if "configOptions" in entry:
+        parsed["config_options"] = _config_options(entry["configOptions"])
+    if "initialMode" in entry:
+        parsed["initial_mode"] = _text(entry["initialMode"], "initialMode")
+    if "nativeIdPattern" in entry:
+        parsed["native_id_pattern"] = _pattern(entry["nativeIdPattern"], "nativeIdPattern")
+    if "serviceTool" in entry:
+        parsed["service_tool"] = _text(entry["serviceTool"], "serviceTool")
+    if "actions" in entry:
+        parsed["actions"] = {
+            _text(name, "actions"): _action(rule)
+            for name, rule in _object(entry["actions"], "actions").items()
+        }
+    for key, name in (("usageSource", "usage_source"), ("label", "label"), ("tool", "tool")):
+        if key in entry:
+            parsed[name] = _text(entry[key], key, 128)
+    return AcpSettings(**parsed)

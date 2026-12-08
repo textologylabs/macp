@@ -8,11 +8,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from macpd.api import session_routes
-from macpd.sessions.drivers.acp import AcpDriver, AcpLaunch
-from macpd.sessions.host import ManagedHost
+from claude_settings import claude_settings
+from conformance.peers import FakeHost
 
-from .peers import FakeHost
+from macp_connector_acp.driver import AcpDriver
+from macp_connector_acp.settings import parse_settings
+from macpd.api import session_routes
+from macpd.sessions.host import ManagedHost
 
 _ENTRY = Path(__file__).with_name("acp_child.py")
 
@@ -78,7 +80,9 @@ class ScriptedAcpPeer:
     def __init__(self, host, case):
         self.host = host
         self.case = case
-        self.driver = AcpDriver(host, AcpLaunch(Path(sys.executable), _ENTRY, host.binary))
+        self.driver = AcpDriver(
+            host, parse_settings(claude_settings(Path(sys.executable), _ENTRY, host.binary))
+        )
         self.prompt_counts = defaultdict(int)
 
     def block(self, reason):

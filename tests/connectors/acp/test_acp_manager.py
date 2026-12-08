@@ -9,12 +9,13 @@ from pathlib import Path
 
 import pytest
 from acp_fake import NATIVE_ID, configure, wire
+from claude_settings import claude_settings
 
+from macp_connector_acp.driver import AcpDriver
+from macp_connector_acp.settings import parse_settings
 from macpd.agentops import private
 from macpd.agentops.credentials import TOKEN_ENV
 from macpd.api import Service, bootstrap_workspace
-from macpd.sessions.drivers import registry
-from macpd.sessions.drivers.acp import AcpLaunch
 from macpd.sessions.manager import SessionManager
 from macpd.sessions.runtime import SessionConfig
 from macpd.store.wire import WireError
@@ -31,12 +32,14 @@ def managed(request):
         fake_cli = root / "test-version"
         fake_cli.write_text(f"#!{sys.executable}\nprint('2.1.400 (Claude Code)')\n")
         fake_cli.chmod(0o700)
-        launch = AcpLaunch(
-            node=Path(sys.executable),
-            entry=Path(__file__).with_name(getattr(request, "param", "acp_fake.py")).resolve(),
-            claude=fake_cli,
+        settings = parse_settings(
+            claude_settings(
+                node=Path(sys.executable),
+                entry=Path(__file__).with_name(getattr(request, "param", "acp_fake.py")).resolve(),
+                claude=fake_cli,
+            )
         )
-        config = SessionConfig(root / "scratch", driver=registry(acp=launch)["acp"])
+        config = SessionConfig(root / "scratch", driver=lambda host: AcpDriver(host, settings))
         yield project, bootstrap_workspace(root / "ws"), config
 
 

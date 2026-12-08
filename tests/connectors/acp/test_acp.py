@@ -14,11 +14,14 @@ from types import SimpleNamespace
 
 import pytest
 from acp_fake import DESCENDANT_LOCK, NATIVE_ID, OTHER_NATIVE_ID, configure, wire
+from claude_settings import claude_settings
 
+from macp_connector_acp import _acp_rpc
+from macp_connector_acp import driver as acp
+from macp_connector_acp.driver import AcpDriver
+from macp_connector_acp.settings import parse_settings
 from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
 from macpd.sessions.adapter import AdapterError
-from macpd.sessions.drivers import _acp_rpc, acp
-from macpd.sessions.drivers.acp import AcpDriver, AcpLaunch
 from macpd.sessions.host import ManagedHost
 
 
@@ -139,14 +142,16 @@ class FixtureData:
         self.account = account
 
     def launch(self, **replacements):
-        return AcpLaunch(
-            **(
-                {
-                    "node": Path(sys.executable),
-                    "entry": self.entry,
-                    "claude": self.binary,
-                }
-                | replacements
+        return parse_settings(
+            claude_settings(
+                **(
+                    {
+                        "node": Path(sys.executable),
+                        "entry": self.entry,
+                        "claude": self.binary,
+                    }
+                    | replacements
+                )
             )
         )
 
