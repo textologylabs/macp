@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process initialize request",
+  "description": "core to program. First request on every channel. The core sends its protocol version, the program's scoped token and, for a connector, the connector settings from the provider manifest. The program answers with the protocol version it speaks and the interfaces and capabilities it implements. A mismatch with the manifest, or an unsupported version, stops the program.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "initialize"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "object",
+          "properties": {
+            "major": {
+              "const": 1
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "major",
+            "minor"
+          ],
+          "description": "The highest protocol version the core speaks."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._~+/=-]+(?![\\s\\S])",
+          "description": "Scoped token for this program only. Passed nowhere else."
+        },
+        "provider": {
+          "$ref": "#/$defs/manifestId"
+        },
+        "processScope": {
+          "enum": [
+            "provider",
+            "session"
+          ]
+        },
+        "connector": {
+          "$ref": "#/$defs/connectorRef"
+        }
+      },
+      "required": [
+        "protocol",
+        "token",
+        "provider",
+        "processScope"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "manifestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"
+    },
+    "connectorRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/manifestId"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Connector-specific settings, such as a launch command. The core passes them to the connector in initialize without reading them."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

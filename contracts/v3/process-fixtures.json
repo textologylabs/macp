@@ -1,0 +1,2442 @@
+[
+  {
+    "name": "process-initialize-connector",
+    "schema": "process/initialize-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "token": "scoped-fixture-token-0123456789",
+        "provider": "example-agent",
+        "processScope": "provider",
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-provider-string-id",
+    "schema": "process/initialize-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "init-1",
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "token": "scoped-fixture-token-0123456789",
+        "provider": "example-agent",
+        "processScope": "provider"
+      }
+    }
+  },
+  {
+    "name": "process-initialize-without-token",
+    "schema": "process/initialize-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "provider": "example-agent",
+        "processScope": "provider",
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-major-two",
+    "schema": "process/initialize-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 2,
+          "minor": 0
+        },
+        "token": "scoped-fixture-token-0123456789",
+        "provider": "example-agent",
+        "processScope": "provider",
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-without-jsonrpc",
+    "schema": "process/initialize-request",
+    "valid": false,
+    "value": {
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "token": "scoped-fixture-token-0123456789",
+        "provider": "example-agent",
+        "processScope": "provider",
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-wrong-scope",
+    "schema": "process/initialize-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "token": "scoped-fixture-token-0123456789",
+        "provider": "example-agent",
+        "processScope": "global",
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-connector",
+    "schema": "process/initialize-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "interfaces": [
+          "session"
+        ],
+        "capabilities": {
+          "modes": {
+            "major": 1,
+            "minor": 0
+          }
+        },
+        "program": {
+          "name": "ACP connector",
+          "version": "0.1.0"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-provider",
+    "schema": "process/initialize-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "init-1",
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "interfaces": [
+          "provider",
+          "identity"
+        ],
+        "capabilities": {
+          "wake": {
+            "major": 1,
+            "minor": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-capability-without-version",
+    "schema": "process/initialize-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "interfaces": [
+          "session"
+        ],
+        "capabilities": {
+          "modes": {
+            "major": 1
+          }
+        },
+        "program": {
+          "name": "ACP connector",
+          "version": "0.1.0"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-unknown-interface",
+    "schema": "process/initialize-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "interfaces": [
+          "session",
+          "storage"
+        ],
+        "capabilities": {
+          "modes": {
+            "major": 1,
+            "minor": 0
+          }
+        },
+        "program": {
+          "name": "ACP connector",
+          "version": "0.1.0"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-capability-name",
+    "schema": "process/initialize-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "interfaces": [
+          "session"
+        ],
+        "capabilities": {
+          "Modes": {
+            "major": 1,
+            "minor": 0
+          }
+        },
+        "program": {
+          "name": "ACP connector",
+          "version": "0.1.0"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-initialize-answer-without-interfaces",
+    "schema": "process/initialize-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocol": {
+          "major": 1,
+          "minor": 0
+        },
+        "capabilities": {
+          "modes": {
+            "major": 1,
+            "minor": 0
+          }
+        },
+        "program": {
+          "name": "ACP connector",
+          "version": "0.1.0"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-shutdown",
+    "schema": "process/shutdown-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "shutdown"
+    }
+  },
+  {
+    "name": "process-shutdown-empty-params",
+    "schema": "process/shutdown-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "shutdown",
+      "params": {}
+    }
+  },
+  {
+    "name": "process-shutdown-as-notification",
+    "schema": "process/shutdown-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "shutdown"
+    }
+  },
+  {
+    "name": "process-shutdown-wrong-method",
+    "schema": "process/shutdown-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "exit"
+    }
+  },
+  {
+    "name": "process-shutdown-answer",
+    "schema": "process/shutdown-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-shutdown-answer-with-error",
+    "schema": "process/shutdown-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "result": {},
+      "error": {
+        "code": -32603,
+        "message": "Internal error"
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector",
+    "schema": "process/provider-connector-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "provider/connector",
+      "params": {
+        "session": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector-bad-session-id",
+    "schema": "process/provider-connector-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "provider/connector",
+      "params": {
+        "session": {
+          "id": "session-1",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector-answer",
+    "schema": "process/provider-connector-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "connector": {
+          "id": "acp",
+          "settings": {
+            "command": [
+              "example-agent-acp"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector-answer-without-connector-id",
+    "schema": "process/provider-connector-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "connector": {
+          "settings": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "process-identity-attest",
+    "schema": "process/identity-attest-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "identity/attest",
+      "params": {
+        "endpoint": {
+          "address": "agent-7",
+          "label": "example-cli",
+          "title": "Review helper",
+          "hostRef": "host:session:42"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-identity-attest-without-label",
+    "schema": "process/identity-attest-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "identity/attest",
+      "params": {
+        "endpoint": {
+          "address": "agent-7",
+          "title": "Review helper",
+          "hostRef": "host:session:42"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-identity-attest-verified",
+    "schema": "process/identity-attest-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "verified": true,
+        "evidence": {
+          "sessionFile": "found"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-identity-attest-not-verified",
+    "schema": "process/identity-attest-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "verified": false,
+        "detail": "No such session."
+      }
+    }
+  },
+  {
+    "name": "process-identity-attest-verified-without-evidence",
+    "schema": "process/identity-attest-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "verified": true
+      }
+    }
+  },
+  {
+    "name": "process-modes-list",
+    "schema": "process/capability-modes-list-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "capability/modes/list",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef"
+      }
+    }
+  },
+  {
+    "name": "process-modes-list-without-session",
+    "schema": "process/capability-modes-list-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "capability/modes/list",
+      "params": {}
+    }
+  },
+  {
+    "name": "process-modes-list-answer",
+    "schema": "process/capability-modes-list-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+        "modes": [
+          {
+            "id": "default",
+            "name": "Ask before edits"
+          },
+          {
+            "id": "plan",
+            "name": "Plan",
+            "description": "Read-only planning."
+          }
+        ],
+        "current": "default"
+      }
+    }
+  },
+  {
+    "name": "process-modes-list-answer-no-current",
+    "schema": "process/capability-modes-list-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+        "modes": [],
+        "current": null
+      }
+    }
+  },
+  {
+    "name": "process-modes-list-answer-mode-without-name",
+    "schema": "process/capability-modes-list-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+        "modes": [
+          {
+            "id": "default",
+            "name": "Ask before edits"
+          },
+          {
+            "id": "plan"
+          }
+        ],
+        "current": "default"
+      }
+    }
+  },
+  {
+    "name": "process-modes-set",
+    "schema": "process/capability-modes-set-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "capability/modes/set",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "modeId": "plan"
+      }
+    }
+  },
+  {
+    "name": "process-modes-set-without-mode",
+    "schema": "process/capability-modes-set-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "capability/modes/set",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef"
+      }
+    }
+  },
+  {
+    "name": "process-modes-set-answer",
+    "schema": "process/capability-modes-set-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+        "current": "plan"
+      }
+    }
+  },
+  {
+    "name": "process-modes-set-answer-empty-mode",
+    "schema": "process/capability-modes-set-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+        "current": ""
+      }
+    }
+  },
+  {
+    "name": "process-wake-deliver",
+    "schema": "process/capability-wake-deliver-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "capability/wake/deliver",
+      "params": {
+        "endpoint": {
+          "address": "agent-7",
+          "hostRef": "host:session:42"
+        },
+        "messageId": "msg-1",
+        "conversationId": "conv-1"
+      }
+    }
+  },
+  {
+    "name": "process-wake-deliver-without-message",
+    "schema": "process/capability-wake-deliver-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "capability/wake/deliver",
+      "params": {
+        "endpoint": {
+          "address": "agent-7",
+          "hostRef": "host:session:42"
+        },
+        "conversationId": "conv-1"
+      }
+    }
+  },
+  {
+    "name": "process-wake-deliver-answer",
+    "schema": "process/capability-wake-deliver-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "result": {
+        "outcome": "woken"
+      }
+    }
+  },
+  {
+    "name": "process-wake-deliver-answer-unknown-outcome",
+    "schema": "process/capability-wake-deliver-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "result": {
+        "outcome": "maybe"
+      }
+    }
+  },
+  {
+    "name": "process-session-check",
+    "schema": "process/session-check-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "method": "session/check"
+    }
+  },
+  {
+    "name": "process-session-check-with-params",
+    "schema": "process/session-check-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "method": "session/check",
+      "params": {
+        "folder": "/workspace/demo"
+      }
+    }
+  },
+  {
+    "name": "process-session-check-ready",
+    "schema": "process/session-check-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "result": {
+        "state": "ready",
+        "toolVersion": "1.4.0",
+        "login": "signed in",
+        "missing": [],
+        "reason": null,
+        "detail": null
+      }
+    }
+  },
+  {
+    "name": "process-session-check-blocked",
+    "schema": "process/session-check-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "result": {
+        "state": "blocked",
+        "toolVersion": null,
+        "login": null,
+        "missing": [
+          "example-agent"
+        ],
+        "reason": "not-installed",
+        "detail": "The agent tool is not installed."
+      }
+    }
+  },
+  {
+    "name": "process-session-check-blocked-without-reason",
+    "schema": "process/session-check-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "result": {
+        "state": "blocked",
+        "toolVersion": "1.4.0",
+        "login": "signed in",
+        "missing": [],
+        "reason": null,
+        "detail": null
+      }
+    }
+  },
+  {
+    "name": "process-session-check-unknown-reason",
+    "schema": "process/session-check-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "result": {
+        "state": "blocked",
+        "toolVersion": "1.4.0",
+        "login": "signed in",
+        "missing": [],
+        "reason": "offline",
+        "detail": null
+      }
+    }
+  },
+  {
+    "name": "process-session-open",
+    "schema": "process/session-open-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "session/open",
+      "params": {
+        "spec": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        },
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-open-without-agent-ops",
+    "schema": "process/session-open-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "session/open",
+      "params": {
+        "spec": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-open-bad-profile",
+    "schema": "process/session-open-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "session/open",
+      "params": {
+        "spec": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "admin",
+          "permissions": "ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        },
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-open-answer",
+    "schema": "process/session-open-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "result": {
+        "nativeId": "native-1",
+        "state": "ready"
+      }
+    }
+  },
+  {
+    "name": "process-session-open-answer-working",
+    "schema": "process/session-open-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "result": {
+        "nativeId": "native-1",
+        "state": "working"
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver",
+    "schema": "process/session-deliver-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "session/deliver",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "delivery": {
+          "id": "dlv-1",
+          "frame": {
+            "frame": 1,
+            "kind": "ask"
+          },
+          "prompt": "Please review the open change.",
+          "expiresAt": "2026-12-07T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver-without-prompt",
+    "schema": "process/session-deliver-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "session/deliver",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "delivery": {
+          "id": "dlv-1",
+          "frame": {
+            "frame": 1,
+            "kind": "ask"
+          },
+          "expiresAt": "2026-12-07T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver-session-without-native-id",
+    "schema": "process/session-deliver-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "session/deliver",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "delivery": {
+          "id": "dlv-1",
+          "frame": {
+            "frame": 1,
+            "kind": "ask"
+          },
+          "prompt": "Please review the open change.",
+          "expiresAt": "2026-12-07T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver-answer",
+    "schema": "process/session-deliver-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-session-deliver-answer-with-result",
+    "schema": "process/session-deliver-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "result": {
+        "settled": true
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt",
+    "schema": "process/session-interrupt-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "method": "session/interrupt",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "deliveryId": "dlv-1"
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt-without-delivery",
+    "schema": "process/session-interrupt-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "method": "session/interrupt",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt-answer",
+    "schema": "process/session-interrupt-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "result": {
+        "forwarded": true
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt-answer-string",
+    "schema": "process/session-interrupt-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "result": {
+        "forwarded": "yes"
+      }
+    }
+  },
+  {
+    "name": "process-session-recover",
+    "schema": "process/session-recover-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "method": "session/recover",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "away",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": true
+        },
+        "openDeliveries": [
+          {
+            "delivery": {
+              "id": "dlv-1",
+              "frame": {
+                "frame": 1,
+                "kind": "ask"
+              },
+              "prompt": "Please review the open change.",
+              "expiresAt": "2026-12-07T10:00:00.000Z"
+            },
+            "lastSequence": 3
+          }
+        ],
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-nothing-open",
+    "schema": "process/session-recover-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "method": "session/recover",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "away",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": true
+        },
+        "openDeliveries": [],
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-negative-sequence",
+    "schema": "process/session-recover-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "method": "session/recover",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "away",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": true
+        },
+        "openDeliveries": [
+          {
+            "delivery": {
+              "id": "dlv-1",
+              "frame": {
+                "frame": 1,
+                "kind": "ask"
+              },
+              "prompt": "Please review the open change.",
+              "expiresAt": "2026-12-07T10:00:00.000Z"
+            },
+            "lastSequence": -1
+          }
+        ],
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-answer",
+    "schema": "process/session-recover-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "result": {
+        "nativeId": "native-2",
+        "state": "away"
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-answer-without-native-id",
+    "schema": "process/session-recover-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "result": {
+        "state": "ready"
+      }
+    }
+  },
+  {
+    "name": "process-session-close",
+    "schema": "process/session-close-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "method": "session/close",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "forget": true
+      }
+    }
+  },
+  {
+    "name": "process-session-close-without-session",
+    "schema": "process/session-close-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "method": "session/close",
+      "params": {
+        "forget": true
+      }
+    }
+  },
+  {
+    "name": "process-session-close-answer",
+    "schema": "process/session-close-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-session-close-answer-null",
+    "schema": "process/session-close-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "result": null
+    }
+  },
+  {
+    "name": "process-settle-permission-allow",
+    "schema": "process/session-settle-permission-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 16,
+      "method": "session/settle_permission",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "deliveryId": "dlv-1",
+        "permissionId": "perm-1",
+        "decision": {
+          "decision": "allow",
+          "remember": false
+        }
+      }
+    }
+  },
+  {
+    "name": "process-settle-permission-withdrawn",
+    "schema": "process/session-settle-permission-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 16,
+      "method": "session/settle_permission",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "deliveryId": "dlv-1",
+        "permissionId": "perm-1",
+        "decision": null
+      }
+    }
+  },
+  {
+    "name": "process-settle-permission-unknown-decision",
+    "schema": "process/session-settle-permission-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 16,
+      "method": "session/settle_permission",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "deliveryId": "dlv-1",
+        "permissionId": "perm-1",
+        "decision": {
+          "decision": "maybe"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-settle-permission-without-decision",
+    "schema": "process/session-settle-permission-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 16,
+      "method": "session/settle_permission",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "deliveryId": "dlv-1",
+        "permissionId": "perm-1"
+      }
+    }
+  },
+  {
+    "name": "process-settle-permission-answer",
+    "schema": "process/session-settle-permission-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 16,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-settle-permission-answer-mismatched-envelope",
+    "schema": "process/session-settle-permission-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "1.0",
+      "id": 16,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-event-accepted",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "accepted"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-accepted-read",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "accepted",
+          "evidence": "read"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-text",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "text",
+          "block": "Looking at the change now."
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-activity",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "activity",
+          "id": "call-1",
+          "origin": "external",
+          "toolKind": "read",
+          "title": "Read README.md",
+          "status": "started"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-permission",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "permission",
+          "id": "perm-1",
+          "tool": "Bash",
+          "summary": "Run the test suite",
+          "action": "command",
+          "detail": {
+            "command": "make test",
+            "cwd": "/workspace/demo"
+          },
+          "expiresAt": "2026-12-07T09:10:00.000Z",
+          "toolCallId": "call-2"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-permission-withdrawn",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "permission-withdrawn",
+          "toolCallId": "call-2"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-usage",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "usage",
+          "figures": {
+            "inputTokens": 1200,
+            "outputTokens": 300,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "contextTokens": 4100,
+            "costUsd": 0.02
+          },
+          "source": "agent usage update",
+          "scope": "turn"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-ended",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "ended",
+          "outcome": "completed",
+          "stopReason": "end_turn"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-ended-failed",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "ended",
+          "outcome": "failed",
+          "reason": "context-limit"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-unknown-kind",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "thinking",
+          "block": "..."
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-sequence-zero",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 0,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "accepted"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-permission-without-expiry",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "permission",
+          "id": "perm-1",
+          "tool": "Bash",
+          "summary": "Run the test suite",
+          "action": "command",
+          "detail": {
+            "command": "make test",
+            "cwd": "/workspace/demo"
+          },
+          "toolCallId": "call-2"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-activity-without-origin",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "activity",
+          "id": "call-1",
+          "status": "started"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-usage-missing-figure",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "usage",
+          "figures": {
+            "inputTokens": 1,
+            "outputTokens": 1
+          },
+          "source": "agent usage update",
+          "scope": "turn"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-event-with-request-id",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "accepted"
+        }
+      },
+      "id": 1
+    }
+  },
+  {
+    "name": "process-event-without-session",
+    "schema": "process/session-event",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "accepted"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-error-method-not-found",
+    "schema": "process/error-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  {
+    "name": "process-error-session-failure",
+    "schema": "process/error-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "error": {
+        "code": -32000,
+        "message": "Session failure",
+        "data": {
+          "reason": "sign-in-needed",
+          "detail": "Sign in to the agent tool."
+        }
+      }
+    }
+  },
+  {
+    "name": "process-error-parse-null-id",
+    "schema": "process/error-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": null,
+      "error": {
+        "code": -32700,
+        "message": "Parse error"
+      }
+    }
+  },
+  {
+    "name": "process-error-session-failure-without-reason",
+    "schema": "process/error-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "error": {
+        "code": -32000,
+        "message": "Session failure"
+      }
+    }
+  },
+  {
+    "name": "process-error-string-code",
+    "schema": "process/error-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "error": {
+        "code": "not-found",
+        "message": "Method not found"
+      }
+    }
+  },
+  {
+    "name": "process-error-without-id",
+    "schema": "process/error-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  {
+    "name": "provider-manifest-connector-only",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-with-program",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-native",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "example-native.sessions"
+      },
+      "requires": {},
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        },
+        "wake": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "label": "example-native-cli",
+      "command": {
+        "executable": "bin/provider",
+        "args": [
+          "--stdio"
+        ]
+      },
+      "processScope": "session"
+    }
+  },
+  {
+    "name": "provider-manifest-no-capabilities",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent"
+      },
+      "capabilities": {},
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-unsupported-api",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 2,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-without-connector",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-without-notice",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-absolute-command",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-native",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "example-native.sessions"
+      },
+      "requires": {},
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        },
+        "wake": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "label": "example-native-cli",
+      "command": {
+        "executable": "/usr/bin/provider"
+      },
+      "processScope": "session"
+    }
+  },
+  {
+    "name": "provider-manifest-escaping-command",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-native",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "example-native.sessions"
+      },
+      "requires": {},
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        },
+        "wake": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "label": "example-native-cli",
+      "command": {
+        "executable": "../provider"
+      },
+      "processScope": "session"
+    }
+  },
+  {
+    "name": "provider-manifest-unknown-process-scope",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-native",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "example-native.sessions"
+      },
+      "requires": {},
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        },
+        "wake": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "label": "example-native-cli",
+      "command": {
+        "executable": "bin/provider",
+        "args": [
+          "--stdio"
+        ]
+      },
+      "processScope": "global"
+    }
+  },
+  {
+    "name": "provider-manifest-shell-binary",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "sh"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-min-version-without-binary",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "minVersion": "1.0.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-http-setup",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "http://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-capability-without-version",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {}
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  }
+]

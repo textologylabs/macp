@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { test } from "node:test";
 import Ajv2020, { type AnySchema } from "ajv/dist/2020";
 import addFormats from "ajv-formats";
@@ -47,7 +47,9 @@ function isFixture(value: unknown): value is Fixture {
 test("shared Draft 2020-12 contract fixtures", async (context) => {
   const contractRoot = join(process.cwd(), "contracts", "v3");
   const schemaRoot = join(contractRoot, "schemas");
-  const schemas = readdirSync(schemaRoot)
+  // Schemas in subfolders are named by their path, such as process/initialize-request.
+  const schemas = readdirSync(schemaRoot, { recursive: true, encoding: "utf8" })
+    .map((name) => name.split(sep).join("/"))
     .filter((name) => name.endsWith(".json"))
     .sort();
   assert.ok(schemas.length > 0, "no contract schemas found");
@@ -76,12 +78,15 @@ test("shared Draft 2020-12 contract fixtures", async (context) => {
     }),
   );
 
-  const fixtures = readJson(join(contractRoot, "fixtures.json"));
-  assert.ok(Array.isArray(fixtures) && fixtures.length > 0, "expected a non-empty fixture array");
+  const fixtures = ["fixtures.json", "process-fixtures.json"].flatMap((corpus) => {
+    const cases = readJson(join(contractRoot, corpus));
+    assert.ok(Array.isArray(cases) && cases.length > 0, `expected a non-empty fixture array: ${corpus}`);
+    return cases as unknown[];
+  });
   const names = new Set<string>();
   const coverage = new Map<string, Set<boolean>>();
 
-  for (const fixture of fixtures as unknown[]) {
+  for (const fixture of fixtures) {
     assert.ok(isFixture(fixture), "malformed contract fixture");
     assert.ok(!names.has(fixture.name), `duplicate fixture: ${fixture.name}`);
     assert.ok(validators.has(fixture.schema), `unknown schema in fixture ${fixture.name}: ${fixture.schema}`);

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process identity/attest request",
+  "description": "core to provider. Asks the provider whether an endpoint is a real session of its agent tool. A verified answer carries opaque evidence that the core stores with the attestation.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "identity/attest"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/opaqueId"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "hostRef": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "address",
+            "label",
+            "title"
+          ]
+        }
+      },
+      "required": [
+        "endpoint"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    }
+  }
+}

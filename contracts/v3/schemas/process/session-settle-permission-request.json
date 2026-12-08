@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process session/settle_permission request",
+  "description": "core to connector. Settles one held permission request once with the owner's decision. A null decision means withdrawn. Expiry is sent as a denial.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "session/settle_permission"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "permissionId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/permissionDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "deliveryId",
+        "permissionId",
+        "decision"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+    },
+    "permissionDecision": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "remember": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "decision"
+      ]
+    }
+  }
+}

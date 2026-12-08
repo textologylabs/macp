@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process session/event notification",
+  "description": "Connector to core. Carries one session event with the shapes of the Sessions interface. Events for one delivery arrive in strictly increasing seq order and one terminal event ends the delivery's stream.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "method": {
+      "const": "session/event"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "event": {
+          "$ref": "#/$defs/event"
+        }
+      },
+      "required": [
+        "sessionId",
+        "event"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+    },
+    "reason": {
+      "enum": [
+        "not-installed",
+        "update-needed",
+        "sign-in-needed",
+        "folder-missing",
+        "folder-untrusted",
+        "native-missing",
+        "busy",
+        "launch-failed",
+        "stream-invalid",
+        "login-mismatch",
+        "model-unavailable",
+        "context-limit",
+        "budget",
+        "timeout",
+        "interrupted",
+        "not-listening",
+        "restart-watch",
+        "later-version",
+        "unsupported",
+        "app-quit",
+        "service-restart",
+        "no-reply"
+      ]
+    },
+    "acceptedEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "accepted"
+        },
+        "evidence": {
+          "enum": [
+            "delivered",
+            "read"
+          ],
+          "default": "delivered"
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind"
+      ],
+      "description": "Correlated receipt. The default evidence is delivered."
+    },
+    "textEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "text"
+        },
+        "block": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1048576
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "block"
+      ],
+      "description": "Model-derived text in order, including streamed chunks."
+    },
+    "activityEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "activity"
+        },
+        "id": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "origin": {
+          "enum": [
+            "external",
+            "service"
+          ]
+        },
+        "toolKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "detail": {
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "started",
+            "completed",
+            "failed",
+            "denied"
+          ]
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "id",
+        "origin"
+      ],
+      "description": "A tool activity patch, merged by call id. Origin stays fixed across updates."
+    },
+    "permissionEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "permission"
+        },
+        "id": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "action": {
+          "enum": [
+            "command",
+            "edit",
+            "other"
+          ]
+        },
+        "detail": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "cwd": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "toolCallId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "toolInput": {
+          "type": "object",
+          "description": "Original native tool input, kept only as transient evidence."
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "id",
+        "tool",
+        "summary",
+        "action",
+        "detail",
+        "expiresAt"
+      ],
+      "description": "A native permission request. The core holds it until the owner decides and settles it with session/settle_permission."
+    },
+    "permissionWithdrawnEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "permission-withdrawn"
+        },
+        "toolCallId": {
+          "$ref": "#/$defs/opaqueId"
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "toolCallId"
+      ],
+      "description": "The agent withdrew one permission request while the turn continues."
+    },
+    "usageEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "usage"
+        },
+        "figures": {
+          "type": "object",
+          "properties": {
+            "inputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "outputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cacheReadTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cacheWriteTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "contextTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "costUsd": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "required": [
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+            "contextTokens",
+            "costUsd"
+          ],
+          "description": "Raw native counters. Null means the tool supplied no figure."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "scope": {
+          "enum": [
+            "turn",
+            "snapshot",
+            "cumulative"
+          ]
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "figures",
+        "source",
+        "scope"
+      ]
+    },
+    "endedEvent": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Starts at 1 per delivery and strictly increases."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "const": "ended"
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "interrupted"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "stopReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "deliveryId",
+        "seq",
+        "at",
+        "kind",
+        "outcome"
+      ],
+      "description": "Native prompt settlement. Only the core classifies the durable outcome."
+    },
+    "event": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/acceptedEvent"
+        },
+        {
+          "$ref": "#/$defs/textEvent"
+        },
+        {
+          "$ref": "#/$defs/activityEvent"
+        },
+        {
+          "$ref": "#/$defs/permissionEvent"
+        },
+        {
+          "$ref": "#/$defs/permissionWithdrawnEvent"
+        },
+        {
+          "$ref": "#/$defs/usageEvent"
+        },
+        {
+          "$ref": "#/$defs/endedEvent"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process error response",
+  "description": "Failed answer to any process request. Codes -32700 to -32603 keep their JSON-RPC 2.0 meaning; -32601 (method not found) means the interface or capability is absent. -32000 is a session failure and names its reason.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/requestId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/reason"
+            },
+            "detail": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "const": -32000
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "$ref": "#/$defs/reason"
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            },
+            "required": [
+              "data"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "error"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "reason": {
+      "enum": [
+        "not-installed",
+        "update-needed",
+        "sign-in-needed",
+        "folder-missing",
+        "folder-untrusted",
+        "native-missing",
+        "busy",
+        "launch-failed",
+        "stream-invalid",
+        "login-mismatch",
+        "model-unavailable",
+        "context-limit",
+        "budget",
+        "timeout",
+        "interrupted",
+        "not-listening",
+        "restart-watch",
+        "later-version",
+        "unsupported",
+        "app-quit",
+        "service-restart",
+        "no-reply"
+      ]
+    }
+  }
+}

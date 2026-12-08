@@ -8,10 +8,16 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "v3"
+# Schemas in subfolders are named by their path, such as process/initialize-request.
 SCHEMAS = {
-    path.stem: json.loads(path.read_text()) for path in (CONTRACTS / "schemas").glob("*.json")
+    path.relative_to(CONTRACTS / "schemas").with_suffix("").as_posix(): json.loads(path.read_text())
+    for path in (CONTRACTS / "schemas").rglob("*.json")
 }
-CASES = json.loads((CONTRACTS / "fixtures.json").read_text())
+CASES = [
+    case
+    for corpus in ("fixtures.json", "process-fixtures.json")
+    for case in json.loads((CONTRACTS / corpus).read_text())
+]
 GUIDE_SEMANTIC_CASES = json.loads((CONTRACTS / "guided-semantic-fixtures.json").read_text())[
     "cases"
 ]
@@ -25,6 +31,18 @@ def test_complete_corpus():
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
         Draft202012Validator.check_schema(schema)
         assert {case["valid"] for case in CASES if case["schema"] == name} == {True, False}
+
+
+def test_process_schemas_share_definitions():
+    """Each process schema is self-contained, so repeated definitions must stay identical."""
+    process = {name: schema for name, schema in SCHEMAS.items() if name.startswith("process/")}
+    assert process
+    seen = {}
+    for name, schema in sorted(process.items()) + [
+        ("provider-manifest", SCHEMAS["provider-manifest"])
+    ]:
+        for definition, value in schema.get("$defs", {}).items():
+            assert seen.setdefault(definition, (name, value))[1] == value, (definition, name)
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])

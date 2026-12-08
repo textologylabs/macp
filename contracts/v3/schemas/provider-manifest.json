@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 provider manifest",
+  "description": "Declarative metadata for one agent tool. The core reads it with bounded reads and never runs provider code to learn what the provider offers. A provider that only needs a connector, such as ACP, is this manifest alone. Readers ignore extension fields.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/manifestId"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "publisher": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])"
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "notice": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Free-text label for endpoints this provider starts or attests, for example <tool> or <tool>-<surface>. Defaults to id. The core never checks it against a list."
+    },
+    "providerApi": {
+      "type": "object",
+      "properties": {
+        "major": {
+          "const": 1
+        },
+        "minMinor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "major",
+        "minMinor"
+      ],
+      "description": "Process protocol versions the provider supports."
+    },
+    "connector": {
+      "$ref": "#/$defs/connectorRef",
+      "description": "The connector for this provider's sessions when it has no program, or the default otherwise."
+    },
+    "command": {
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*(?![\\s\\S])",
+          "description": "Path inside the provider package, never searched for on PATH."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 4096
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "executable"
+      ],
+      "description": "The provider's own program, if it has one. Tokens are never placed in its arguments."
+    },
+    "processScope": {
+      "enum": [
+        "provider",
+        "session"
+      ],
+      "default": "provider",
+      "description": "provider runs one connector process for all of the provider's sessions; session runs one per session."
+    },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
+          "maxLength": 64,
+          "not": {
+            "enum": [
+              "ash",
+              "bash",
+              "cmd",
+              "csh",
+              "dash",
+              "fish",
+              "ksh",
+              "mksh",
+              "nu",
+              "powershell",
+              "pwsh",
+              "sh",
+              "tcsh",
+              "zsh"
+            ]
+          },
+          "description": "Bare name of the agent tool's program."
+        },
+        "minVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])"
+        }
+      },
+      "dependentRequired": {
+        "minVersion": [
+          "binary"
+        ]
+      }
+    },
+    "capabilities": {
+      "$ref": "#/$defs/capabilities"
+    },
+    "setup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "install",
+              "sign-in"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ]
+      },
+      "maxItems": 8
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "publisher",
+    "version",
+    "icon",
+    "description",
+    "notice",
+    "providerApi",
+    "connector",
+    "requires",
+    "capabilities",
+    "setup"
+  ],
+  "$defs": {
+    "manifestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"
+    },
+    "version": {
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "major",
+        "minor"
+      ]
+    },
+    "capabilities": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/version"
+      },
+      "maxProperties": 64,
+      "description": "Open set keyed by capability name, such as modes or wake. Each capability carries its own version."
+    },
+    "connectorRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/manifestId"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Connector-specific settings, such as a launch command. The core passes them to the connector in initialize without reading them."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

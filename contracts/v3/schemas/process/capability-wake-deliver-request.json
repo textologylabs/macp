@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process capability/wake/deliver request",
+  "description": "core to provider. Wakes an endpoint's session because new mail arrived. Carries no message content. The session reads its mail through MACP.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "capability/wake/deliver"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/opaqueId"
+            },
+            "hostRef": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "address"
+          ]
+        },
+        "messageId": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "conversationId": {
+          "$ref": "#/$defs/opaqueId"
+        }
+      },
+      "required": [
+        "endpoint",
+        "messageId"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    }
+  }
+}

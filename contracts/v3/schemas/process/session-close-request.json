@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process session/close request",
+  "description": "core to connector. Detaches or shuts down the session, keeping the native conversation data.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "session/close"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/session"
+        },
+        "forget": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+    },
+    "nativeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "sessionSpec": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/sessionId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "profile": {
+          "enum": [
+            "neutral",
+            "personal",
+            "own"
+          ]
+        },
+        "permissions": {
+          "enum": [
+            "ask",
+            "allow-edits"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "brief": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 65536
+        },
+        "conversation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "folder",
+        "profile",
+        "permissions",
+        "model",
+        "brief",
+        "conversation"
+      ]
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "spec": {
+          "$ref": "#/$defs/sessionSpec"
+        },
+        "kind": {
+          "enum": [
+            "managed",
+            "attached"
+          ]
+        },
+        "nativeId": {
+          "$ref": "#/$defs/nativeId"
+        },
+        "state": {
+          "enum": [
+            "pairing",
+            "ready",
+            "working",
+            "waiting-permission",
+            "away",
+            "closed",
+            "blocked",
+            "stopped",
+            "lost"
+          ]
+        },
+        "toolVersion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hasCompletedTurn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "spec",
+        "kind",
+        "nativeId",
+        "state",
+        "toolVersion",
+        "hasCompletedTurn"
+      ]
+    }
+  }
+}

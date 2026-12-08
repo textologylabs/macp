@@ -6,10 +6,10 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - Run `ruff format` on the 40 files the merged connectors work left unformatted; no other change.
   - _Requirements: none (housekeeping so every later gate starts green)_
 
-- [ ] 1. Process protocol contract (plan R1)
-  - [ ] 1.1 Write JSON schemas under `contracts/v3/schemas/process/` for `initialize`, `shutdown`, `provider/*`, `identity/*`, `capability/modes/*`, `capability/wake/*`, `session/*` and `session/event`.
-  - [ ] 1.2 Add positive and negative fixtures and run them from the Python and TypeScript contract checks.
-  - [ ] 1.3 Write the provider manifest schema `contracts/v3/schemas/provider-manifest.json`, including `connector`, `command` and `processScope`.
+- [x] 1. Process protocol contract (plan R1)
+  - [x] 1.1 Write JSON schemas under `contracts/v3/schemas/process/` for `initialize`, `shutdown`, `provider/*`, `identity/*`, `capability/modes/*`, `capability/wake/*`, `session/*` and `session/event`.
+  - [x] 1.2 Add positive and negative fixtures and run them from the Python and TypeScript contract checks.
+  - [x] 1.3 Write the provider manifest schema `contracts/v3/schemas/provider-manifest.json`, including `connector`, `command` and `processScope`.
   - _Requirements: 2.2, 3.1, 3.2, 3.5, 3.6, 3.7_
 
 - [ ] 2. Process host (plan R2)

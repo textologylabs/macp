@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process provider/connector response",
+  "description": "Successful answer to provider/connector. Failures use error-response.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "connector": {
+          "$ref": "#/$defs/connectorRef"
+        }
+      },
+      "required": [
+        "connector"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "result"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "manifestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"
+    },
+    "connectorRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/manifestId"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Connector-specific settings, such as a launch command. The core passes them to the connector in initialize without reading them."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}
