@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -11,6 +12,24 @@ from typing import Protocol
 from .programs import Command
 
 _LOG = logging.getLogger(__name__)
+
+
+def minimal_environment(scratch: Path) -> dict[str, str]:
+    """The least environment a program needs. Its temporary folder is its scratch.
+
+    This is the POSIX form (macOS and Linux). Other platforms belong to the
+    isolation task, together with the isolation mechanism itself.
+    """
+    import pwd
+
+    user = pwd.getpwuid(os.geteuid())
+    return {
+        "HOME": user.pw_dir,
+        "USER": user.pw_name,
+        "LOGNAME": user.pw_name,
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "TMPDIR": str(scratch),
+    }
 
 
 class Isolation(Protocol):

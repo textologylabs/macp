@@ -12,6 +12,7 @@ from conformance.connectors import fake_program
 from conformance.peers import managed_case
 
 from macpd.process import ProcessLimits, ProgramError
+from macpd.sessions.manager import RESTART_BACKOFF
 
 
 class QuickHost(ConformanceConnectorHost):
@@ -20,6 +21,16 @@ class QuickHost(ConformanceConnectorHost):
 
 class QuickPeer(ConnectorFakePeer):
     host_type = QuickHost
+
+
+class SlowStartHost(ConformanceConnectorHost):
+    limits = ProcessLimits(
+        request_timeout=0.5, initialize_timeout=1.5, shutdown_timeout=1.0, restart_backoff=0.3
+    )
+
+
+class SlowStartPeer(ConnectorFakePeer):
+    host_type = SlowStartHost
 
 
 def asynchronous(test):
@@ -64,6 +75,12 @@ def _launches(case):
     return [launch for launch in case.host.launches if launch[0].startswith("connector:")]
 
 
+async def _restarted(case):
+    """Wait for the restarts that pulse started in the background, then hand out work."""
+    await asyncio.gather(*list(case.manager._restarts.values()))
+    await case.manager.pump()
+
+
 @pytest.fixture
 def case(tmp_path):
     with managed_case(tmp_path, QuickPeer) as case:
@@ -95,6 +112,7 @@ async def test_crash_blocks_the_session_and_a_request_restarts_it(case):
         assert len(_launches(case)) == 1
 
         await case.manager.pulse()
+        await _restarted(case)
         program = case.host.processes.bound(session["id"])
         assert program is not None and program.pid != lost.pid
         assert len(_launches(case)) == 2
@@ -141,9 +159,12 @@ async def test_failed_restart_stays_blocked_without_respawn_inside_the_backoff(c
         assert case.delivery(message)["held_reason"] == "blocked"
 
         await case.manager.pulse()
+        await _restarted(case)
         assert len(_launches(case)) == 2
         assert case.session(session)["state"] == "blocked"
+        await asyncio.sleep(0.35)
         await case.manager.pulse()
+        assert case.manager._restarts == {}
         assert len(_launches(case)) == 2
         assert case.session(session)["state"] == "blocked"
         assert case.delivery(message)["state"] == "held"
@@ -151,8 +172,9 @@ async def test_failed_restart_stays_blocked_without_respawn_inside_the_backoff(c
 
         # After the backoff the next pulse starts the program again.
         connectors["fake"] = working
-        await asyncio.sleep(0.35)
+        case.clock.advance(seconds=RESTART_BACKOFF.total_seconds())
         await case.manager.pulse()
+        await _restarted(case)
         assert len(_launches(case)) == 3
         assert case.session(session)["state"] == "ready"
         await case.peer.reply(case.delivery(message)["id"], "Recovered.")
@@ -173,3 +195,36 @@ async def test_idle_lost_session_is_not_restarted_without_a_request(case):
         assert case.manager._lost == {session["id"]}
     finally:
         await case.peer.close()
+
+
+@asynchronous
+async def test_a_hanging_restart_does_not_hold_up_the_tick(tmp_path):
+    with managed_case(tmp_path, SlowStartPeer) as case:
+        try:
+            session = await case.open()
+            await _crash(case, session)
+            case.host.processes.setup.connectors["fake"] = fake_program("--hang-initialize")
+            message = case.ask(session)
+            await case.manager.pump()
+            assert case.delivery(message)["held_reason"] == "blocked"
+
+            loop = asyncio.get_running_loop()
+            for _ in range(3):
+                started = loop.time()
+                await case.manager.pulse()
+                assert loop.time() - started < 0.5
+                await asyncio.sleep(0.05)
+            # One restart at a time per session, still waiting on the handshake.
+            assert len(_launches(case)) == 2
+            assert set(case.manager._restarts) == {session["id"]}
+
+            await _restarted(case)
+            assert case.session(session)["state"] == "blocked"
+            assert case.delivery(message)["state"] == "held"
+            # The failed attempt backs off, past the process host's own backoff.
+            await asyncio.sleep(0.35)
+            await case.manager.pulse()
+            assert case.manager._restarts == {}
+            assert len(_launches(case)) == 2
+        finally:
+            await case.peer.close()

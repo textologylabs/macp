@@ -17,14 +17,13 @@ from .channel import (
     ProtocolViolation,
     RemoteError,
 )
-from .isolation import Isolation, platform_isolation
+from .isolation import Isolation, minimal_environment, platform_isolation
 from .programs import (
     PROTOCOL_MAJOR,
     PROTOCOL_MINOR,
     Command,
     ConnectorRef,
     ConnectorSetup,
-    minimal_environment,
 )
 
 Role = Literal["provider", "connector"]
@@ -33,6 +32,7 @@ LostListener = Callable[[frozenset[str], ReasonCode], Awaitable[None]]
 
 _METHOD_NOT_FOUND = -32601
 _SESSION_FAILURE = -32000
+_MAX_DETAIL = 512
 _REASONS: frozenset[str] = frozenset(get_args(ReasonCode))
 _DETAILS: dict[ReasonCode, str] = {
     "not-installed": "The connector program for this provider is not installed.",
@@ -88,12 +88,14 @@ class Program:
         role: Role,
         process: ManagedProcess,
         token: str,
+        ref: ConnectorRef | None = None,
     ) -> None:
         self._processes = processes
         self.key = key
         self.role: Role = role
         self.process = process
         self.pid = process.pid
+        self.ref = ref
         self.interfaces: frozenset[str] = frozenset()
         self.capabilities: dict[str, tuple[int, int]] = {}
         self.available = False
@@ -143,9 +145,9 @@ def _remote(error: RemoteError) -> ProgramError:
     if error.code == _SESSION_FAILURE and error.data is not None:
         reason, detail = error.data.get("reason"), error.data.get("detail")
         if isinstance(reason, str) and reason in _REASONS:
-            return ProgramError(
-                cast(ReasonCode, reason), detail if isinstance(detail, str) and detail else None
-            )
+            # The detail reaches the owner, so it keeps the contract's bound.
+            bounded = isinstance(detail, str) and 0 < len(detail) <= _MAX_DETAIL
+            return ProgramError(cast(ReasonCode, reason), detail if bounded else None)
     return ProgramError("stream-invalid", "The program answered with an unexpected error.")
 
 
@@ -203,6 +205,12 @@ class ProcessHost:
         return ConnectorRef(connector["id"], settings)
 
     async def connector_program(self, ref: ConnectorRef, session_id: str) -> Program:
+        """The connector program for a session.
+
+        In provider scope one process serves every session of a connector id, so it
+        keeps the settings it was started with. A later session whose provider names
+        other settings shares that process; the difference is logged.
+        """
         program = self.setup.connectors.get(ref.id)
         if program is None:
             raise ProgramError("not-installed")
@@ -259,6 +267,12 @@ class ProcessHost:
             current = self._programs.get(key)
             if current is not None:
                 if current.available and not current.stopping:
+                    if ref is not None and current.ref != ref:
+                        self._host.log(
+                            "Program kept its first connector settings", fields={"program": key}
+                        )
+                    # A pending idle stop must see this use.
+                    self._activity(current)
                     return current
                 # A lost program may not be reaped yet; its process key must be free.
                 await self._reap(current)
@@ -292,7 +306,7 @@ class ProcessHost:
             self._host.log("Program launch failed", fields={"program": key})
             raise ProgramError("launch-failed") from None
         token = secrets.token_urlsafe(32)
-        program = Program(self, key, role, process, token)
+        program = Program(self, key, role, process, token, ref)
         params: Object = {
             "protocol": {"major": PROTOCOL_MAJOR, "minor": PROTOCOL_MINOR},
             "token": token,
@@ -397,7 +411,7 @@ class ProcessHost:
     def _idle_expired(self, program: Program) -> None:
         self._idle.pop(program.key, None)
         if self._programs.get(program.key) is program and not self._busy(program):
-            task = asyncio.create_task(self.stop(program))
+            task = asyncio.create_task(self._stop_idle(program))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
@@ -455,16 +469,33 @@ class ProcessHost:
         program.stopping = True
         self._drop(program)
         async with self._lock(program.key):
-            if program.available and program.channel.usable:
-                try:
-                    await program.channel.request("shutdown", {}, self.limits.shutdown_timeout)
-                except Exception:
-                    pass
-            program.available = False
-            program.reason = program.reason or "app-quit"
-            await self._reap(program)
-            if self._programs.get(program.key) is program:
-                del self._programs[program.key]
+            await self._shut(program)
+
+    async def _stop_idle(self, program: Program) -> None:
+        """Stop an idle program unless it was used since its idle timer fired."""
+        async with self._lock(program.key):
+            if (
+                self._programs.get(program.key) is not program
+                or program.stopping
+                or program.key in self._idle
+                or self._busy(program)
+            ):
+                return
+            program.stopping = True
+            self._drop(program)
+            await self._shut(program)
+
+    async def _shut(self, program: Program) -> None:
+        if program.available and program.channel.usable:
+            try:
+                await program.channel.request("shutdown", {}, self.limits.shutdown_timeout)
+            except Exception:
+                pass
+        program.available = False
+        program.reason = program.reason or "app-quit"
+        await self._reap(program)
+        if self._programs.get(program.key) is program:
+            del self._programs[program.key]
 
     async def close(self) -> None:
         """Stop every program. Later starts raise app-quit."""

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from uuid import uuid4
@@ -28,8 +29,11 @@ from macpd.process import (
     ProcessLimits,
     ProgramError,
     ProtocolViolation,
+    RemoteError,
     minimal_environment,
 )
+from macpd.process.host import _remote
+from macpd.sessions.connector_client import ConnectorSessions
 
 _SCHEMAS = Path(__file__).resolve().parents[2] / "contracts" / "v3" / "schemas"
 _ENVIRONMENT = {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR"}
@@ -272,6 +276,16 @@ async def test_host_launches_the_command_returned_by_isolation(tmp_path):
 # Scope and binding
 
 
+@pytest.mark.parametrize(
+    ("detail", "kept"),
+    [("Busy right now.", True), ("x" * 512, True), ("x" * 513, False), ("", False), (7, False)],
+)
+def test_program_error_detail_keeps_the_contract_bound(detail, kept):
+    error = _remote(RemoteError(-32000, "Session failure", {"reason": "busy", "detail": detail}))
+    assert error.code == "busy"
+    assert error.detail == (detail if kept else ProgramError("busy").detail)
+
+
 @asynchronous
 async def test_provider_scope_shares_one_process(tmp_path):
     async with _running(tmp_path) as run:
@@ -279,6 +293,18 @@ async def test_provider_scope_shares_one_process(tmp_path):
         second = await run.connector()
         assert first is second
         assert len(run.host.launches) == 1
+
+
+@asynchronous
+async def test_provider_scope_keeps_the_first_connector_settings(tmp_path):
+    async with _running(tmp_path) as run:
+        first = await run.connector()
+        settings = {**run.processes.setup.provider.connector.settings, "variant": "other"}
+        other = await run.processes.connector_program(ConnectorRef("fake", settings), _session_id())
+        assert other is first
+        assert len(run.host.launches) == 1
+        assert any("kept its first connector settings" in line for line in run.host.logs)
+        assert not any("variant" in line for line in run.host.logs)
 
 
 @asynchronous
@@ -464,6 +490,22 @@ async def test_idle_program_stops_without_a_lost_report_and_restarts(tmp_path):
 
 
 @asynchronous
+async def test_idle_stop_spares_a_program_used_after_its_timer_fired(tmp_path):
+    async with _running(tmp_path, limits={"idle_timeout": 0.3}) as run:
+        session_id = _session_id()
+        program = await run.connector(session_id)
+        # Fire the idle timer now, and use the program before the scheduled stop runs.
+        run.processes._idle.pop(program.key).cancel()
+        run.processes._idle_expired(program)
+        assert await run.connector(session_id) is program
+        run.processes.bind(session_id, program, _session(session_id, tmp_path))
+        await asyncio.gather(*run.processes._tasks)
+        assert program.available
+        assert (await program.request("fake/state", {}))["pid"] == program.pid
+        assert run.lost == []
+
+
+@asynchronous
 async def test_close_stops_programs_without_lost_reports_and_refuses_starts(tmp_path):
     async with _running(tmp_path) as run:
         session_id = _session_id()
@@ -498,22 +540,41 @@ def test_fake_manifest_is_a_valid_provider_manifest(tmp_path):
     validator.validate(fake_manifest(control=tmp_path, processScope="session"))
 
 
+def _client_delivery(delivery_id):
+    return {
+        "id": delivery_id,
+        "frame": {"kind": "request"},
+        "prompt": "Please review this message.",
+        "expires_at": datetime(2030, 1, 1, tzinfo=timezone.utc),
+    }
+
+
 @asynchronous
 async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
+    """Session messages come from SessionClient, so its encoders are held to the schemas."""
     async with _running(tmp_path, connector_args=("--trace",)) as run:
+        sessions = ConnectorSessions(run.processes, run.host)
         session_id = _session_id()
-        program = await run.connector(session_id)
-        session = _session(session_id, tmp_path)
-        descriptor = run.host.agent_ops_server(session_id)
-        agent_ops = {
-            "name": descriptor["name"],
-            "command": str(descriptor["command"]),
-            "args": list(descriptor["args"]),
-            "env": dict(descriptor["env"]),
+        spec = _spec(session_id, tmp_path)
+        client = sessions.client(spec)
+        received = []
+
+        async def sink(event, /):
+            received.append(event)
+
+        await client.check()
+        opened = await client.open(spec)
+        session = {
+            "spec": spec,
+            "kind": "managed",
+            "native_id": opened["native_id"],
+            "state": "ready",
+            "tool_version": None,
+            "has_completed_turn": False,
         }
-        await program.request("session/check", {})
-        await program.request("session/open", {"spec": session["spec"], "agentOps": agent_ops})
-        await program.request("session/deliver", {"session": session, "delivery": _delivery("d1")})
+        program = run.processes.bound(session_id)
+        assert program is not None
+        await client.deliver(session, _client_delivery("d1"), sink)
         events = [
             {"kind": "accepted"},
             {"kind": "text", "block": "Working on it."},
@@ -541,39 +602,28 @@ async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
                 "source": "fake",
                 "scope": "turn",
             },
-            {"kind": "ended", "outcome": "completed", "stopReason": "end_turn"},
         ]
         for event in events:
             await program.request("fake/emit", {"deliveryId": "d1", **event})
+        (permission,) = [event for event in received if event["kind"] == "permission"]
+        await permission["settle"]({"decision": "allow"})
+        assert await client.interrupt(session, "d1") in {True, False}
         await program.request(
-            "session/settle_permission",
-            {
-                "sessionId": session_id,
-                "deliveryId": "d1",
-                "permissionId": "perm-1",
-                "decision": {"decision": "allow"},
-            },
+            "fake/emit", {"deliveryId": "d1", "kind": "ended", "outcome": "completed"}
         )
-        await program.request("session/interrupt", {"session": session, "deliveryId": "d1"})
-        await program.request(
-            "session/recover",
-            {
-                "session": session,
-                "openDeliveries": [{"delivery": _delivery("d2"), "lastSequence": 0}],
-                "agentOps": agent_ops,
-            },
+        await client.recover(
+            session, [{"delivery": _client_delivery("d2"), "last_sequence": 0}], sink
         )
-        await program.request("session/close", {"session": session, "forget": False})
+        await client.close(session)
         with pytest.raises(MethodNotFound):
             await program.request("capability/modes/list", {"sessionId": session_id})
         await program.request("fake/configure", {"deliverError": "busy"})
         with pytest.raises(ProgramError):
-            await program.request(
-                "session/deliver", {"session": session, "delivery": _delivery("d3")}
-            )
+            await client.deliver(session, _client_delivery("d3"), sink)
         await run.processes.stop(program)
         trace = run.host.scratch(_CONNECTOR) / "trace.jsonl"
         lines = [json.loads(line) for line in trace.read_text().splitlines()]
+        events.append({"kind": "ended"})
     methods = {}
     checked = []
     for message in lines:

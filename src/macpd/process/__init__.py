@@ -8,7 +8,13 @@ README.
 
 from .channel import Channel, ChannelFailure, OversizeMessage, ProtocolViolation, RemoteError
 from .host import MethodNotFound, ProcessHost, Program, ProgramError, wire_spec
-from .isolation import Isolation, MacOSIsolation, Unisolated, platform_isolation
+from .isolation import (
+    Isolation,
+    MacOSIsolation,
+    Unisolated,
+    minimal_environment,
+    platform_isolation,
+)
 from .limits import ProcessLimits
 from .programs import (
     PROTOCOL_MAJOR,
@@ -19,7 +25,6 @@ from .programs import (
     ConnectorSetup,
     ProcessScope,
     ProviderSetup,
-    minimal_environment,
     resolve_command,
 )
 

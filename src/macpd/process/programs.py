@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import pwd
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -163,15 +162,3 @@ def resolve_command(package: Path, block: Mapping[str, Any]) -> Command:
     if not os.access(target, os.X_OK):
         raise ValueError("The command executable is not executable.")
     return Command(target, tuple(args))
-
-
-def minimal_environment(scratch: Path) -> dict[str, str]:
-    """The least environment a program needs. Its temporary folder is its scratch."""
-    user = pwd.getpwuid(os.geteuid())
-    return {
-        "HOME": user.pw_dir,
-        "USER": user.pw_name,
-        "LOGNAME": user.pw_name,
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-        "TMPDIR": str(scratch),
-    }

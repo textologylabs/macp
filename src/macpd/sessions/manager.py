@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -43,6 +43,8 @@ from macpd.store.wire import WireError, invalid
 StopReason = Literal["interrupted", "timeout", "app-quit"]
 DriverFactory = Callable[[SessionSpec], SessionAdapter]
 _REJECTED_ANSWER = frozenset({"request_closed", "unknown_request", "not_member"})
+# A lost session whose restart failed waits this long before the next attempt.
+RESTART_BACKOFF = timedelta(seconds=5)
 
 
 def _spec(row: sqlite3.Row) -> SessionSpec:
@@ -103,6 +105,8 @@ class SessionManager:
         self._reaping: set[str] = set()
         self._interrupting: dict[str, asyncio.Task[None]] = {}
         self._lost: set[str] = set()
+        self._restarts: dict[str, asyncio.Task[None]] = {}
+        self._restart_after: dict[str, datetime] = {}
 
     def _now(self) -> datetime:
         return timestamp(self.ledger._now())
@@ -995,7 +999,7 @@ class SessionManager:
         if self._closing:
             await self._close_quiet_sessions()
         else:
-            await self._restart_lost()
+            self._restart_lost()
             await self.pump()
 
     async def connector_lost(self, session_ids: Collection[str], reason: ReasonCode) -> None:
@@ -1019,9 +1023,19 @@ class SessionManager:
                 )
                 self._lost.add(session_id)
 
-    async def _restart_lost(self) -> None:
-        """Recover a lost session once a request waits for it."""
+    def _restart_lost(self) -> None:
+        """Start recovering a lost session once a request waits for it.
+
+        Each restart runs as its own task, so a program that hangs while starting
+        or recovering never holds up the tick for other sessions.
+        """
+        now = self._now()
         for session_id in sorted(self._lost):
+            if session_id in self._restarts:
+                continue
+            retry = self._restart_after.get(session_id)
+            if retry is not None and now < retry:
+                continue
             with self.store.condition:
                 row = self.store.row("SELECT * FROM sessions WHERE id = ?", session_id)
                 needed = self.store.row(
@@ -1031,13 +1045,35 @@ class SessionManager:
                 )
             if row is None or row["state"] != "blocked":
                 self._lost.discard(session_id)
+                self._restart_after.pop(session_id, None)
                 continue
             if needed is None:
                 continue
+            task = asyncio.create_task(self._restart(row))
+            self._restarts[session_id] = task
+            self._tasks.add(task)
+            task.add_done_callback(self._restart_done)
+
+    async def _restart(self, row: sqlite3.Row) -> None:
+        session_id = row["id"]
+        try:
             await self._recover_session(row)
-            with self.store.condition:
-                if self.ledger._session(session_id)["state"] != "blocked":
-                    self._lost.discard(session_id)
+        finally:
+            # Any failed attempt, including a recover that timed out after a good start.
+            self._restart_after[session_id] = self._now() + RESTART_BACKOFF
+        with self.store.condition:
+            state = self.ledger._session(session_id)["state"]
+        if state != "blocked":
+            self._lost.discard(session_id)
+            self._restart_after.pop(session_id, None)
+
+    def _restart_done(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        for session_id, restart in list(self._restarts.items()):
+            if restart is task:
+                del self._restarts[session_id]
+        if not task.cancelled() and task.exception() is not None:
+            task.get_loop().call_exception_handler({"message": "Managed session restart failed"})
 
     async def _reap_turn(self, row: sqlite3.Row) -> None:
         session_id = row["session"]
