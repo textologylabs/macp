@@ -140,6 +140,7 @@ def test_session_initial_and_terminal_rules():
         "attachedWorkingRequiresConsentAndUnresolvedAcceptedDelivery": True,
     }
 
+
 def load_schema(name):
     return json.loads((CONTRACTS / "schemas" / f"{name}.json").read_text())
 
@@ -152,8 +153,12 @@ def test_wire_state_and_fact_vocabularies_match_tables():
     assert set(session["properties"]["state"]["enum"]) == SESSION_STATES
     assert set(session["properties"]["open"]["items"]["properties"]["state"]["enum"]) == states
     assert set(delivery["state"]["enum"]) == states
-    assert set(session["properties"]["open"]["items"]["properties"]["heldReason"]["enum"]) == set(held_reasons["managed"] + held_reasons["attached"])
-    assert set(delivery["heldReason"]["enum"]) == set(held_reasons["managed"] + held_reasons["attached"])
+    assert set(session["properties"]["open"]["items"]["properties"]["heldReason"]["enum"]) == set(
+        held_reasons["managed"] + held_reasons["attached"]
+    )
+    assert set(delivery["heldReason"]["enum"]) == set(
+        held_reasons["managed"] + held_reasons["attached"]
+    )
     assert set(delivery["facts"]["items"]["properties"]["fact"]["enum"]) >= DELIVERY_TERMINALS
     assert delivery["facts"]["items"]["properties"]["ordinal"]["type"] == "integer"
 
@@ -172,11 +177,20 @@ def test_wire_event_and_operation_vocabularies_match_interfaces():
     usage = definitions["usage"]["properties"]
     assert set(usage["scope"]["enum"]) == set(get_args(get_type_hints(Usage)["scope"]))
     assert set(usage["figures"]["required"]) == {
-        "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "contextTokens", "costUsd"
+        "inputTokens",
+        "outputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "contextTokens",
+        "costUsd",
     }
     assert set(get_type_hints(RawUsage)) == {
-        "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-        "context_tokens", "cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "context_tokens",
+        "cost_usd",
     }
 
     permission = load_schema("permission-request")["properties"]

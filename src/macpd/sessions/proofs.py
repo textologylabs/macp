@@ -33,7 +33,7 @@ class Proofs:
             raise invalid()
         if reason is not None and (result != "failed" or not _known_reason(reason)):
             raise invalid()
-        with self.store.condition, (nullcontext() if in_transaction else self.store.write()):
+        with self.store.condition, nullcontext() if in_transaction else self.store.write():
             session = self.ledger._session(session_id)
             tool, driver = session["tool_version"], session["driver_version"]
             if (
@@ -51,9 +51,12 @@ class Proofs:
                 *key,
             )
             if previous is not None and (
-                previous["source"] == "first-use" and (source == "free-check" and result == "proven")
-                or previous["result"] == "failed" and source == "first-use"
-                or previous["source"] == source and previous["result"] == result
+                previous["source"] == "first-use"
+                and (source == "free-check" and result == "proven")
+                or previous["result"] == "failed"
+                and source == "first-use"
+                or previous["source"] == source
+                and previous["result"] == result
             ):
                 return False
             self.store.run(
@@ -63,7 +66,11 @@ class Proofs:
                    ON CONFLICT(connector, adapter, tool_version, driver_version, capability)
                    DO UPDATE SET result = excluded.result, source = excluded.source,
                                  at = excluded.at, detail = excluded.detail""",
-                *key, result, source, self.ledger._now(), reason or detail,
+                *key,
+                result,
+                source,
+                self.ledger._now(),
+                reason or detail,
             )
             return True
 

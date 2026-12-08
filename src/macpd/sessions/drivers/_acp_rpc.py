@@ -68,8 +68,10 @@ def _validate_unicode(value: object) -> None:
 def _decode(line: bytes) -> Object:
     try:
         value = json.loads(
-            line.decode("utf-8"), object_pairs_hook=_object,
-            parse_constant=_reject_constant, parse_float=_finite_float,
+            line.decode("utf-8"),
+            object_pairs_hook=_object,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
         )
         if b"\\u" in line:
             _validate_unicode(value)
@@ -82,7 +84,8 @@ def _decode(line: bytes) -> Object:
 
 class Rpc:
     def __init__(
-        self, process: ManagedProcess,
+        self,
+        process: ManagedProcess,
         incoming: Callable[[str, Object, RpcId | None], Awaitable[None]],
         failed: Callable[[], Awaitable[None]],
     ) -> None:
@@ -102,10 +105,15 @@ class Rpc:
 
     async def _write(self, body: Object, guard: Callable[[], bool] | None = None) -> None:
         try:
-            wire = json.dumps(
-                {"jsonrpc": "2.0", **body}, ensure_ascii=True, allow_nan=False,
-                separators=(",", ":"),
-            ).encode("ascii") + b"\n"
+            wire = (
+                json.dumps(
+                    {"jsonrpc": "2.0", **body},
+                    ensure_ascii=True,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("ascii")
+                + b"\n"
+            )
         except (ValueError, TypeError, RecursionError):
             raise StreamError("Invalid outgoing ACP message.") from None
         if len(wire) - 1 > _MAX_LINE:
@@ -161,37 +169,50 @@ class Rpc:
         await self._write({"method": method, "params": params})
 
     async def reply(
-        self, request_id: RpcId, result: Object, *, guard: Callable[[], bool] | None = None,
+        self,
+        request_id: RpcId,
+        result: Object,
+        *,
+        guard: Callable[[], bool] | None = None,
     ) -> None:
         await self._write({"id": request_id, "result": result}, guard)
 
     async def refuse(self, request_id: RpcId) -> None:
-        await self._write({
-            "id": request_id, "error": {"code": -32601, "message": "Unsupported ACP method"},
-        })
+        await self._write(
+            {
+                "id": request_id,
+                "error": {"code": -32601, "message": "Unsupported ACP method"},
+            }
+        )
 
     async def _dispatch(self, value: Object) -> None:
         request_id = value.get("id")
         if "method" in value:
             method, params = value["method"], value.get("params", {})
             if (
-                not isinstance(method, str) or not method or not isinstance(params, dict)
-                or "error" in value or "result" in value
+                not isinstance(method, str)
+                or not method
+                or not isinstance(params, dict)
+                or "error" in value
+                or "result" in value
                 or ("id" in value and type(request_id) not in (str, int))
             ):
                 raise StreamError("Invalid ACP request or notification.")
             await self.incoming(method, params, request_id)
             return
         if (
-            type(request_id) is not int or request_id not in self._responses
-            or "params" in value or (("error" in value) == ("result" in value))
+            type(request_id) is not int
+            or request_id not in self._responses
+            or "params" in value
+            or (("error" in value) == ("result" in value))
         ):
             raise StreamError("Invalid or uncorrelated ACP response.")
         response = self._responses.pop(request_id)
         if "error" in value:
             error = value["error"]
             if (
-                not isinstance(error, dict) or type(error.get("code")) is not int
+                not isinstance(error, dict)
+                or type(error.get("code")) is not int
                 or not isinstance(error.get("message"), str)
             ):
                 raise StreamError("Invalid ACP error.")

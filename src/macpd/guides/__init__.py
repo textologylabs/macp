@@ -203,9 +203,7 @@ def guide_steps(steps: Any, *, mode: str) -> tuple[Object, ...]:
             not step.keys() <= {"stepId", "text", "anchor", "children"}
             or not isinstance(text, str)
             or not 1 <= len(text) <= _MAX_TEXT
-            or (
-                ("anchor" in step or mode == "drill") and not isinstance(step.get("anchor"), dict)
-            )
+            or (("anchor" in step or mode == "drill") and not isinstance(step.get("anchor"), dict))
         ):
             raise ValueError("Invalid guide wire step")
     return nodes
@@ -329,9 +327,7 @@ def validate_plan(
             "revision": request["revision"],
         }
     elif isinstance(selector, dict) and selector.keys() == {"url"}:
-        source = _external_source(
-            _requested_url(selector["url"], request_text), None, references
-        )
+        source = _external_source(_requested_url(selector["url"], request_text), None, references)
     elif files is not None and _file_selector(selector) is not None:
         path = _file_selector(selector)
         if path is None or path not in files:
@@ -419,7 +415,12 @@ def _file_step(
     }
     if not value.keys() <= {"stepId", "text", "quote"}:
         raise ValueError("Invalid guide step")
-    step["anchor"] = {"source": anchor_source, "start": start, "end": start + len(quote), "quote": quote}
+    step["anchor"] = {
+        "source": anchor_source,
+        "start": start,
+        "end": start + len(quote),
+        "quote": quote,
+    }
     return step
 
 

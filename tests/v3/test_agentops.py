@@ -194,12 +194,15 @@ def test_stage_then_answer_through_shared_handler(case, depth):
         source = anchor["source"]
         assert source["locator"] == f"file:{path}"
         assert anchor["quote"] == excerpt[anchor["start"] : anchor["end"]] == quote
-        assert store.external_preview(
-            store.authenticate(store.workspace.human.token),
-            result["message_id"],
-            source["sourceId"],
-            source["revision"],
-        )["text"] == excerpt
+        assert (
+            store.external_preview(
+                store.authenticate(store.workspace.human.token),
+                result["message_id"],
+                source["sourceId"],
+                source["revision"],
+            )["text"]
+            == excerpt
+        )
     assert ledger._delivery(delivery)["outcome_message"] == result["message_id"]
     assert ledger._delivery(delivery)["state"] == "answered"
     assert ledger._delivery(delivery)["slot_released"] == 1

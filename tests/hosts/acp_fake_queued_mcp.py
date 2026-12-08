@@ -76,10 +76,22 @@ class QueuedMcpPeer(Peer):
             command, args = self.server["command"], self.server["args"]
             env = {entry["name"]: entry["value"] for entry in self.server["env"]}
             child = self.child = subprocess.Popen(
-                [sys.executable, "-I", "-B", "-c", _MCP_BOOTSTRAP,
-                 str(gate_read), str(report_write), command, *args],
-                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                env=env, pass_fds=(gate_read, report_write),
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    _MCP_BOOTSTRAP,
+                    str(gate_read),
+                    str(report_write),
+                    command,
+                    *args,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                pass_fds=(gate_read, report_write),
             )
         finally:
             for fd in (gate_read, report_write):
@@ -92,14 +104,20 @@ class QueuedMcpPeer(Peer):
         frames = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"method": "notifications/initialized"},
-            {"id": 2, "method": "tools/call", "params": {
-                "name": "start_guide",
-                "arguments": json.loads((self.folder / "queued-guide.json").read_bytes())["input"],
-            }},
+            {
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "start_guide",
+                    "arguments": json.loads((self.folder / "queued-guide.json").read_bytes())[
+                        "input"
+                    ],
+                },
+            },
         ]
-        child.stdin.write(b"".join(
-            json.dumps({"jsonrpc": "2.0", **frame}).encode() + b"\n" for frame in frames
-        ))
+        child.stdin.write(
+            b"".join(json.dumps({"jsonrpc": "2.0", **frame}).encode() + b"\n" for frame in frames)
+        )
         child.stdin.flush()
         self.record({"queued_mcp": {"child_pid": child.pid}})
 

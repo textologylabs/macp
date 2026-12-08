@@ -70,7 +70,11 @@ def _module_root() -> str:
 def _private_directory(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
-    if stat.S_IMODE(info.st_mode) != 0o700 or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+    if (
+        stat.S_IMODE(info.st_mode) != 0o700
+        or not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+    ):
         raise PermissionError("Managed session scratch must be a private directory")
 
 
@@ -126,9 +130,14 @@ def _close_pipes(transport: asyncio.SubprocessTransport) -> None:
 
 class _ManagedProcess:
     def __init__(
-        self, transport: asyncio.SubprocessTransport, pipes: _Pipes,
-        reader: asyncio.StreamReader, control: asyncio.StreamWriter,
-        pid: int, started_at: datetime, revoke: Callable[[], None],
+        self,
+        transport: asyncio.SubprocessTransport,
+        pipes: _Pipes,
+        reader: asyncio.StreamReader,
+        control: asyncio.StreamWriter,
+        pid: int,
+        started_at: datetime,
+        revoke: Callable[[], None],
     ) -> None:
         self._transport = transport
         self._pipes = pipes
@@ -188,7 +197,9 @@ class ManagedHost:
     """Launch adapters only through a watchdog that owns their process groups."""
 
     def __init__(
-        self, scratch_root: Path, agent_ops_server: Callable[[str], StdioServer],
+        self,
+        scratch_root: Path,
+        agent_ops_server: Callable[[str], StdioServer],
         revoke_agent_ops: Callable[[str], None],
     ) -> None:
         self._root = scratch_root.absolute()
@@ -225,11 +236,18 @@ class ManagedHost:
         _LOG.info("%s %s", _redact(message), _safe(fields))
 
     async def launch(
-        self, session_id: str, executable: Path, args: Sequence[str], *,
-        cwd: Path, env: Mapping[str, str],
+        self,
+        session_id: str,
+        executable: Path,
+        args: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
     ) -> _ManagedProcess:
         if not executable.is_absolute() or not cwd.is_absolute():
-            raise OSError(errno.EINVAL, "The managed executable and working directory must be absolute")
+            raise OSError(
+                errno.EINVAL, "The managed executable and working directory must be absolute"
+            )
         if TOKEN_ENV in env or SOCKET_ENV in env:
             raise OSError(errno.EINVAL, "Agent Ops credentials belong to the MCP child")
         async with self._locks.setdefault(session_id, asyncio.Lock()):
@@ -238,13 +256,20 @@ class ManagedHost:
             previous = self._processes.get(session_id)
             if previous is not None:
                 if not previous._result.done():
-                    raise OSError(errno.EBUSY, "A managed process is already running for this session")
+                    raise OSError(
+                        errno.EBUSY, "A managed process is already running for this session"
+                    )
                 await previous.terminate_group()
                 self._processes.pop(session_id, None)
-            request = json.dumps([str(executable), list(args), str(cwd), dict(env)]).encode("ascii") + b"\n"
+            request = (
+                json.dumps([str(executable), list(args), str(cwd), dict(env)]).encode("ascii")
+                + b"\n"
+            )
             managed = await self._spawn(session_id, self.scratch(session_id), request)
             self._processes[session_id] = managed
-            managed._result.add_done_callback(lambda task: self._finished(session_id, managed, task))
+            managed._result.add_done_callback(
+                lambda task: self._finished(session_id, managed, task)
+            )
             managed._pipes.finished.add_done_callback(lambda _: self._forget(session_id, managed))
             return managed
 
@@ -257,18 +282,34 @@ class ManagedHost:
         try:
             with child:
                 transport, _ = await loop.subprocess_exec(
-                    lambda: pipes, sys.executable, "-I", "-S", "-B", "-c", _BOOTSTRAP,
-                    _module_root(), str(child.fileno()), str(scratch), pass_fds=(child.fileno(),),
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE, start_new_session=True, env={},
+                    lambda: pipes,
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-c",
+                    _BOOTSTRAP,
+                    _module_root(),
+                    str(child.fileno()),
+                    str(scratch),
+                    pass_fds=(child.fileno(),),
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                    env={},
                 )
             reader, control = await asyncio.open_connection(sock=parent)
             control.write(request)
             await control.drain()
             record = await asyncio.wait_for(_record(reader), timeout=_START_TIMEOUT)
             return _ManagedProcess(
-                transport, pipes, reader, control,
-                int(record["pid"]), datetime.fromisoformat(record["started_at"]),
+                transport,
+                pipes,
+                reader,
+                control,
+                int(record["pid"]),
+                datetime.fromisoformat(record["started_at"]),
                 lambda: self._revoke_binding(session_id),
             )
         except BaseException:
@@ -313,7 +354,9 @@ class ManagedHost:
                     finally:
                         if managed._result.done():
                             self._processes.pop(session_id, None)
-                await asyncio.wait_for(self._wait_for_previous(self.scratch(session_id)), _START_TIMEOUT)
+                await asyncio.wait_for(
+                    self._wait_for_previous(self.scratch(session_id)), _START_TIMEOUT
+                )
             finally:
                 self._reaping.discard(session_id)
 

@@ -150,8 +150,11 @@ def _verify_config(reply: Object, requested_model: str | None) -> None:
     options = reply.get("configOptions") or []
     if not isinstance(options, list):
         raise AcpError("stream-invalid")
-    current = {option.get("id"): option.get("currentValue") for option in options
-               if isinstance(option, dict) and isinstance(option.get("id"), str)}
+    current = {
+        option.get("id"): option.get("currentValue")
+        for option in options
+        if isinstance(option, dict) and isinstance(option.get("id"), str)
+    }
     mode = _mapping(reply.get("modes")).get("currentModeId")
     modes = [item for item in (mode, current.get("mode")) if item is not None]
     if not modes or any(item != "default" for item in modes):
@@ -226,10 +229,14 @@ class _Connection:
             return
         if method == "_auth/status_update":
             status = _mapping(params.get("authStatus"))
-            await self._auth_changed(_auth_reason({
-                "kind": status.get("kind"),
-                "plan": _mapping(status.get("account")).get("plan"),
-            }))
+            await self._auth_changed(
+                _auth_reason(
+                    {
+                        "kind": status.get("kind"),
+                        "plan": _mapping(status.get("account")).get("plan"),
+                    }
+                )
+            )
             return
         if method == "$/cancel_request":
             target = params.get("requestId")
@@ -241,8 +248,11 @@ class _Connection:
                     await self.turn.events.permission_withdrawn(permission.tool_call_id)
             return
         # No delivery is active during setup or while replaying session/load.
-        if (method != "session/update" or self.native_id is None
-                or params.get("sessionId") != self.native_id):
+        if (
+            method != "session/update"
+            or self.native_id is None
+            or params.get("sessionId") != self.native_id
+        ):
             return
         update = _mapping(params.get("update"))
         update_type = update.get("sessionUpdate")
@@ -252,7 +262,8 @@ class _Connection:
             options = update.get("configOptions")
             if isinstance(options, list) and any(
                 _mapping(option).get("id") == "mode"
-                and _mapping(option).get("currentValue") != "default" for option in options
+                and _mapping(option).get("currentValue") != "default"
+                for option in options
             ):
                 raise StreamError("Unexpected Claude ACP permission mode.")
         if self.turn is not None and self.auth_failure is None:
@@ -261,7 +272,9 @@ class _Connection:
     async def _permission(self, params: Object, request_id: RpcId) -> None:
         turn = self.turn
         if (
-            turn is None or turn.cancelling or params.get("sessionId") != self.native_id
+            turn is None
+            or turn.cancelling
+            or params.get("sessionId") != self.native_id
             or self.auth_failure is not None
         ):
             await self.rpc.reply(request_id, {"outcome": {"outcome": "cancelled"}})
@@ -287,7 +300,10 @@ class _Connection:
             self.rpc.abort()
 
     async def _reply_permission(
-        self, turn: _Turn, request_id: RpcId, tool_call_id: str | None,
+        self,
+        turn: _Turn,
+        request_id: RpcId,
+        tool_call_id: str | None,
         choice: asyncio.Future[PermissionResult],
     ) -> None:
         result = await choice
@@ -470,7 +486,11 @@ class AcpDriver:
         sid = f"acp-version-{uuid4()}"
         scratch = self.host.scratch(sid)
         child = await self.host.launch(
-            sid, self.config.claude, ("--version",), cwd=scratch, env=_environment(scratch),
+            sid,
+            self.config.claude,
+            ("--version",),
+            cwd=scratch,
+            env=_environment(scratch),
         )
 
         async def read_version() -> str:
@@ -479,7 +499,9 @@ class AcpDriver:
                 output.extend(chunk)
                 if len(output) > 256:
                     raise AcpError("update-needed")
-            match = re.fullmatch(rb"(" + _VERSION.encode("ascii") + rb")(?: \(Claude Code\))?\s*", output)
+            match = re.fullmatch(
+                rb"(" + _VERSION.encode("ascii") + rb")(?: \(Claude Code\))?\s*", output
+            )
             if await child.wait() != 0 or match is None:
                 raise AcpError("update-needed")
             version = match[1].decode("ascii")
@@ -510,8 +532,11 @@ class AcpDriver:
             env["CLAUDE_AGENT_ACP_PROTOCOL"] = "v1"
             env["CLAUDE_CODE_EXECUTABLE"] = str(self.config.claude)
             process = await self.host.launch(
-                sid, self.config.node, (str(self.config.entry),),
-                cwd=cwd if cwd is not None else scratch, env=env,
+                sid,
+                self.config.node,
+                (str(self.config.entry),),
+                cwd=cwd if cwd is not None else scratch,
+                env=env,
             )
         except AdapterError:
             raise
@@ -519,20 +544,26 @@ class AcpDriver:
             raise AcpError("launch-failed") from None
         connection.rpc = Rpc(process, connection.incoming, connection.failed)
         try:
-            hello = await connection.request("initialize", {
-                "protocolVersion": 1,
-                "clientCapabilities": {
-                    "fs": {"readTextFile": False, "writeTextFile": False},
-                    "terminal": False,
-                    "auth": {"status": {}},
+            hello = await connection.request(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {
+                        "fs": {"readTextFile": False, "writeTextFile": False},
+                        "terminal": False,
+                        "auth": {"status": {}},
+                    },
                 },
-            })
+            )
             if (
-                type(hello.get("protocolVersion")) is not int or hello["protocolVersion"] != 1
+                type(hello.get("protocolVersion")) is not int
+                or hello["protocolVersion"] != 1
                 or _mapping(hello.get("agentInfo")).get("version") != _ADAPTER_VERSION
             ):
                 raise AcpError("update-needed")
-            connection.can_load = _mapping(hello.get("agentCapabilities")).get("loadSession") is True
+            connection.can_load = (
+                _mapping(hello.get("agentCapabilities")).get("loadSession") is True
+            )
             await connection.authorize()
             return connection
         except BaseException as error:
@@ -586,12 +617,16 @@ class AcpDriver:
             params = _setup_params(spec, persist_session=self.config.persist_session)
             # The credential is carried only in this ACP stdio MCP descriptor.
             server = self.host.agent_ops_server(sid)
-            params["mcpServers"] = [{
-                "name": server["name"],
-                "command": str(server["command"]),
-                "args": list(server["args"]),
-                "env": [{"name": name, "value": value} for name, value in server["env"].items()],
-            }]
+            params["mcpServers"] = [
+                {
+                    "name": server["name"],
+                    "command": str(server["command"]),
+                    "args": list(server["args"]),
+                    "env": [
+                        {"name": name, "value": value} for name, value in server["env"].items()
+                    ],
+                }
+            ]
             connection.service_enabled = server["name"] == "macp"
             method = "session/new"
             if native_id is not None:
@@ -602,7 +637,8 @@ class AcpDriver:
             reply = await connection.request(method, params)
             identifier = reply.get("sessionId", native_id)
             if (
-                not isinstance(identifier, str) or _NATIVE_ID.fullmatch(identifier) is None
+                not isinstance(identifier, str)
+                or _NATIVE_ID.fullmatch(identifier) is None
                 or (native_id is not None and native_id != identifier)
             ):
                 raise AcpError("stream-invalid")
@@ -638,9 +674,15 @@ class AcpDriver:
         sid = spec["id"]
         if connection.turn is not None or sid in self._preparing:
             raise AcpError("busy")
-        turn = _Turn(delivery["id"], AcpTurn(
-            delivery, sink, self.host.now, service_enabled=connection.service_enabled,
-        ))
+        turn = _Turn(
+            delivery["id"],
+            AcpTurn(
+                delivery,
+                sink,
+                self.host.now,
+                service_enabled=connection.service_enabled,
+            ),
+        )
         if connection.rpc.dead or connection.closing:
             replacement = await self._resume_delivery(session, connection, turn)
             if replacement is None:
@@ -654,7 +696,10 @@ class AcpDriver:
             raise AcpError("stream-invalid") from None
 
     async def _resume_delivery(
-        self, session: Session, previous: _Connection, turn: _Turn,
+        self,
+        session: Session,
+        previous: _Connection,
+        turn: _Turn,
     ) -> _Connection | None:
         spec = session["spec"]
         sid = spec["id"]
@@ -692,7 +737,10 @@ class AcpDriver:
         return False if connection is None else await connection.interrupt(delivery_id)
 
     async def recover(
-        self, session: Session, open_deliveries: Sequence[OpenDelivery], sink: EventSink,
+        self,
+        session: Session,
+        open_deliveries: Sequence[OpenDelivery],
+        sink: EventSink,
     ) -> Recovered:
         # The manager applies its journal and marks interrupted work separately.
         await self.close(session)

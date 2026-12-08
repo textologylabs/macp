@@ -18,7 +18,15 @@ HERE = Path(__file__).resolve().parent
 TREE = HERE.parents[2]
 ARTIFACTS = HERE / ".artifacts"
 SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
-CASE_BUDGETS = {"full": 5, "guide": 1, "deny": 1, "cancel": 1, "allow": 1, "recover": 2, "timeout": 1}
+CASE_BUDGETS = {
+    "full": 5,
+    "guide": 1,
+    "deny": 1,
+    "cancel": 1,
+    "allow": 1,
+    "recover": 2,
+    "timeout": 1,
+}
 PERSISTENT_CASES = {"full", "recover"}
 PACKAGE = HERE / "node_modules" / "@agentclientprotocol" / "claude-agent-acp"
 TRANSCRIPT_NAME = "01234567-89ab-cdef-0123-456789abcdef.jsonl"
@@ -40,7 +48,9 @@ def _bucket(root: Path) -> Path:
         raise ValueError("Claude projects must be a canonical directory")
     encoded = _project_component(root)
     if len(encoded) > 200:
-        raise ValueError("The canonical project path exceeds the supported transcript encoding length")
+        raise ValueError(
+            "The canonical project path exceeds the supported transcript encoding length"
+        )
     return projects / encoded
 
 
@@ -73,11 +83,13 @@ def _profile(root: Path, results: Path, bucket: Path | None) -> str:
     if bucket is not None:
         bucket_filter = _literal("literal", bucket)
         transcript_filter = _transcript_filter(bucket)
-        rules.extend([
-            f"(allow file-write-create (require-all (vnode-type DIRECTORY) {bucket_filter}))",
-            f"(allow file-write-create (require-all (vnode-type REGULAR-FILE) {transcript_filter}))",
-            f"(allow file-write-data {transcript_filter})",
-        ])
+        rules.extend(
+            [
+                f"(allow file-write-create (require-all (vnode-type DIRECTORY) {bucket_filter}))",
+                f"(allow file-write-create (require-all (vnode-type REGULAR-FILE) {transcript_filter}))",
+                f"(allow file-write-data {transcript_filter})",
+            ]
+        )
     return "\n".join(rules)
 
 
@@ -89,7 +101,9 @@ def _check_operation():
 
     def operation(name: str, path: Path) -> bool:
         # SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT
-        result = check(os.getpid(), name.encode("ascii"), 0x40000001, ctypes.c_char_p(os.fsencode(path)))
+        result = check(
+            os.getpid(), name.encode("ascii"), 0x40000001, ctypes.c_char_p(os.fsencode(path))
+        )
         if result not in (0, 1):
             raise RuntimeError("Darwin sandbox_check could not verify the live write fence")
         return result == 0
@@ -225,17 +239,36 @@ def main(argv=None) -> int:
             if bucket is not None and os.path.lexists(bucket):
                 raise ValueError("The fresh Claude transcript bucket already exists")
             command = [
-                str(SANDBOX_EXEC), "-p", _profile(root, results, bucket),
-                str(python), "-B", "-m", "pytest", "-q", "-m", "live",
-                "-o", f"cache_dir={root / 'cache'}", str(HERE / "test_live.py"),
-                "--acp-live", "--acp-live-case", args.case, "--acp-live-budget", str(args.budget),
+                str(SANDBOX_EXEC),
+                "-p",
+                _profile(root, results, bucket),
+                str(python),
+                "-B",
+                "-m",
+                "pytest",
+                "-q",
+                "-m",
+                "live",
+                "-o",
+                f"cache_dir={root / 'cache'}",
+                str(HERE / "test_live.py"),
+                "--acp-live",
+                "--acp-live-case",
+                args.case,
+                "--acp-live-budget",
+                str(args.budget),
             ]
             if args.no_persist:
                 command.append("--no-persist")
             status = subprocess.run(
-                command, cwd=TREE, env=_child_environment(root, results, node, entry, claude),
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                check=False, umask=0o077,
+                command,
+                cwd=TREE,
+                env=_child_environment(root, results, node, entry, claude),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                umask=0o077,
             )
         finally:
             shutil.rmtree(root)

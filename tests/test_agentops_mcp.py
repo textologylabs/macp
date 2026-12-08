@@ -186,6 +186,7 @@ def test_early_rejection_drains_delayed_body(
     if status == 409:
         turns.clear()
     if status == 503:
+
         def unavailable(*args):
             raise sqlite3.OperationalError("synthetic storage failure")
 

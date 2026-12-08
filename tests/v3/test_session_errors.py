@@ -29,7 +29,11 @@ async def test_permission_decision_cannot_allow_after_stop(managed):
     delivery = managed.delivery(message)["id"]
     await managed.driver.emit(delivery, "accepted")
     await managed.driver.permission(
-        delivery, "review", tool="Bash", summary="Run a command", action="command",
+        delivery,
+        "review",
+        tool="Bash",
+        summary="Run a command",
+        action="command",
         detail={"command": "echo sample", "cwd": str(managed.folder)},
         expires_at=managed.clock.now() + timedelta(minutes=30),
     )
@@ -52,8 +56,12 @@ async def test_unsupported_profile_refused_before_driver_check(managed, monkeypa
     monkeypatch.setattr(managed.driver, "check", unexpected_check)
     with pytest.raises(AdapterError) as caught:
         await managed.manager.create(
-            managed.owner, endpoint=session["endpoint"], conversation=session["conversation"],
-            name="personal", folder=managed.folder, profile="personal",
+            managed.owner,
+            endpoint=session["endpoint"],
+            conversation=session["conversation"],
+            name="personal",
+            folder=managed.folder,
+            profile="personal",
         )
     assert caught.value.code == "unsupported"
 
@@ -66,7 +74,9 @@ async def test_open_os_error_records_safe_block_reason(managed, monkeypatch):
     monkeypatch.setattr(managed.driver, "open", failed_open)
     session = await managed.open()
     assert (session["state"], session["reason"], session["native_id"]) == (
-        "blocked", "launch-failed", None,
+        "blocked",
+        "launch-failed",
+        None,
     )
     assert "/private/sensitive-provider-path" not in session["detail"]
 
@@ -141,16 +151,28 @@ async def test_slow_setup_does_not_hold_the_manager_lock(managed, monkeypatch):
         await opening
 
 
-@pytest.mark.parametrize(("kind", "payload"), [
-    ("usage", {}),
-    ("ended", {}),
-    ("permission", {
-        "id": "call", "tool": None, "summary": "Edit a file", "action": "edit", "detail": [],
-    }),
-])
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("usage", {}),
+        ("ended", {}),
+        (
+            "permission",
+            {
+                "id": "call",
+                "tool": None,
+                "summary": "Edit a file",
+                "action": "edit",
+                "detail": [],
+            },
+        ),
+    ],
+)
 @asynchronous
 async def test_recovery_settles_malformed_journal_without_blocking_other_sessions(
-    managed, kind, payload,
+    managed,
+    kind,
+    payload,
 ):
     first = await managed.open("first")
     second = await managed.open("second")
@@ -161,7 +183,10 @@ async def test_recovery_settles_malformed_journal_without_blocking_other_session
     intact = managed.ask(second)
     with managed.store.condition, managed.store.write():
         managed.ledger.record_adapter_event(
-            broken, 2, managed.clock.now().isoformat(), kind,
+            broken,
+            2,
+            managed.clock.now().isoformat(),
+            kind,
             {**payload, "expires_at": (managed.clock.now() + timedelta(minutes=30)).isoformat()},
         )
 
@@ -187,7 +212,12 @@ async def test_guide_first_use_proves_only_the_staged_version_and_stops_admissio
         """SELECT tool_version, driver_version, result, source FROM capability_proofs
            WHERE capability = 'guide.plan'"""
     )
-    assert tuple(proof) == (session["tool_version"], session["driver_version"], "proven", "first-use")
+    assert tuple(proof) == (
+        session["tool_version"],
+        session["driver_version"],
+        "proven",
+        "first-use",
+    )
     assert "guide.plan" not in managed.manager.proofs.resolve(session["id"])["assumed"]
 
     assert await managed.manager.stop(session["id"])
@@ -214,9 +244,16 @@ async def test_late_permission_is_withdrawn_once_after_terminal(managed):
         observed.append(decision)
 
     event = {
-        "delivery_id": delivery, "seq": 2, "at": managed.clock.now(), "kind": "permission",
-        "id": "late", "tool": "Bash", "summary": "Run a command", "action": "command",
-        "detail": {}, "expires_at": managed.clock.now() + timedelta(minutes=30),
+        "delivery_id": delivery,
+        "seq": 2,
+        "at": managed.clock.now(),
+        "kind": "permission",
+        "id": "late",
+        "tool": "Bash",
+        "summary": "Run a command",
+        "action": "command",
+        "detail": {},
+        "expires_at": managed.clock.now() + timedelta(minutes=30),
         "settle": settle,
     }
     sink = managed.driver.turns[delivery].sink
@@ -255,9 +292,10 @@ async def test_hard_deadline_fences_binding_without_waiting_for_pulse(managed):
     await managed.driver.emit(delivery, "text", block="Late response")
     managed.clock.advance(minutes=60)
 
-    assert active_delivery(
-        managed.store, session["id"], clock=lambda: managed.clock.now().isoformat()
-    ) is None
+    assert (
+        active_delivery(managed.store, session["id"], clock=lambda: managed.clock.now().isoformat())
+        is None
+    )
     await managed.driver.emit(delivery, "ended", outcome="completed")
     row = managed.delivery(message)
     assert (row["state"], row["failure"]) == ("failed", "timeout")
@@ -298,8 +336,13 @@ async def test_remembered_edit_checks_native_single_target_and_discards_contents
 
     async def request_edit(name, path, native):
         await managed.driver.permission(
-            delivery, name, tool="Write", summary="Edit a file", action="edit",
-            detail={"path": path, "cwd": str(managed.folder)}, tool_input=native,
+            delivery,
+            name,
+            tool="Write",
+            summary="Edit a file",
+            action="edit",
+            detail={"path": path, "cwd": str(managed.folder)},
+            tool_input=native,
             expires_at=managed.clock.now() + timedelta(minutes=30),
         )
         return managed.store.row(
@@ -316,7 +359,9 @@ async def test_remembered_edit_checks_native_single_target_and_discards_contents
     assert second["state"] == "allowed"
     await asyncio.sleep(0)
     assert managed.driver.turns[delivery].permission_settlements["auto"]["decision"] == "allow"
-    for row in managed.store.rows("SELECT payload FROM native_turn_events WHERE delivery = ?", delivery):
+    for row in managed.store.rows(
+        "SELECT payload FROM native_turn_events WHERE delivery = ?", delivery
+    ):
         assert raw_content.encode() not in row["payload"]
 
     protected = str(managed.folder / ".claude" / "settings.json")

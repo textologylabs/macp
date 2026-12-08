@@ -309,10 +309,16 @@ class _Connection(socketserver.StreamRequestHandler):
                         principal = replace(principal, leases=session.leases)
                         result = (
                             route(
-                                store, principal, session.capabilities, request.method,
-                                request.target, raw, request.headers.get("last-event-id"),
+                                store,
+                                principal,
+                                session.capabilities,
+                                request.method,
+                                request.target,
+                                raw,
+                                request.headers.get("last-event-id"),
                             )
-                            if runtime is None else None
+                            if runtime is None
+                            else None
                         )
                 if result is None:
                     assert runtime is not None and session is not None
@@ -326,15 +332,24 @@ class _Connection(socketserver.StreamRequestHandler):
 
                     # The loop needs the store condition to apply manager transitions.
                     result = routing.session_write_route(
-                        runtime, session.capabilities, request.method, request.target, raw,
+                        runtime,
+                        session.capabilities,
+                        request.method,
+                        request.target,
+                        raw,
                         authorize=authorize_managed,
                     )
                     if result is None:
                         with store.condition:
                             principal = authorize_managed()
                             result = route(
-                                store, principal, session.capabilities, request.method,
-                                request.target, raw, request.headers.get("last-event-id"),
+                                store,
+                                principal,
+                                session.capabilities,
+                                request.method,
+                                request.target,
+                                raw,
+                                request.headers.get("last-event-id"),
                             )
                 if isinstance(result, EventStream):
                     assert session is not None

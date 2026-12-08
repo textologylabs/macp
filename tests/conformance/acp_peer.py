@@ -45,7 +45,11 @@ class ConformanceAcpHost(FakeHost):
             (scratch / name).unlink(missing_ok=True)
         (scratch / ".acp-fake.json").write_text(json.dumps({"auth": self.auth}))
         return await self.process_host.launch(
-            session_id, executable, args, cwd=cwd, env={**env, "HOME": str(self.home)},
+            session_id,
+            executable,
+            args,
+            cwd=cwd,
+            env={**env, "HOME": str(self.home)},
         )
 
     async def reap(self, session_id):
@@ -111,7 +115,9 @@ class ScriptedAcpPeer:
 
     def _events(self, delivery, kind):
         return self.case.store.rows(
-            "SELECT seq FROM native_turn_events WHERE delivery = ? AND kind = ?", delivery, kind,
+            "SELECT seq FROM native_turn_events WHERE delivery = ? AND kind = ?",
+            delivery,
+            kind,
         )
 
     async def accept(self, delivery):

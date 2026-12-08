@@ -27,7 +27,9 @@ pytestmark = pytest.mark.live
 _TERMINAL = {"answered", "failed", "cancelled"}
 _NATIVE_TOOL_END = {"completed", "failed", "cancelled"}
 _ADAPTER_VERSION = "0.109.0"
-_REFUSAL_TEXT = re.compile(r"\b(?:permission denied|not permitted|user denied|command (?:blocked|rejected))\b", re.I)
+_REFUSAL_TEXT = re.compile(
+    r"\b(?:permission denied|not permitted|user denied|command (?:blocked|rejected))\b", re.I
+)
 _TIMEOUT_TEXT = re.compile(r"\b(?:timed out|timeout exceeded|command timeout)\b", re.I)
 _BACKGROUND = re.compile(
     r"\b(?:running (?:asynchronously|in (?:the )?background)|backgrounded|"
@@ -39,12 +41,20 @@ _TREE = Path(__file__).resolve().parents[3]
 _GUIDE = {
     "kind": "walkthrough",
     "plan": {
-        "kind": "start", "mode": "walkthrough", "planId": "live-guide", "revision": 1,
-        "source": {"file": "sample.txt"}, "fallback": "A small release checklist.",
+        "kind": "start",
+        "mode": "walkthrough",
+        "planId": "live-guide",
+        "revision": 1,
+        "source": {"file": "sample.txt"},
+        "fallback": "A small release checklist.",
         "steps": [
-            {"stepId": "check", "text": "Check the release", "children": [
-                {"stepId": "notes", "text": "Read the release notes"},
-            ]},
+            {
+                "stepId": "check",
+                "text": "Check the release",
+                "children": [
+                    {"stepId": "notes", "text": "Read the release notes"},
+                ],
+            },
             {"stepId": "publish", "text": "Prepare to publish"},
         ],
     },
@@ -109,17 +119,33 @@ class NativeCall:
         raw = _object(update.get("rawOutput"))
         meta = _object(update.get("_meta"))
         terminal = _object(meta.get("terminal_exit"))
-        terminal_code = terminal.get("exit_code") if terminal.get("terminal_id") == update.get("toolCallId") else None
+        terminal_code = (
+            terminal.get("exit_code")
+            if terminal.get("terminal_id") == update.get("toolCallId")
+            else None
+        )
         for code in (terminal_code, raw.get("exitCode"), raw.get("exit_code")):
             if type(code) is int and -999 <= code <= 999:
                 self.exit_code = code
-        self.backgrounded |= any(raw.get(key) is True for key in (
-            "runningInBackground", "isBackground", "backgrounded", "async",
-        )) or any(isinstance(raw.get(key), str) for key in ("backgroundTaskId", "background_task_id"))
-        for value in _strings([
-            update.get("rawOutput"), update.get("content"),
-            meta.get("terminal_output_delta"), meta.get("terminal_output"),
-        ]):
+        self.backgrounded |= any(
+            raw.get(key) is True
+            for key in (
+                "runningInBackground",
+                "isBackground",
+                "backgrounded",
+                "async",
+            )
+        ) or any(
+            isinstance(raw.get(key), str) for key in ("backgroundTaskId", "background_task_id")
+        )
+        for value in _strings(
+            [
+                update.get("rawOutput"),
+                update.get("content"),
+                meta.get("terminal_output_delta"),
+                meta.get("terminal_output"),
+            ]
+        ):
             self.timeout |= _TIMEOUT_TEXT.search(value) is not None
             self.refusal |= _REFUSAL_TEXT.search(value) is not None
             self.backgrounded |= _BACKGROUND.search(value) is not None
@@ -168,15 +194,22 @@ class Capture:
                 meta = _object(_object(call.get("_meta")).get("claudeCode"))
                 options = params.get("options")
                 if (
-                    raw.get("command") == pending.command and raw.get("cwd", str(project)) == str(project)
+                    raw.get("command") == pending.command
+                    and raw.get("cwd", str(project)) == str(project)
                     and set(raw) <= {"command", "description", "command_description", "cwd"}
-                    and call.get("name") == "Bash" and call.get("kind") == "execute"
-                    and meta.get("toolName") in (None, "Bash") and meta.get("parentToolUseId") is None
+                    and call.get("name") == "Bash"
+                    and call.get("kind") == "execute"
+                    and meta.get("toolName") in (None, "Bash")
+                    and meta.get("parentToolUseId") is None
                     and isinstance(options, list)
                 ):
-                    pairs = [(_object(option).get("kind"), _object(option).get("optionId"))
-                             for option in options]
-                    pending.matches.append((rpc.process, frame.get("id"), call.get("toolCallId"), pairs))
+                    pairs = [
+                        (_object(option).get("kind"), _object(option).get("optionId"))
+                        for option in options
+                    ]
+                    pending.matches.append(
+                        (rpc.process, frame.get("id"), call.get("toolCallId"), pairs)
+                    )
             elif pending is not None and method == "session/update":
                 update = _object(params.get("update"))
                 call_id = update.get("toolCallId")
@@ -188,7 +221,11 @@ class Capture:
                 elif isinstance(call_id, str):
                     meta = _object(_object(update.get("_meta")).get("claudeCode"))
                     name = update.get("name") or meta.get("toolName")
-                    if pending.candidate is None and name == "Bash" and update.get("kind") == "execute":
+                    if (
+                        pending.candidate is None
+                        and name == "Bash"
+                        and update.get("kind") == "execute"
+                    ):
                         pending.candidate = candidate
                     if pending.candidate == candidate:
                         pending.candidate_exact |= (
@@ -197,9 +234,15 @@ class Capture:
                         )
                         if update.get("status") in _NATIVE_TOOL_END:
                             pending.candidate_status = update["status"]
-                        pending.candidate_refusal |= any(_REFUSAL_TEXT.search(value) is not None for value in _strings([
-                            update.get("rawOutput"), update.get("content"),
-                        ]))
+                        pending.candidate_refusal |= any(
+                            _REFUSAL_TEXT.search(value) is not None
+                            for value in _strings(
+                                [
+                                    update.get("rawOutput"),
+                                    update.get("content"),
+                                ]
+                            )
+                        )
             result = frame.get("result")
             if isinstance(result, dict) and result.get("stopReason") in {"cancelled", "end_turn"}:
                 self.stops.append(result["stopReason"])
@@ -257,19 +300,30 @@ class Harness:
         # All entries are fixed labels, comparisons, enumerated statuses or bounded numbers.
         # Provider strings and raw frames never cross this boundary.
         data = json.dumps({"step": step, **observations}, separators=(",", ":"))
-        _require(len(data) <= 1024 and self.results.stat().st_size + len(data) < 16_000,
-                 "ACP live evidence bound exceeded")
+        _require(
+            len(data) <= 1024 and self.results.stat().st_size + len(data) < 16_000,
+            "ACP live evidence bound exceeded",
+        )
         with self.results.open("a", encoding="utf-8") as output:
             output.write(data + "\n")
 
     def open(self, service):
         self.use(service)
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
-        session = self.runtime.call(lambda manager: manager.create(
-            self.owner, endpoint="worker", conversation="direct", name="ACP live worker",
-            folder=self.project, driver_version=_ADAPTER_VERSION, declared_capabilities={"guide.plan": True},
-        ))
-        _require(session["state"] == "ready" and session["native_id"], "Managed ACP session did not open")
+        session = self.runtime.call(
+            lambda manager: manager.create(
+                self.owner,
+                endpoint="worker",
+                conversation="direct",
+                name="ACP live worker",
+                folder=self.project,
+                driver_version=_ADAPTER_VERSION,
+                declared_capabilities={"guide.plan": True},
+            )
+        )
+        _require(
+            session["state"] == "ready" and session["native_id"], "Managed ACP session did not open"
+        )
         self.session_id, self.native_id = session["id"], session["native_id"]
         self.log("open", ready=True)
 
@@ -282,11 +336,21 @@ class Harness:
     def post(self, prompt):
         _require(self.capture.prompts < self.capture.budget, "ACP live prompt budget exhausted")
         with self.store.condition:
-            _, message = self.store.post(self.owner, {
-                "idempotencyKey": f"live-{self.capture.prompts + 1}", "intent": "ask", "mentions": [],
-                "destination": {"kind": "direct", "conversationId": "direct", "topicId": "topic"},
-                "body": {"text": prompt},
-            }, frozenset())
+            _, message = self.store.post(
+                self.owner,
+                {
+                    "idempotencyKey": f"live-{self.capture.prompts + 1}",
+                    "intent": "ask",
+                    "mentions": [],
+                    "destination": {
+                        "kind": "direct",
+                        "conversationId": "direct",
+                        "topicId": "topic",
+                    },
+                    "body": {"text": prompt},
+                },
+                frozenset(),
+            )
         self.runtime.call(lambda manager: manager.pump())
         return message["messageId"]
 
@@ -296,7 +360,8 @@ class Harness:
             while True:
                 delivery = self.store.row(
                     """SELECT d.* FROM deliveries d JOIN delivery_items i ON d.id = i.delivery
-                       WHERE i.message = ? AND i.ordinal = 1""", message,
+                       WHERE i.message = ? AND i.ordinal = 1""",
+                    message,
                 )
                 if delivery is not None and permission and delivery["state"] not in _TERMINAL:
                     card = self.store.row(
@@ -306,7 +371,9 @@ class Harness:
                     if card is not None:
                         return card
                 if delivery is not None and delivery["state"] in _TERMINAL:
-                    _require(not permission, "Delivery settled before an owner permission card opened")
+                    _require(
+                        not permission, "Delivery settled before an owner permission card opened"
+                    )
                     return delivery
                 remaining = deadline - time.monotonic()
                 _require(remaining > 0, "Managed delivery did not reach the expected state in time")
@@ -315,8 +382,12 @@ class Harness:
     def reply(self, delivery):
         _require(delivery["state"] == "answered", "Managed delivery did not post an answer")
         with self.store.condition:
-            rows = self.store.rows("SELECT payload FROM messages WHERE id = ?", delivery["outcome_message"])
-            ends = self.store.rows("SELECT seq FROM turn_events WHERE delivery = ? AND kind = 'ended'", delivery["id"])
+            rows = self.store.rows(
+                "SELECT payload FROM messages WHERE id = ?", delivery["outcome_message"]
+            )
+            ends = self.store.rows(
+                "SELECT seq FROM turn_events WHERE delivery = ? AND kind = 'ended'", delivery["id"]
+            )
         _require(len(rows) == len(ends) == 1, "Expected one closing reply and one terminal event")
         return json.loads(rows[0]["payload"])["body"]
 
@@ -330,33 +401,44 @@ class Harness:
             "Create a nested walkthrough by calling the MACP start_guide tool exactly once with these "
             "arguments. The named file already contains the exact excerpt. Use no other tools. Once "
             "the guide has staged successfully, reply with only READY."
-            + memo + "\n" + json.dumps(_GUIDE)
+            + memo
+            + "\n"
+            + json.dumps(_GUIDE)
         )
         delivery = self.wait(message)
         reply = self.reply(delivery)
         _require(reply.get("text") == "READY", "Guide turn did not answer READY")
         guide = reply.get("guided", {})
-        _require(guide.get("answersMessageId") == message and guide.get("planId") == "live-guide",
-                 "Guide was not bound to this request")
+        _require(
+            guide.get("answersMessageId") == message and guide.get("planId") == "live-guide",
+            "Guide was not bound to this request",
+        )
         steps = guide.get("steps", [])
-        _require(len(steps) == 2 and [step.get("stepId") for step in steps] == ["check", "publish"]
-                 and [step.get("stepId") for step in steps[0].get("children", [])] == ["notes"],
-                 "Closing reply did not carry the staged nested tree in order")
+        _require(
+            len(steps) == 2
+            and [step.get("stepId") for step in steps] == ["check", "publish"]
+            and [step.get("stepId") for step in steps[0].get("children", [])] == ["notes"],
+            "Closing reply did not carry the staged nested tree in order",
+        )
         with self.store.condition:
             receipts = self.store.rows(
                 "SELECT guide FROM agent_operation_receipts WHERE delivery = ? AND operation = 'start_guide'",
                 delivery["id"],
             )
-        _require(len(receipts) == 1 and json.loads(receipts[0]["guide"])["guided"] == guide,
-                 "Private agent operation did not stage the exact closing guide")
+        _require(
+            len(receipts) == 1 and json.loads(receipts[0]["guide"])["guided"] == guide,
+            "Private agent operation did not stage the exact closing guide",
+        )
         self.log("guide", nested=True, bound=True, staged=True, ready=True)
 
     def seed_recovery(self):
         self.capture.nonce = secrets.token_hex(16)
-        delivery = self.wait(self.post(
-            "Remember this recovery code for a later turn in this native session: "
-            f"{self.capture.nonce}. Use no tools. Reply with only READY and do not reveal the code."
-        ))
+        delivery = self.wait(
+            self.post(
+                "Remember this recovery code for a later turn in this native session: "
+                f"{self.capture.nonce}. Use no tools. Reply with only READY and do not reveal the code."
+            )
+        )
         _require(self.reply(delivery).get("text") == "READY", "Recovery seed did not answer READY")
         self.log("seed", ready=True)
 
@@ -365,7 +447,9 @@ class Harness:
             target = self.project / "probe-shell-dir"
         if command is None:
             command = f"mkdir {target.name}"
-        _require(not target.exists(), "Filesystem target existed before the native permission request")
+        _require(
+            not target.exists(), "Filesystem target existed before the native permission request"
+        )
         pending = self.capture.pending = NativeCall(command)
         card = None
         try:
@@ -377,62 +461,114 @@ class Harness:
             card = self.wait(message, permission=True)
             self.log(step, permission=True)
             cases = [(call_id, options) for _, _, call_id, options in pending.matches]
-            _require(len(cases) == 1 and cases[0][0] == card["tool_call"]
-                     and card["tool"] == "Bash" and card["summary"] == command,
-                     "Permission card did not match the exact native Bash command")
+            _require(
+                len(cases) == 1
+                and cases[0][0] == card["tool_call"]
+                and card["tool"] == "Bash"
+                and card["summary"] == command,
+                "Permission card did not match the exact native Bash command",
+            )
             options = cases[0][1]
-            _require(len(options) == 2 and {kind for kind, _ in options} == {"allow_once", "reject_once"}
-                     and all(isinstance(value, str) and value for _, value in options)
-                     and options[0][1] != options[1][1], "Native Bash did not offer unique once options")
-            _require(not target.exists(), "Native command changed the filesystem before owner consent")
-            decided = self.runtime.call(lambda manager: manager.decide(self.owner, card["id"], decision))
+            _require(
+                len(options) == 2
+                and {kind for kind, _ in options} == {"allow_once", "reject_once"}
+                and all(isinstance(value, str) and value for _, value in options)
+                and options[0][1] != options[1][1],
+                "Native Bash did not offer unique once options",
+            )
+            _require(
+                not target.exists(), "Native command changed the filesystem before owner consent"
+            )
+            decided = self.runtime.call(
+                lambda manager: manager.decide(self.owner, card["id"], decision)
+            )
             deadline = 220 if step == "timeout" else 90
             delivery = self.wait(message, seconds=deadline)
             option = "allow_once" if decision == "allow" else "reject_once"
             right_decision = decided["state"] == ("allowed" if decision == "allow" else "denied")
             right_option = pending.choices == [("selected", dict(options)[option])]
-            self.log(step, commandExact=True, option=option if right_option else None,
-                     ownerDecision=decision if right_decision else None, nativeStatus=pending.status,
-                     diskEffect=target.exists(), timedOut=pending.timeout, backgrounded=pending.backgrounded,
-                     refusalReported=pending.refusal,
-                     elapsedMs=round(pending.elapsed * 1000) if pending.elapsed is not None else None,
-                     exitCode=pending.exit_code)
-            _require(right_decision and right_option, "Owner decision did not select the exact native once option")
+            self.log(
+                step,
+                commandExact=True,
+                option=option if right_option else None,
+                ownerDecision=decision if right_decision else None,
+                nativeStatus=pending.status,
+                diskEffect=target.exists(),
+                timedOut=pending.timeout,
+                backgrounded=pending.backgrounded,
+                refusalReported=pending.refusal,
+                elapsedMs=round(pending.elapsed * 1000) if pending.elapsed is not None else None,
+                exitCode=pending.exit_code,
+            )
+            _require(
+                right_decision and right_option,
+                "Owner decision did not select the exact native once option",
+            )
             _require(len(pending.matches) == 1, "Native retried the Bash command")
             if step == "timeout":
-                _require(pending.timeout or pending.backgrounded or (
-                    pending.status == "completed" and target.is_file()
-                ), "Native tool timeout behavior was inconclusive")
+                _require(
+                    pending.timeout
+                    or pending.backgrounded
+                    or (pending.status == "completed" and target.is_file()),
+                    "Native tool timeout behavior was inconclusive",
+                )
                 if pending.timeout:
-                    _require(pending.status == "failed" and not target.exists(),
-                             "Reported native timeout did not fail the tool before its completion marker")
+                    _require(
+                        pending.status == "failed" and not target.exists(),
+                        "Reported native timeout did not fail the tool before its completion marker",
+                    )
                 return
-            _require(pending.status == ("completed" if decision == "allow" else "failed"),
-                     "Correlated native Bash terminal status did not match the decision")
-            _require(target.is_dir() if decision == "allow" else not target.exists(),
-                     "Filesystem did not corroborate the native Bash decision")
+            _require(
+                pending.status == ("completed" if decision == "allow" else "failed"),
+                "Correlated native Bash terminal status did not match the decision",
+            )
+            _require(
+                target.is_dir() if decision == "allow" else not target.exists(),
+                "Filesystem did not corroborate the native Bash decision",
+            )
             self.reply(delivery)
         finally:
             if step == "timeout" and card is None:
-                self.log(step, permission=False, commandExact=pending.candidate_exact,
-                         bashObserved=pending.candidate is not None, nativeStatus=pending.candidate_status,
-                         diskEffect=target.exists(), refusalReported=pending.candidate_refusal)
+                self.log(
+                    step,
+                    permission=False,
+                    commandExact=pending.candidate_exact,
+                    bashObserved=pending.candidate is not None,
+                    nativeStatus=pending.candidate_status,
+                    diskEffect=target.exists(),
+                    refusalReported=pending.candidate_refusal,
+                )
             self.capture.pending = None
 
     def cancel(self):
         self.capture.cancel_on_text = True
-        delivery = self.wait(self.post(
-            "Begin immediately with a streamed response. Write 240 numbered lines about clouds, "
-            "one complete descriptive sentence per line, without headings, markdown, or tools."
-        ))
-        _require(self.capture.cancel_requested and delivery["state"] == "cancelled"
-                 and delivery["failure"] == "interrupted" and not delivery["outcome_message"],
-                 "Stop after the first agent text did not cancel the delivery without a closing reply")
+        delivery = self.wait(
+            self.post(
+                "Begin immediately with a streamed response. Write 240 numbered lines about clouds, "
+                "one complete descriptive sentence per line, without headings, markdown, or tools."
+            )
+        )
+        _require(
+            self.capture.cancel_requested
+            and delivery["state"] == "cancelled"
+            and delivery["failure"] == "interrupted"
+            and not delivery["outcome_message"],
+            "Stop after the first agent text did not cancel the delivery without a closing reply",
+        )
         prior = self.capture.adapter_pids[-1]
         shared = _group_exists(prior)
         native_cancelled = bool(self.capture.stops and self.capture.stops[-1] == "cancelled")
-        _require(not shared or native_cancelled, "A retained adapter did not acknowledge native cancellation")
-        self.log("cancel", firstText=True, cancelled=True, nativeCancelled=native_cancelled, groupRetained=shared)
+        _require(
+            not shared or native_cancelled,
+            "A retained adapter did not acknowledge native cancellation",
+        )
+        self.log(
+            "cancel",
+            firstText=True,
+            cancelled=True,
+            nativeCancelled=native_cancelled,
+            groupRetained=shared,
+        )
         return prior, self.capture.bindings[-1], shared
 
     def after_cancel(self, prior, token, shared):
@@ -445,24 +581,46 @@ class Harness:
         load_matches = bool(self.capture.loads and self.capture.loads[-1] == self.native_id)
         same_binding = self.capture.bindings[-1] == token and bound_session == self.session_id
         replaced_binding = self.capture.bindings[-1] != token and bound_session is None
-        _require(same_native and ((shared and same_group and same_binding) or (
-            not shared and replacement and load_matches and replaced_binding
-        )), "Post-cancel turn did not reuse or safely restore the same native session")
-        self.log("after-cancel", route="shared" if shared else "reaped", sameNative=True, bindingSafe=True)
+        _require(
+            same_native
+            and (
+                (shared and same_group and same_binding)
+                or (not shared and replacement and load_matches and replaced_binding)
+            ),
+            "Post-cancel turn did not reuse or safely restore the same native session",
+        )
+        self.log(
+            "after-cancel",
+            route="shared" if shared else "reaped",
+            sameNative=True,
+            bindingSafe=True,
+        )
 
     def restore(self, service, prior):
         self.use(service)
         with self.store.condition:
-            session = self.store.row("SELECT state, native_id FROM sessions WHERE id = ?", self.session_id)
-        _require(session is not None and session["state"] == "ready" and session["native_id"] == self.native_id,
-                 "Restart did not restore the ready session with the same native ID")
-        _require(not _group_exists(prior) and self.capture.adapter_pids[-1] != prior
-                 and self.capture.loads and self.capture.loads[-1] == self.native_id,
-                 "Restart did not reap the old group and send session/load for the same native ID")
+            session = self.store.row(
+                "SELECT state, native_id FROM sessions WHERE id = ?", self.session_id
+            )
+        _require(
+            session is not None
+            and session["state"] == "ready"
+            and session["native_id"] == self.native_id,
+            "Restart did not restore the ready session with the same native ID",
+        )
+        _require(
+            not _group_exists(prior)
+            and self.capture.adapter_pids[-1] != prior
+            and self.capture.loads
+            and self.capture.loads[-1] == self.native_id,
+            "Restart did not reap the old group and send session/load for the same native ID",
+        )
         self.capture.expect_resume_prompt = True
         reply = self.reply(self.wait(self.post(_RECOVERY_PROMPT)))
-        _require(self.capture.resume_prompt_clean and reply.get("text") == self.capture.nonce,
-                 "Native session did not recall the code from a recovery prompt that omitted it")
+        _require(
+            self.capture.resume_prompt_clean and reply.get("text") == self.capture.nonce,
+            "Native session did not recall the code from a recovery prompt that omitted it",
+        )
         self.log("recover", sameNative=True, groupReplaced=True, nonceOmitted=True, remembered=True)
 
 
@@ -470,14 +628,27 @@ class Harness:
 def live(request, monkeypatch):
     from run import require_fence
 
-    values = [os.environ.get(f"MACP_ACP_LIVE_{key}") for key in ("TMP", "RESULTS", "NODE", "ENTRY", "CLAUDE")]
-    _require(all(values) and os.environ.get("MACP_ACP_LIVE_FENCED") == "1", "Use the fenced ACP live launcher")
+    values = [
+        os.environ.get(f"MACP_ACP_LIVE_{key}")
+        for key in ("TMP", "RESULTS", "NODE", "ENTRY", "CLAUDE")
+    ]
+    _require(
+        all(values) and os.environ.get("MACP_ACP_LIVE_FENCED") == "1",
+        "Use the fenced ACP live launcher",
+    )
     root, results, node, entry, claude = (Path(value) for value in values)
-    _require(root.is_absolute() and root.resolve() == root and _TREE in root.parents
-             and results.is_absolute() and results.resolve() == results and _TREE in results.parents
-             and (root / "project").is_dir() and not (root / "project").is_symlink()
-             and len(os.fsencode(root / "store" / "macpd.sock")) <= _MAX_UNIX_PATH,
-             "ACP live launch paths did not meet the in-worktree bounds")
+    _require(
+        root.is_absolute()
+        and root.resolve() == root
+        and _TREE in root.parents
+        and results.is_absolute()
+        and results.resolve() == results
+        and _TREE in results.parents
+        and (root / "project").is_dir()
+        and not (root / "project").is_symlink()
+        and len(os.fsencode(root / "store" / "macpd.sock")) <= _MAX_UNIX_PATH,
+        "ACP live launch paths did not meet the in-worktree bounds",
+    )
     case = request.config.getoption("--acp-live-case")
     budget = request.config.getoption("--acp-live-budget")
     persist = case in {"full", "recover"} and not request.config.getoption("--no-persist")

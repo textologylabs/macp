@@ -159,17 +159,28 @@ def test_hung_quiet_driver_close_preserves_active_app_quit(monkeypatch, managed_
                 owner = manager.store.authenticate(workspace.human.token)
             for name in ("quiet", "active"):
                 await manager.create(
-                    owner, endpoint=f"worker-{name}", conversation=name,
-                    name=name, folder=workspace.path,
+                    owner,
+                    endpoint=f"worker-{name}",
+                    conversation=name,
+                    name=name,
+                    folder=workspace.path,
                 )
             with manager.store.condition:
-                manager.store.post(owner, {
-                    "idempotencyKey": "active-request", "intent": "ask", "mentions": [],
-                    "destination": {
-                        "kind": "direct", "conversationId": "active", "topicId": "topic-active",
+                manager.store.post(
+                    owner,
+                    {
+                        "idempotencyKey": "active-request",
+                        "intent": "ask",
+                        "mentions": [],
+                        "destination": {
+                            "kind": "direct",
+                            "conversationId": "active",
+                            "topicId": "topic-active",
+                        },
+                        "body": {"text": "Read the test file"},
                     },
-                    "body": {"text": "Read the test file"},
-                }, frozenset())
+                    frozenset(),
+                )
 
         service._server.sessions.call(open_sessions)
         assert handed.wait(3)
@@ -209,11 +220,15 @@ def test_stop_bounds_partial_open_cleanup(monkeypatch, managed_service_home):
     config = SessionConfig(config.scratch_root, SlowPartialOpen)
     with Service(workspace, sessions=config) as service:
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
+
         async def start(manager):
             with manager.store.condition:
                 owner = manager.store.authenticate(workspace.human.token)
             return await manager.create(
-                owner, endpoint="worker", conversation="direct", name="Partial open",
+                owner,
+                endpoint="worker",
+                conversation="direct",
+                name="Partial open",
                 folder=workspace.path,
             )
 

@@ -39,7 +39,12 @@ class Handler:
         return apply_to_store(self.store, session, delivery, op, input, key, via)
 
     def answer_in_transaction(
-        self, ledger: Ledger, session: str, delivery: str, input: AnswerInput, *,
+        self,
+        ledger: Ledger,
+        session: str,
+        delivery: str,
+        input: AnswerInput,
+        *,
         observed_at: str,
     ) -> OperationResult:
         """Commit a manager's closing reply within its existing ledger transaction."""
@@ -48,8 +53,14 @@ class Handler:
         self.store.run("SAVEPOINT manager_answer")
         try:
             result = _apply(
-                self.store, session, delivery, "answer", cast(Object, input), "manager",
-                ledger=ledger, observed_at=observed_at,
+                self.store,
+                session,
+                delivery,
+                "answer",
+                cast(Object, input),
+                "manager",
+                ledger=ledger,
+                observed_at=observed_at,
             )
         except BaseException as error:
             self.store.run("ROLLBACK TO manager_answer")
@@ -62,12 +73,16 @@ class Handler:
 
 
 def _turn_ended(store: Store, delivery: str) -> bool:
-    return store.row(
-        """SELECT 1 FROM turn_events WHERE delivery = ? AND kind = 'ended'
+    return (
+        store.row(
+            """SELECT 1 FROM turn_events WHERE delivery = ? AND kind = 'ended'
            UNION ALL
            SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended' LIMIT 1""",
-        delivery, delivery,
-    ) is not None
+            delivery,
+            delivery,
+        )
+        is not None
+    )
 
 
 def _past_deadline(ledger: Ledger, delivery: str, expires: str, now: str) -> bool:
@@ -78,7 +93,10 @@ def _past_deadline(ledger: Ledger, delivery: str, expires: str, now: str) -> boo
 
 
 def active_delivery(
-    store: Store, session_id: str, *, clock: Callable[[], str] | None = None,
+    store: Store,
+    session_id: str,
+    *,
+    clock: Callable[[], str] | None = None,
 ) -> str | None:
     """Capture the current managed turn for an authenticated binding."""
 
@@ -184,9 +202,7 @@ def _answer(
     _, message = store._post_in_transaction(principal, post, frozenset({"guided-conversation"}))
     message_id = str(message["messageId"])
     store.inject("agent_ops_after_post")
-    ledger._advance_delivery(
-        delivery, "answered", attester="manager", outcome_message=message_id
-    )
+    ledger._advance_delivery(delivery, "answered", attester="manager", outcome_message=message_id)
     return {"message_id": message_id}
 
 
@@ -272,7 +288,15 @@ def _apply(
         result: OperationResult = {"message_id": None}
     else:
         result = _answer(
-            store, principal, delivery_id, payload, digest, item, request, topic, ledger,
+            store,
+            principal,
+            delivery_id,
+            payload,
+            digest,
+            item,
+            request,
+            topic,
+            ledger,
         )
     store.run(
         """INSERT INTO agent_operation_receipts(delivery, operation, input_digest, result, guide, committed)
@@ -288,8 +312,12 @@ def _apply(
         from macpd.sessions.proofs import Proofs
 
         Proofs(ledger).record(
-            session_id, "guide.plan", result="proven", source="first-use",
-            tool_version=session["tool_version"], driver_version=session["driver_version"],
+            session_id,
+            "guide.plan",
+            result="proven",
+            source="first-use",
+            tool_version=session["tool_version"],
+            driver_version=session["driver_version"],
             in_transaction=True,
         )
     store.inject("agent_ops_before_commit")

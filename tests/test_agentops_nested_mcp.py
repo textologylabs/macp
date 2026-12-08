@@ -78,9 +78,7 @@ def test_private_mcp_stages_and_attaches_nested_file_guide(daemon, depth):
         ("child", "other.txt", other_excerpt, "records"),
     ]
     if depth == 3:
-        child["children"] = [
-            {"stepId": "leaf", "text": "Confirm the output.", "quote": "output"}
-        ]
+        child["children"] = [{"stepId": "leaf", "text": "Confirm the output.", "quote": "output"}]
         expected.append(("leaf", "guide.txt", first_excerpt, "output"))
     guide = {
         "kind": "walkthrough",
@@ -133,6 +131,9 @@ def test_private_mcp_stages_and_attaches_nested_file_guide(daemon, depth):
             source = anchor["source"]
             assert source["locator"] == f"file:{path}"
             assert anchor["quote"] == excerpt[anchor["start"] : anchor["end"]] == quote
-            assert store.external_preview(
-                human, answer_id, source["sourceId"], source["revision"]
-            )["text"] == excerpt
+            assert (
+                store.external_preview(human, answer_id, source["sourceId"], source["revision"])[
+                    "text"
+                ]
+                == excerpt
+            )

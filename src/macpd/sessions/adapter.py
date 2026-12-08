@@ -8,14 +8,38 @@ from pathlib import Path
 from typing import Literal, Protocol, TypedDict
 
 SessionState = Literal[
-    "pairing", "ready", "working", "waiting-permission", "away", "closed",
-    "blocked", "stopped", "lost",
+    "pairing",
+    "ready",
+    "working",
+    "waiting-permission",
+    "away",
+    "closed",
+    "blocked",
+    "stopped",
+    "lost",
 ]
 ReasonCode = Literal[
-    "not-installed", "update-needed", "sign-in-needed", "folder-missing", "folder-untrusted",
-    "native-missing", "busy", "launch-failed", "stream-invalid", "login-mismatch",
-    "model-unavailable", "context-limit", "budget", "timeout", "interrupted", "not-listening",
-    "restart-watch", "later-version", "unsupported", "app-quit", "service-restart",
+    "not-installed",
+    "update-needed",
+    "sign-in-needed",
+    "folder-missing",
+    "folder-untrusted",
+    "native-missing",
+    "busy",
+    "launch-failed",
+    "stream-invalid",
+    "login-mismatch",
+    "model-unavailable",
+    "context-limit",
+    "budget",
+    "timeout",
+    "interrupted",
+    "not-listening",
+    "restart-watch",
+    "later-version",
+    "unsupported",
+    "app-quit",
+    "service-restart",
     "no-reply",
 ]
 Profile = Literal["neutral", "personal", "own"]
@@ -116,8 +140,13 @@ class Host(Protocol):
     """Narrow service facilities for an adapter. Kernel and credentials stay private."""
 
     async def launch(
-        self, session_id: str, executable: Path, args: Sequence[str], *,
-        cwd: Path, env: Mapping[str, str],
+        self,
+        session_id: str,
+        executable: Path,
+        args: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
     ) -> ManagedProcess:
         """Launch absolute executable directly with an explicit environment and watchdog."""
         ...
@@ -320,7 +349,10 @@ class SessionAdapter(Protocol):
         ...
 
     async def recover(
-        self, session: Session, open_deliveries: Sequence[OpenDelivery], sink: EventSink,
+        self,
+        session: Session,
+        open_deliveries: Sequence[OpenDelivery],
+        sink: EventSink,
     ) -> Recovered:
         """Reap before relaunch, load native history and fence replay from live events.
 

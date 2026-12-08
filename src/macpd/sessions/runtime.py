@@ -196,7 +196,8 @@ class SessionRuntime:
             tasks.update(self._manager._tasks)
             if tasks:
                 finished, _ = await asyncio.wait(
-                    tasks, timeout=max(0, grace_end - self._loop.time()),
+                    tasks,
+                    timeout=max(0, grace_end - self._loop.time()),
                 )
                 for task in finished:
                     if not task.cancelled() and task.exception() is not None:

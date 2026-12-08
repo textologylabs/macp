@@ -17,6 +17,7 @@ from .peers import ScriptedManagedPeer, managed_case
 @pytest.mark.parametrize("scenario", scenarios.SCENARIOS, ids=lambda scenario: scenario.__name__)
 def test_scripted_conformance(tmp_path, peer_type, scenario):
     with managed_case(tmp_path, peer_type) as case:
+
         async def run():
             try:
                 await scenario(case)

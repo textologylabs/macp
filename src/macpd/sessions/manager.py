@@ -126,7 +126,8 @@ class SessionManager:
                LEFT JOIN native_turn_events AS e ON e.delivery = d.id AND e.kind = 'ended'
                WHERE d.session = ? AND (
                    d.state = 'answered' OR json_extract(e.payload, '$.outcome') = 'completed'
-               ) LIMIT 1""", row["id"],
+               ) LIMIT 1""",
+            row["id"],
         )
         return {
             "spec": _spec(row),
@@ -214,11 +215,25 @@ class SessionManager:
                     if authorize is not None:
                         authorize()
                     row = self.ledger.create_session(
-                        principal, connector=connector, adapter=adapter, kind="managed", endpoint=endpoint,
-                        conversation=conversation, name=name, folder=str(folder), profile=profile,
-                        permissions=permissions, check_passed=native is not None, reason=reason,
-                        detail=detail, native_id=native, tool_version=version, model_requested=model,
-                        brief=brief, session_id=session_id, driver_version=driver_version,
+                        principal,
+                        connector=connector,
+                        adapter=adapter,
+                        kind="managed",
+                        endpoint=endpoint,
+                        conversation=conversation,
+                        name=name,
+                        folder=str(folder),
+                        profile=profile,
+                        permissions=permissions,
+                        check_passed=native is not None,
+                        reason=reason,
+                        detail=detail,
+                        native_id=native,
+                        tool_version=version,
+                        model_requested=model,
+                        brief=brief,
+                        session_id=session_id,
+                        driver_version=driver_version,
                         declared_capabilities=declared_capabilities,
                     )
                 if native is not None:
@@ -249,18 +264,29 @@ class SessionManager:
                 raise conflict()
 
     async def _close_opened(
-        self, driver: SessionAdapter, spec: SessionSpec, native_id: str | None, version: str | None,
+        self,
+        driver: SessionAdapter,
+        spec: SessionSpec,
+        native_id: str | None,
+        version: str | None,
     ) -> None:
         session: Session | None = None
         if native_id is not None:
             session = {
-                "spec": spec, "kind": "managed", "native_id": native_id, "state": "ready",
-                "tool_version": version, "has_completed_turn": False,
+                "spec": spec,
+                "kind": "managed",
+                "native_id": native_id,
+                "state": "ready",
+                "tool_version": version,
+                "has_completed_turn": False,
             }
         await self._close_native(spec["id"], driver, session)
 
     async def _close_native(
-        self, session_id: str, driver: SessionAdapter | None, session: Session | None,
+        self,
+        session_id: str,
+        driver: SessionAdapter | None,
+        session: Session | None,
     ) -> None:
         """Close the adapter with grace and reap host-owned side effects even before bind."""
         try:
@@ -276,7 +302,11 @@ class SessionManager:
     open = create
 
     async def retry(
-        self, principal: Principal, delivery_id: str, *, authorize: Callable[[], None] | None = None,
+        self,
+        principal: Principal,
+        delivery_id: str,
+        *,
+        authorize: Callable[[], None] | None = None,
     ) -> sqlite3.Row:
         async with self._lock:
             with self.store.condition:
@@ -312,7 +342,8 @@ class SessionManager:
             self.intake.ingest()
             queued = self.intake.schedule()
             pending = [
-                row for row in queued
+                row
+                for row in queued
                 if row["id"] not in self._launching and row["session"] not in self._reaping
             ]
             self._launching.update(row["id"] for row in pending)
@@ -326,7 +357,8 @@ class SessionManager:
                 with self.store.condition:
                     row = self.ledger._delivery(delivery_id)
                     if (
-                        row["state"] != "queued" or self.ledger.handoff_at(delivery_id)
+                        row["state"] != "queued"
+                        or self.ledger.handoff_at(delivery_id)
                         or row["session"] in self._reaping
                     ):
                         return
@@ -374,7 +406,10 @@ class SessionManager:
         self._dispatch_callback(callback, decision, card_id=card["id"])
 
     def _dispatch_callback(
-        self, callback: SettlePermission, decision: PermissionDecision | None, *,
+        self,
+        callback: SettlePermission,
+        decision: PermissionDecision | None,
+        *,
         card_id: str | None = None,
     ) -> None:
         task = asyncio.create_task(self._continue_permission(callback, decision, card_id))
@@ -382,7 +417,9 @@ class SessionManager:
         task.add_done_callback(self._callback_done)
 
     async def _continue_permission(
-        self, callback: SettlePermission, decision: PermissionDecision | None,
+        self,
+        callback: SettlePermission,
+        decision: PermissionDecision | None,
         card_id: str | None,
     ) -> None:
         if decision is not None and decision["decision"] == "allow" and card_id is not None:
@@ -394,14 +431,13 @@ class SessionManager:
 
     def _allow_is_current(self, card_id: str) -> bool:
         card = self.store.row("SELECT * FROM permission_requests WHERE id = ?", card_id)
-        if (
-            card is None or card["state"] != "allowed"
-            or timestamp(card["expires"]) <= self._now()
-        ):
+        if card is None or card["state"] != "allowed" or timestamp(card["expires"]) <= self._now():
             return False
-        if card["decided_by"] is None and card["rule"] and self.store.row(
-            "SELECT 1 FROM permission_rules WHERE id = ?", card["rule"]
-        ) is None:
+        if (
+            card["decided_by"] is None
+            and card["rule"]
+            and self.store.row("SELECT 1 FROM permission_rules WHERE id = ?", card["rule"]) is None
+        ):
             return False
         session = self.ledger._session(card["session"])
         delivery_id = card["delivery"]
@@ -411,7 +447,8 @@ class SessionManager:
             or self._now() >= self._turn_deadline(delivery_id)
             or self.ledger._delivery(delivery_id)["state"] not in {"delivered", "read"}
             or self.store.row(
-                "SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended'", delivery_id
+                "SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended'",
+                delivery_id,
             )
         ):
             return False
@@ -423,11 +460,18 @@ class SessionManager:
     def _callback_done(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            task.get_loop().call_exception_handler({"message": "Managed permission continuation failed"})
+            task.get_loop().call_exception_handler(
+                {"message": "Managed permission continuation failed"}
+            )
 
     async def decide(
-        self, principal: Principal, card_id: str, decision: str, *,
-        remember: bool = False, message: str | None = None,
+        self,
+        principal: Principal,
+        card_id: str,
+        decision: str,
+        *,
+        remember: bool = False,
+        message: str | None = None,
         authorize: Callable[[], None] | None = None,
     ) -> sqlite3.Row:
         async with self._lock:
@@ -445,15 +489,25 @@ class SessionManager:
         async with self._lock:
             delivery_id, seq, kind = event["delivery_id"], event["seq"], event["kind"]
             payload = {
-                key: value for key, value in event.items()
-                if key not in {
-                    "delivery_id", "seq", "at", "kind", "settle", "expires_at", "tool_input",
+                key: value
+                for key, value in event.items()
+                if key
+                not in {
+                    "delivery_id",
+                    "seq",
+                    "at",
+                    "kind",
+                    "settle",
+                    "expires_at",
+                    "tool_input",
                 }
             }
             payload["native_at"] = event["at"].astimezone(timezone.utc).isoformat()
             if event["kind"] == "permission":
                 expires = event.get("expires_at")
-                payload["expires_at"] = expires.isoformat() if isinstance(expires, datetime) else None
+                payload["expires_at"] = (
+                    expires.isoformat() if isinstance(expires, datetime) else None
+                )
                 self._record_permission_input(event, payload)
             with self.store.condition, self.store.write():
                 delivery = self.ledger._delivery(delivery_id)
@@ -469,7 +523,8 @@ class SessionManager:
                 self._validate_order(delivery_id, seq, kind, payload)
                 recorded = self.store.row(
                     "SELECT at FROM native_turn_events WHERE delivery = ? AND seq = ?",
-                    delivery_id, seq,
+                    delivery_id,
+                    seq,
                 )
                 observed_at = recorded["at"] if recorded is not None else self.ledger._now()
                 fresh = self.ledger.record_adapter_event(
@@ -500,20 +555,26 @@ class SessionManager:
                 or not isinstance(detail, dict)
                 or set(native) - {"command", "cwd"}
                 or native.get("command") != detail.get("command")
-                or "cwd" in native and native.get("cwd") != detail.get("cwd")
+                or "cwd" in native
+                and native.get("cwd") != detail.get("cwd")
             ):
                 payload["action"] = "other"
             return
         if (
-            payload.get("action") != "edit" or not isinstance(tool, str) or tool not in EDIT_INPUTS
-            or not isinstance(native, Mapping) or not isinstance(detail, dict)
+            payload.get("action") != "edit"
+            or not isinstance(tool, str)
+            or tool not in EDIT_INPUTS
+            or not isinstance(native, Mapping)
+            or not isinstance(detail, dict)
             or set(native) - EDIT_INPUTS[tool]
         ):
             return
         required = {"content"} if tool == "Write" else {"old_string", "new_string"}
         path = native.get("file_path")
         if (
-            isinstance(path, str) and path and path == detail.get("path")
+            isinstance(path, str)
+            and path
+            and path == detail.get("path")
             and all(isinstance(native.get(field), str) for field in required)
             and ("replace_all" not in native or isinstance(native["replace_all"], bool))
         ):
@@ -522,13 +583,19 @@ class SessionManager:
     def _validate_order(self, delivery: str, seq: int, kind: str, payload: Object) -> None:
         if seq <= self.ledger.adapter_sequence(delivery):
             return
-        accepted = self.store.row(
-            """SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'accepted'""", delivery
-        ) is not None
+        accepted = (
+            self.store.row(
+                """SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'accepted'""",
+                delivery,
+            )
+            is not None
+        )
         if kind == "accepted" and (accepted or seq != 1 or payload.get("evidence") == "read"):
             raise conflict()
-        if not accepted and kind != "accepted" and (
-            kind != "ended" or payload.get("outcome") == "completed"
+        if (
+            not accepted
+            and kind != "accepted"
+            and (kind != "ended" or payload.get("outcome") == "completed")
         ):
             raise conflict()
 
@@ -595,7 +662,8 @@ class SessionManager:
             payload = self._merge_activity(delivery_id, payload)
         elif kind == "usage":
             payload = {
-                **payload, "figures": {
+                **payload,
+                "figures": {
                     "inputTokens": payload["figures"]["input_tokens"],
                     "outputTokens": payload["figures"]["output_tokens"],
                     "cacheReadTokens": payload["figures"]["cache_read_tokens"],
@@ -625,14 +693,21 @@ class SessionManager:
             ):
                 raise invalid()
             expires = min(
-                timestamp(payload["expires_at"]), timestamp(at) + PERMISSION_TIMEOUT,
+                timestamp(payload["expires_at"]),
+                timestamp(at) + PERMISSION_TIMEOUT,
                 self._turn_deadline(delivery_id),
             )
             self._prove(session_id, "permissions.routed")
             return self.ledger.open_permission(
-                session_id, delivery_id, tool_call=tool_call, tool=payload["tool"],
-                summary=payload["summary"], action=payload["action"], detail=payload["detail"],
-                expires=expires.isoformat(), tool_input=payload.get("tool_input"),
+                session_id,
+                delivery_id,
+                tool_call=tool_call,
+                tool=payload["tool"],
+                summary=payload["summary"],
+                action=payload["action"],
+                detail=payload["detail"],
+                expires=expires.isoformat(),
+                tool_input=payload.get("tool_input"),
                 in_transaction=True,
             )
         elif kind == "ended":
@@ -649,7 +724,8 @@ class SessionManager:
         if not (declaration.get("turn.events") or declaration.get("evidence")):
             return
         kinds = {
-            row["kind"] for row in self.store.rows(
+            row["kind"]
+            for row in self.store.rows(
                 "SELECT DISTINCT kind FROM turn_events WHERE delivery = ?", delivery_id
             )
         }
@@ -684,8 +760,11 @@ class SessionManager:
         if previous and previous["origin"] != patch["origin"]:
             raise conflict()
         merged = {
-            "kind": "tool", "title": patch.get("tool_kind") or "Tool", "status": "started",
-            **previous, **patch,
+            "kind": "tool",
+            "title": patch.get("tool_kind") or "Tool",
+            "status": "started",
+            **previous,
+            **patch,
         }
         merged["kind"] = patch.get("tool_kind", merged["kind"])
         if "detail" in patch:
@@ -696,7 +775,8 @@ class SessionManager:
         blocks: list[str] = []
         rows = self.store.rows(
             """SELECT kind, payload FROM turn_events WHERE delivery = ?
-               AND kind IN ('text', 'activity') ORDER BY seq""", delivery_id,
+               AND kind IN ('text', 'activity') ORDER BY seq""",
+            delivery_id,
         )
         for row in rows:
             payload = json.loads(row["payload"])
@@ -727,7 +807,11 @@ class SessionManager:
             else:
                 try:
                     self.handler.answer_in_transaction(
-                        self.ledger, session_id, delivery_id, {"text": closing}, observed_at=at,
+                        self.ledger,
+                        session_id,
+                        delivery_id,
+                        {"text": closing},
+                        observed_at=at,
                     )
                 except OperationError as error:
                     if error.code in _REJECTED_ANSWER:
@@ -780,7 +864,8 @@ class SessionManager:
     def _open_turns(self) -> list[sqlite3.Row]:
         with self.store.condition:
             return [
-                row for row in self.store.rows(
+                row
+                for row in self.store.rows(
                     """SELECT d.* FROM deliveries AS d JOIN sessions AS s ON s.id = d.session
                        WHERE s.kind = 'managed' AND d.state IN ('queued', 'delivered', 'read')"""
                 )
@@ -809,7 +894,9 @@ class SessionManager:
         if self._interrupting.get(delivery_id) is task:
             del self._interrupting[delivery_id]
         if not task.cancelled() and task.exception() is not None:
-            task.get_loop().call_exception_handler({"message": "Managed interrupt forwarding failed"})
+            task.get_loop().call_exception_handler(
+                {"message": "Managed interrupt forwarding failed"}
+            )
 
     async def _interrupt(self, row: sqlite3.Row) -> None:
         with self.store.condition:
@@ -824,7 +911,10 @@ class SessionManager:
             return
 
     async def stop(
-        self, session_id: str, *, authorize: Callable[[], None] | None = None,
+        self,
+        session_id: str,
+        *,
+        authorize: Callable[[], None] | None = None,
     ) -> bool:
         async with self._lock:
             with self.store.condition:
@@ -847,7 +937,8 @@ class SessionManager:
         ):
             return None
         events = self.store.rows(
-            "SELECT kind, payload, at FROM turn_events WHERE delivery = ? ORDER BY seq", delivery_id,
+            "SELECT kind, payload, at FROM turn_events WHERE delivery = ? ORDER BY seq",
+            delivery_id,
         )
         open_calls: set[str] = set()
         last = timestamp(handed)
@@ -949,8 +1040,7 @@ class SessionManager:
             if error.code not in {"forbidden", "not_found"}:
                 raise
             # Recovery correlates evidence by delivery ID. It never resubmits this prompt.
-            return {"id": row["id"], "expires_at": deadline,
-                    "frame": {}, "prompt": ""}
+            return {"id": row["id"], "expires_at": deadline, "frame": {}, "prompt": ""}
 
     async def _recover_session(self, row: sqlite3.Row) -> None:
         session_id = row["id"]
@@ -973,14 +1063,18 @@ class SessionManager:
         except AdapterError as exc:
             error = exc
         except OSError:
-            error = _adapter_error("launch-failed", "The managed adapter could not recover the session")
+            error = _adapter_error(
+                "launch-failed", "The managed adapter could not recover the session"
+            )
         async with self._lock:
             for turn in turns:
                 self._force_end(turn["id"], "service-restart")
             current = self._session(self.ledger._session(session_id))
             if error is not None:
                 if error.code == "native-missing" and current["has_completed_turn"]:
-                    self.ledger.advance_session(session_id, "lost", reason=error.code, detail=error.detail)
+                    self.ledger.advance_session(
+                        session_id, "lost", reason=error.code, detail=error.detail
+                    )
                 elif current["state"] != "blocked":
                     self.ledger.advance_session(
                         session_id, "blocked", reason=error.code, detail=error.detail

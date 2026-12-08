@@ -72,20 +72,29 @@ def test_direct_launch_uses_exact_environment_and_cwd(tmp_path):
     async def exercise():
         async with _running(_host(tmp_path / "scratch")) as host:
             proc = await host.launch(
-                "test", Path(sys.executable), [
-                    "-B", "-c",
+                "test",
+                Path(sys.executable),
+                [
+                    "-B",
+                    "-c",
                     "import os, sys; print(os.getcwd()); print(os.getenv('PROBE'));"
                     "print(os.getenv('HOME')); print(input()); print('err', file=sys.stderr);"
                     "print(sys.argv[1])",
                     "; literal",
-                ], cwd=tmp_path, env={"PROBE": "exact"},
+                ],
+                cwd=tmp_path,
+                env={"PROBE": "exact"},
             )
             assert proc.pid > 0
             assert abs((host.now() - proc.started_at).total_seconds()) < 5
             await proc.write(b"from stdin\n")
             assert await proc.wait() == 0
             assert (await proc.read_stdout(4096)).decode().splitlines() == [
-                str(tmp_path.resolve()), "exact", "None", "from stdin", "; literal",
+                str(tmp_path.resolve()),
+                "exact",
+                "None",
+                "from stdin",
+                "; literal",
             ]
             assert await proc.read_stderr(4096) == b"err\n"
             assert await proc.read_stdout(4096) == b""
@@ -100,8 +109,11 @@ def test_group_cleanup_with_or_without_live_leader(tmp_path, leader):
         lock = tmp_path / "descendant"
         try:
             proc = await host.launch(
-                "test", Path(sys.executable), ["-B", "-c", _LEADER, _DESCENDANT, str(lock), leader],
-                cwd=tmp_path, env={},
+                "test",
+                Path(sys.executable),
+                ["-B", "-c", _LEADER, _DESCENDANT, str(lock), leader],
+                cwd=tmp_path,
+                env={},
             )
             assert await asyncio.wait_for(proc.read_stdout(128), 5) == b"locked\n"
             if leader == "exit":
@@ -136,7 +148,13 @@ asyncio.run(launch())
 
     async def exercise():
         parent = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", "-c", service, str(tmp_path), _LEADER, _DESCENDANT,
+            sys.executable,
+            "-B",
+            "-c",
+            service,
+            str(tmp_path),
+            _LEADER,
+            _DESCENDANT,
             stdout=asyncio.subprocess.PIPE,
         )
         try:
@@ -165,11 +183,14 @@ def test_private_scratch_and_redacted_logs(tmp_path, caplog):
     assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
     assert host.agent_ops_server("../nested") is descriptor
     with caplog.at_level(logging.INFO, logger="macpd.sessions.host"):
-        host.log("MCP access for somebody@example.test", fields={
-            "nested": [{"name": token}, {b"contact": b"somebody@example.test"}],
-            "authorization": "private",
-            "status": "launching",
-        })
+        host.log(
+            "MCP access for somebody@example.test",
+            fields={
+                "nested": [{"name": token}, {b"contact": b"somebody@example.test"}],
+                "authorization": "private",
+                "status": "launching",
+            },
+        )
     assert "launching" in caplog.text
     assert "somebody@example.test" not in caplog.text
     assert token not in caplog.text
@@ -187,7 +208,11 @@ def test_rejects_relative_execution_and_credentials(tmp_path, monkeypatch):
             await host.launch("test", Path("bin/test"), [], cwd=tmp_path, env={})
         with pytest.raises(OSError, match="MCP child"):
             await host.launch(
-                "test", Path(sys.executable), [], cwd=tmp_path, env={TOKEN_ENV: "test"},
+                "test",
+                Path(sys.executable),
+                [],
+                cwd=tmp_path,
+                env={TOKEN_ENV: "test"},
             )
         link = tmp_path / "scratch"
         link.symlink_to(tmp_path / "target", target_is_directory=True)
@@ -207,7 +232,11 @@ def test_natural_exit_revokes_and_preserves_a_new_binding(tmp_path):
         async with _running(host):
             host.agent_ops_server("test")
             proc = await host.launch(
-                "test", Path(sys.executable), ["-B", "-c", "pass"], cwd=tmp_path, env={},
+                "test",
+                Path(sys.executable),
+                ["-B", "-c", "pass"],
+                cwd=tmp_path,
+                env={},
             )
             assert await proc.wait() == 0
             assert revoked == ["test"]
@@ -225,9 +254,11 @@ def test_stop_is_bounded_with_unread_provider_output(tmp_path):
         asyncio.get_running_loop().set_exception_handler(lambda _, context: errors.append(context))
         async with _running(_host(tmp_path / "scratch")) as host:
             proc = await host.launch(
-                "test", Path(sys.executable),
+                "test",
+                Path(sys.executable),
                 ["-B", "-c", "import os; print('ready', flush=True); os.write(1, b'x' * 1000000)"],
-                cwd=tmp_path, env={},
+                cwd=tmp_path,
+                env={},
             )
             assert (await asyncio.wait_for(proc.read_stdout(6), 3)) == b"ready\n"
             await asyncio.sleep(0.1)
@@ -240,7 +271,9 @@ def test_stop_is_bounded_with_unread_provider_output(tmp_path):
 
 def test_monitor_arms_after_its_child_has_already_exited():
     child = subprocess.Popen(
-        [sys.executable, "-B", "-c", "pass"], stdout=subprocess.PIPE, start_new_session=True,
+        [sys.executable, "-B", "-c", "pass"],
+        stdout=subprocess.PIPE,
+        start_new_session=True,
     )
     watch = _ExitWatch()
     try:
@@ -270,11 +303,15 @@ def test_cancelled_launch_does_not_run_after_old_lock_clears(tmp_path):
             lock.touch(mode=0o600)
             with lock.open("r+") as acquire:
                 fcntl.flock(acquire, fcntl.LOCK_EX)
-                launch = asyncio.create_task(host.launch(
-                    "test", Path(sys.executable),
-                    ["-B", "-c", "from pathlib import Path; Path('launched').touch()"],
-                    cwd=tmp_path, env={},
-                ))
+                launch = asyncio.create_task(
+                    host.launch(
+                        "test",
+                        Path(sys.executable),
+                        ["-B", "-c", "from pathlib import Path; Path('launched').touch()"],
+                        cwd=tmp_path,
+                        env={},
+                    )
+                )
                 await asyncio.sleep(0.1)
                 launch.cancel()
                 with pytest.raises(asyncio.CancelledError):

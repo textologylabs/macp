@@ -313,7 +313,9 @@ async def S16_permission_allow_and_deny(case):
         assert case.session(session)["state"] == "waiting-permission"
         await case.manager.decide(case.owner, card["id"], decision)
         await case.peer.continue_after_permission(delivery)
-        owner_decision = case.store.row("SELECT state FROM permission_requests WHERE id = ?", card["id"])
+        owner_decision = case.store.row(
+            "SELECT state FROM permission_requests WHERE id = ?", card["id"]
+        )
         assert owner_decision["state"] == {"allow": "allowed", "deny": "denied"}[decision]
         assert _reply(case, message)["body"]["text"] == "The action succeeded."
         events = case.store.rows(

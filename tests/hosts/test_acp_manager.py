@@ -32,7 +32,8 @@ def managed(request):
         fake_cli.write_text(f"#!{sys.executable}\nprint('2.1.400 (Claude Code)')\n")
         fake_cli.chmod(0o700)
         launch = AcpLaunch(
-            node=Path(sys.executable), entry=Path(__file__).with_name(getattr(request, "param", "acp_fake.py")).resolve(),
+            node=Path(sys.executable),
+            entry=Path(__file__).with_name(getattr(request, "param", "acp_fake.py")).resolve(),
             claude=fake_cli,
         )
         config = SessionConfig(root / "scratch", driver=registry(acp=launch)["acp"])
@@ -43,21 +44,34 @@ def _open(service, workspace, project, *, guide_enabled=True):
     service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
     owner = service._store.authenticate(workspace.human.token)
     runtime = service._server.sessions
-    session = runtime.call(lambda manager: manager.create(
-        owner, endpoint="worker", conversation="direct", name="Test worker", folder=project,
-        driver_version="0.109.0-fixture", declared_capabilities={"guide.plan": guide_enabled},
-    ))
+    session = runtime.call(
+        lambda manager: manager.create(
+            owner,
+            endpoint="worker",
+            conversation="direct",
+            name="Test worker",
+            folder=project,
+            driver_version="0.109.0-fixture",
+            declared_capabilities={"guide.plan": guide_enabled},
+        )
+    )
     assert (session["state"], session["native_id"]) == ("ready", NATIVE_ID), session["reason"]
     return runtime, owner, session
 
 
 def _post(store, runtime, owner, index):
     with store.condition:
-        _, message = store.post(owner, {
-            "idempotencyKey": f"ask-{index}", "intent": "ask", "mentions": [],
-            "destination": {"kind": "direct", "conversationId": "direct", "topicId": "topic"},
-            "body": {"text": "Review the sample."},
-        }, frozenset())
+        _, message = store.post(
+            owner,
+            {
+                "idempotencyKey": f"ask-{index}",
+                "intent": "ask",
+                "mentions": [],
+                "destination": {"kind": "direct", "conversationId": "direct", "topicId": "topic"},
+                "body": {"text": "Review the sample."},
+            },
+            frozenset(),
+        )
     runtime.call(lambda manager: manager.pump())
     return message["messageId"]
 
@@ -94,16 +108,15 @@ def _closing_reply(store, delivery):
         body = json.loads(reply["payload"])["body"]
         assert body["text"] == "AFTER"
         ended = store.rows(
-            "SELECT seq FROM turn_events WHERE delivery = ? AND kind = 'ended'", delivery["id"],
+            "SELECT seq FROM turn_events WHERE delivery = ? AND kind = 'ended'",
+            delivery["id"],
         )
         assert len(ended) == 1
         return body
 
 
 def _prompts(project):
-    return [
-        row for row in wire(project) if row.get("input", {}).get("method") == "session/prompt"
-    ]
+    return [row for row in wire(project) if row.get("input", {}).get("method") == "session/prompt"]
 
 
 def test_bound_acp_driver_files_one_closing_reply_per_turn(managed):
@@ -123,18 +136,24 @@ def test_bound_acp_driver_files_one_closing_reply_per_turn(managed):
 def _guide_packet(project, index):
     filename, excerpt = f"sample-{index}.txt", f"Example output for request {index}."
     (project / filename).write_text(excerpt, encoding="utf-8")
-    return json.dumps({
-        "op": "start_guide",
-        "input": {
-            "kind": "walkthrough",
-            "plan": {
-                "kind": "start", "mode": "walkthrough", "planId": f"plan-{index}", "revision": 1,
-                "source": {"file": filename}, "fallback": excerpt,
-                "steps": [{"stepId": "first", "text": excerpt}],
+    return json.dumps(
+        {
+            "op": "start_guide",
+            "input": {
+                "kind": "walkthrough",
+                "plan": {
+                    "kind": "start",
+                    "mode": "walkthrough",
+                    "planId": f"plan-{index}",
+                    "revision": 1,
+                    "source": {"file": filename},
+                    "fallback": excerpt,
+                    "steps": [{"stepId": "first", "text": excerpt}],
+                },
+                "sources": [{"path": filename, "excerpt": excerpt}],
             },
-            "sources": [{"path": filename, "excerpt": excerpt}],
-        },
-    }).encode()
+        }
+    ).encode()
 
 
 @pytest.fixture
@@ -159,7 +178,7 @@ def test_reused_acp_process_binds_each_guide_to_its_live_delivery(managed, bindi
         store = service._store
         credentials = service._server.agent_credentials
         runtime, owner, session = _open(service, workspace, project)
-        token, = bindings
+        (token,) = bindings
         expected = []
         first_pending = None
         for index in range(2):
@@ -175,7 +194,9 @@ def test_reused_acp_process_binds_each_guide_to_its_live_delivery(managed, bindi
                     assert stale.value.code == "request_closed"
                 else:
                     first_pending = pending
-                assert private.finish(store, credentials, token, pending, packet) == {"message_id": None}
+                assert private.finish(store, credentials, token, pending, packet) == {
+                    "message_id": None
+                }
                 expected.append((delivery["id"], message, f"plan-{index}"))
             runtime.call(lambda manager: manager.decide(owner, card, "allow"))
             settled = _wait(store, message, terminal=True)
@@ -238,7 +259,10 @@ def _queued_child(project):
 @pytest.mark.parametrize("managed", ["acp_fake_queued_mcp.py"], indirect=True)
 @pytest.mark.parametrize("ambiguous", [False, True], ids=["automatic", "owner-approved"])
 def test_cancel_reaps_unread_mcp_before_settlement_and_reloads_for_next_delivery(
-    managed, bindings, monkeypatch, ambiguous,
+    managed,
+    bindings,
+    monkeypatch,
+    ambiguous,
 ):
     project, workspace, config = managed
     configure(project, scenario="permit", replay=True, ambiguous=ambiguous)
@@ -247,7 +271,7 @@ def test_cancel_reaps_unread_mcp_before_settlement_and_reloads_for_next_delivery
         store = service._store
         credentials = service._server.agent_credentials
         runtime, owner, session = _open(service, workspace, project)
-        original_token, = bindings
+        (original_token,) = bindings
         message = _post(store, runtime, owner, 0)
         if ambiguous:
             _, owner_card = _wait(store, message, terminal=False)
@@ -260,9 +284,12 @@ def test_cancel_reaps_unread_mcp_before_settlement_and_reloads_for_next_delivery
         async def observe_terminal(manager, session_id, event):
             if event["kind"] == "ended" and not terminal_fences:
                 with store.condition:
-                    terminal_fences.append((
-                        _has_group(group), credentials.resolve(original_token) is not None,
-                    ))
+                    terminal_fences.append(
+                        (
+                            _has_group(group),
+                            credentials.resolve(original_token) is not None,
+                        )
+                    )
             await original_event(manager, session_id, event)
 
         monkeypatch.setattr(SessionManager, "event", observe_terminal)
@@ -314,7 +341,9 @@ def test_ambiguous_private_tool_cannot_ask_owner_to_override_an_ineligible_frame
         _closing_reply(store, delivery)
         with store.condition:
             assert not store.rows("SELECT id FROM permission_requests")
-            assert not store.rows("SELECT delivery FROM agent_operation_receipts WHERE guide IS NOT NULL")
+            assert not store.rows(
+                "SELECT delivery FROM agent_operation_receipts WHERE guide IS NOT NULL"
+            )
         rows = wire(project)
         assert any(row.get("private_tool_rejected") is True for row in rows)
         assert not any("queued_mcp" in row for row in rows)

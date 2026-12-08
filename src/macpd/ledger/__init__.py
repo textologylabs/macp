@@ -201,15 +201,21 @@ class Ledger:
     ) -> sqlite3.Row:
         if kind not in {"request", "pair", "approval", "decision"} or not items:
             raise invalid()
-        with self.store.condition, (nullcontext() if in_transaction else self.store.write()):
+        with self.store.condition, nullcontext() if in_transaction else self.store.write():
             session = self._session(session_id)
             now = self._now()
             expires = utc_timestamp(expires)
-            if (expires <= now and not allow_expired) or session["state"] in transitions("session")["terminal"]:
+            if (expires <= now and not allow_expired) or session["state"] in transitions("session")[
+                "terminal"
+            ]:
                 raise conflict()
             delivery_id = uuid4().hex
             attempt = 1
-            supported = {"answer", "start_guide"} if kind == "request" and session["kind"] == "managed" else set()
+            supported = (
+                {"answer", "start_guide"}
+                if kind == "request" and session["kind"] == "managed"
+                else set()
+            )
             grant = supported & {"answer"} if allowed_ops is None else set(allowed_ops)
             if not grant <= supported:
                 raise invalid()
@@ -324,12 +330,16 @@ class Ledger:
         return str(conversation)
 
     def _agent_originated(self, delivery: sqlite3.Row) -> bool:
-        return delivery["kind"] == "request" and self.store.row(
-            """SELECT 1 FROM delivery_items AS i JOIN messages AS m ON m.id = i.message
+        return (
+            delivery["kind"] == "request"
+            and self.store.row(
+                """SELECT 1 FROM delivery_items AS i JOIN messages AS m ON m.id = i.message
                JOIN endpoints AS author ON author.id = m.sender
                WHERE i.delivery = ? AND author.kind = 'agent'""",
-            delivery["id"],
-        ) is not None
+                delivery["id"],
+            )
+            is not None
+        )
 
     def _hold_reason(self, session: sqlite3.Row, delivery: sqlite3.Row) -> str | None:
         if self._agent_originated(delivery):
@@ -349,7 +359,10 @@ class Ledger:
             recipient = self.store.access(principal, message["conversation"])
         except WireError:
             return False
-        if message["conversation"] != session["conversation"] or message["sender"] == session["endpoint"]:
+        if (
+            message["conversation"] != session["conversation"]
+            or message["sender"] == session["endpoint"]
+        ):
             return False
         direct = self.store.row(
             "SELECT 1 FROM conversations WHERE id = ? AND kind = 'direct' AND state = 'open'",
@@ -360,7 +373,9 @@ class Ledger:
             """SELECT r.requester_epoch, o.epoch, o.state FROM request_details AS r
                JOIN obligations AS o USING(message, recipient)
                WHERE r.id = ? AND r.message = ? AND r.recipient = ?""",
-            item["request"], item["message"], session["endpoint"],
+            item["request"],
+            item["message"],
+            session["endpoint"],
         )
         return bool(
             direct is not None
@@ -373,7 +388,10 @@ class Ledger:
         )
 
     def claim_managed_handoff(
-        self, delivery_id: str, *, allowed_ops: Collection[str] | None = None,
+        self,
+        delivery_id: str,
+        *,
+        allowed_ops: Collection[str] | None = None,
     ) -> bool:
         """Reserve one native submission, without attesting driver acceptance."""
         with self.store.condition, self.store.write():
@@ -392,8 +410,10 @@ class Ledger:
                 self._advance_delivery(delivery_id, "expired", attester="manager")
                 return False
             items = self.store.rows("SELECT * FROM delivery_items WHERE delivery = ?", delivery_id)
-            if self._agent_originated(delivery) or not items or any(
-                not self.managed_request_current(session, item) for item in items
+            if (
+                self._agent_originated(delivery)
+                or not items
+                or any(not self.managed_request_current(session, item) for item in items)
             ):
                 self._advance_delivery(delivery_id, "cancelled", attester="manager")
                 return False
@@ -403,7 +423,8 @@ class Ledger:
                     raise conflict()
                 self.store.run(
                     "UPDATE deliveries SET allowed_ops = ? WHERE id = ?",
-                    encode(sorted(grant)), delivery_id,
+                    encode(sorted(grant)),
+                    delivery_id,
                 )
             self.store.run(
                 "INSERT INTO managed_handoffs(delivery, handed_at) VALUES (?, ?)", delivery_id, now
@@ -412,20 +433,27 @@ class Ledger:
             return True
 
     def handoff_at(self, delivery_id: str) -> str | None:
-        row = self.store.row("SELECT handed_at FROM managed_handoffs WHERE delivery = ?", delivery_id)
+        row = self.store.row(
+            "SELECT handed_at FROM managed_handoffs WHERE delivery = ?", delivery_id
+        )
         return row["handed_at"] if row is not None else None
 
     def record_managed_stop(self, delivery_id: str, reason: str, at: str) -> bool:
         """Persist the first stop intent in the caller's transaction."""
         if reason not in {"app-quit", "interrupted", "timeout"}:
             raise invalid()
-        if self.handoff_at(delivery_id) is None or self._delivery(delivery_id)["state"] in terminal_deliveries():
+        if (
+            self.handoff_at(delivery_id) is None
+            or self._delivery(delivery_id)["state"] in terminal_deliveries()
+        ):
             raise conflict()
         if self.managed_stop(delivery_id) is not None:
             return False
         self.store.run(
             "UPDATE managed_handoffs SET stop_reason = ?, stop_at = ? WHERE delivery = ?",
-            reason, utc_timestamp(at), delivery_id,
+            reason,
+            utc_timestamp(at),
+            delivery_id,
         )
         self._cancel_delivery_permissions(delivery_id, self._now())
         return True
@@ -434,27 +462,38 @@ class Ledger:
         row = self.store.row(
             "SELECT stop_reason, stop_at FROM managed_handoffs WHERE delivery = ?", delivery_id
         )
-        return (row["stop_reason"], row["stop_at"]) if row and row["stop_reason"] is not None else None
+        return (
+            (row["stop_reason"], row["stop_at"]) if row and row["stop_reason"] is not None else None
+        )
 
     def adapter_sequence(self, delivery_id: str) -> int:
         row = self.store.row(
-            "SELECT COALESCE(MAX(seq), 0) AS seq FROM native_turn_events WHERE delivery = ?", delivery_id
+            "SELECT COALESCE(MAX(seq), 0) AS seq FROM native_turn_events WHERE delivery = ?",
+            delivery_id,
         )
         assert row is not None
         return int(row["seq"])
 
     def record_adapter_event(
-        self, delivery_id: str, seq: int, at: str, kind: str, payload: Object,
+        self,
+        delivery_id: str,
+        seq: int,
+        at: str,
+        kind: str,
+        payload: Object,
     ) -> bool:
         """Journal serial native evidence in the caller's transaction."""
         at, data = utc_timestamp(at), encode(payload, sort_keys=True)
-        if type(seq) is not int or not 1 <= seq <= MAX_INTEGER or kind not in (
-            TURN_KINDS | {"permission-withdrawn"}
+        if (
+            type(seq) is not int
+            or not 1 <= seq <= MAX_INTEGER
+            or kind not in (TURN_KINDS | {"permission-withdrawn"})
         ):
             raise invalid()
         if existing := self.store.row(
             "SELECT at, kind, payload FROM native_turn_events WHERE delivery = ? AND seq = ?",
-            delivery_id, seq,
+            delivery_id,
+            seq,
         ):
             if tuple(existing) == (at, kind, data):
                 return False
@@ -464,13 +503,18 @@ class Ledger:
             or self._delivery(delivery_id)["state"] in terminal_deliveries()
             or seq != self.adapter_sequence(delivery_id) + 1
             or self.store.row(
-                "SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended'", delivery_id
+                "SELECT 1 FROM native_turn_events WHERE delivery = ? AND kind = 'ended'",
+                delivery_id,
             )
         ):
             raise conflict()
         self.store.run(
             "INSERT INTO native_turn_events(delivery, seq, at, kind, payload) VALUES (?, ?, ?, ?, ?)",
-            delivery_id, seq, at, kind, data,
+            delivery_id,
+            seq,
+            at,
+            kind,
+            data,
         )
         return True
 
@@ -489,7 +533,9 @@ class Ledger:
         if row is None or row["seq"] != seq:
             raise conflict()
         self.store.run(
-            "UPDATE native_turn_events SET applied = 1 WHERE delivery = ? AND seq = ?", delivery_id, seq
+            "UPDATE native_turn_events SET applied = 1 WHERE delivery = ? AND seq = ?",
+            delivery_id,
+            seq,
         )
 
     def _slot_conflict(self, session: sqlite3.Row) -> str | None:
@@ -560,8 +606,13 @@ class Ledger:
     ) -> sqlite3.Row:
         with self.store.condition, self.store.write():
             updated = self._advance_delivery(
-                delivery_id, state, attester=attester, held_reason=held_reason, failure=failure,
-                outcome_message=outcome_message, route_ref=route_ref,
+                delivery_id,
+                state,
+                attester=attester,
+                held_reason=held_reason,
+                failure=failure,
+                outcome_message=outcome_message,
+                route_ref=route_ref,
             )
             self.store.inject("ledger_before_commit")
             return updated
@@ -599,8 +650,10 @@ class Ledger:
         if failure in {quit_rule["managedAfterHandoff"]["reason"], "service-restart"} and (
             state != quit_rule["managedAfterHandoff"]["state"]
             or session["kind"] != "managed"
-            or previous in quit_rule["preserveBeforeHandoff"] and not (
-                previous == "queued" and quit_rule["queuedAfterHandoff"]
+            or previous in quit_rule["preserveBeforeHandoff"]
+            and not (
+                previous == "queued"
+                and quit_rule["queuedAfterHandoff"]
                 and self.handoff_at(delivery_id) is not None
             )
         ):
@@ -763,7 +816,9 @@ class Ledger:
 
     def record_managed_usage(self, delivery_id: str, payload: Object | None) -> None:
         """Store one validated raw usage sample within the caller's transaction."""
-        self._write_usage(delivery_id, _event_payload("usage", payload) if payload is not None else None)
+        self._write_usage(
+            delivery_id, _event_payload("usage", payload) if payload is not None else None
+        )
 
     def _write_usage(self, delivery_id: str, payload: Object | None) -> None:
         values = (
@@ -773,7 +828,8 @@ class Ledger:
         )
         self.store.run(
             "UPDATE deliveries SET usage = ?, usage_source = ?, usage_scope = ? WHERE id = ?",
-            *values, delivery_id,
+            *values,
+            delivery_id,
         )
 
     def append_event(self, delivery_id: str, kind: str, payload: Object) -> Object:
@@ -991,8 +1047,10 @@ class Ledger:
                 state = initial["consentPending"]
             now = self._now()
             session_id = "ses_" + uuid4().hex if session_id is None else session_id
-            if len(session_id) != 36 or not session_id.startswith("ses_") or any(
-                char not in "0123456789abcdef" for char in session_id[4:]
+            if (
+                len(session_id) != 36
+                or not session_id.startswith("ses_")
+                or any(char not in "0123456789abcdef" for char in session_id[4:])
             ):
                 raise invalid()
             if self.store.row("SELECT 1 FROM sessions WHERE id = ?", session_id):
@@ -1030,8 +1088,13 @@ class Ledger:
             return self._session(session_id)
 
     def bind_managed_native(
-        self, session_id: str, native_id: str, *, expected_native_id: str | None = None,
-        driver_version: str | None = None, declared_capabilities: Object | None = None,
+        self,
+        session_id: str,
+        native_id: str,
+        *,
+        expected_native_id: str | None = None,
+        driver_version: str | None = None,
+        declared_capabilities: Object | None = None,
     ) -> sqlite3.Row:
         with self.store.condition, self.store.write():
             session = self._session(session_id)
@@ -1045,7 +1108,8 @@ class Ledger:
             self.store.run(
                 """UPDATE sessions SET native_id = ?, driver_version = COALESCE(?, driver_version),
                    declared_capabilities = COALESCE(?, declared_capabilities) WHERE id = ?""",
-                native_id, driver_version,
+                native_id,
+                driver_version,
                 encode(declared_capabilities) if declared_capabilities is not None else None,
                 session_id,
             )
@@ -1155,7 +1219,7 @@ class Ledger:
         """Register the driver's pending call, or settle it immediately from a matching rule."""
         if not tool.strip() or not summary.strip() or action not in {"edit", "other", "command"}:
             raise invalid()
-        with self.store.condition, (nullcontext() if in_transaction else self.store.write()):
+        with self.store.condition, nullcontext() if in_transaction else self.store.write():
             session = self._session(session_id)
             delivery = self._delivery(delivery_id)
             if (
@@ -1244,13 +1308,17 @@ class Ledger:
         return settled
 
     def withdraw_managed_permission(
-        self, delivery: str, tool_call: str, now: str,
+        self,
+        delivery: str,
+        tool_call: str,
+        now: str,
     ) -> sqlite3.Row | None:
         """Project a native withdrawal inside the manager's journal transaction."""
         row = self.store.row(
             """SELECT id, session FROM permission_requests
                WHERE delivery = ? AND tool_call = ? AND state = 'pending'""",
-            delivery, tool_call,
+            delivery,
+            tool_call,
         )
         if row is None:
             return None

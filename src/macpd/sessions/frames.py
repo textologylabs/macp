@@ -40,7 +40,9 @@ def build_frame(ledger: Ledger, delivery_id: str) -> Object:
         delivery = ledger._delivery(delivery_id)
         session = ledger._session(delivery["session"])
         principal = recipient(store, session["endpoint"])
-        source = store.row("SELECT * FROM delivery_items WHERE delivery = ? AND ordinal = 1", delivery_id)
+        source = store.row(
+            "SELECT * FROM delivery_items WHERE delivery = ? AND ordinal = 1", delivery_id
+        )
         if (
             source is None
             or delivery["kind"] != "request"
@@ -73,12 +75,14 @@ def build_frame(ledger: Ledger, delivery_id: str) -> Object:
             ancestor = store.message_row(principal, parent)
             message = store.present(principal, ancestor)
             text = message["body"]["text"]
-            context.append({
-                "messageId": parent,
-                "from": {"endpointId": ancestor["sender"]},
-                "text": text[:_CONTEXT_LIMIT],
-                "truncated": len(text) > _CONTEXT_LIMIT,
-            })
+            context.append(
+                {
+                    "messageId": parent,
+                    "from": {"endpointId": ancestor["sender"]},
+                    "text": text[:_CONTEXT_LIMIT],
+                    "truncated": len(text) > _CONTEXT_LIMIT,
+                }
+            )
         return {
             "frame": 1,
             "delivery": delivery_id,
@@ -90,7 +94,11 @@ def build_frame(ledger: Ledger, delivery_id: str) -> Object:
                 "endpointId": session["endpoint"],
                 "role": "agent",
             },
-            "conversation": {"kind": topic["kind"], "id": topic["conversation"], "name": topic["name"]},
+            "conversation": {
+                "kind": topic["kind"],
+                "id": topic["conversation"],
+                "name": topic["name"],
+            },
             "topic": {"id": topic["id"], "name": topic["id"]},
             "items": [{"request": source["request"], "message": entry}],
             "context": list(reversed(context)),

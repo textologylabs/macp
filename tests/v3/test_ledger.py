@@ -431,17 +431,37 @@ def test_managed_shutdown_fails_only_handed_work(ledger_case, failure):
     with store.condition:
         store.add_direct("shutdown-dm", "shutdown-topic", (owner.endpoint_id, target))
     ledger.create_session(
-        owner, connector="macp.fake", adapter="fake", kind="managed", endpoint=target,
-        conversation="shutdown-dm", name="Shutdown", folder=str(folder), profile="neutral",
-        permissions="ask", check_passed=True, native_id="native",
+        owner,
+        connector="macp.fake",
+        adapter="fake",
+        kind="managed",
+        endpoint=target,
+        conversation="shutdown-dm",
+        name="Shutdown",
+        folder=str(folder),
+        profile="neutral",
+        permissions="ask",
+        check_passed=True,
+        native_id="native",
     )
     with store.condition:
-        store.post(owner, {
-            "destination": {"kind": "direct", "conversationId": "shutdown-dm", "topicId": "shutdown-topic"},
-            "body": {"text": "Please act."}, "idempotencyKey": "shutdown", "intent": "ask", "mentions": [],
-        }, frozenset())
+        store.post(
+            owner,
+            {
+                "destination": {
+                    "kind": "direct",
+                    "conversationId": "shutdown-dm",
+                    "topicId": "shutdown-topic",
+                },
+                "body": {"text": "Please act."},
+                "idempotencyKey": "shutdown",
+                "intent": "ask",
+                "mentions": [],
+            },
+            frozenset(),
+        )
     intake = Intake(ledger)
-    delivery, = intake.ingest()
+    (delivery,) = intake.ingest()
     assert intake.schedule()[0]["id"] == delivery["id"]
     with pytest.raises(WireError):
         _advance(ledger_case, delivery["id"], "failed", failure=failure)
@@ -464,19 +484,42 @@ def test_managed_direct_intake_holds_authenticated_agent_ask(ledger_case):
                 "INSERT INTO membership VALUES ('agent-dm', ?, 1, 1, 1, 0)", owner.endpoint_id
             )
     ledger.create_session(
-        owner, connector="macp.fake", adapter="fake", kind="managed", endpoint=target.endpoint_id,
-        conversation="agent-dm", name="Target", folder=str(folder), profile="neutral",
-        permissions="ask", check_passed=True, native_id="native",
+        owner,
+        connector="macp.fake",
+        adapter="fake",
+        kind="managed",
+        endpoint=target.endpoint_id,
+        conversation="agent-dm",
+        name="Target",
+        folder=str(folder),
+        profile="neutral",
+        permissions="ask",
+        check_passed=True,
+        native_id="native",
     )
     with store.condition:
         with store.write():
-            store.run("DELETE FROM membership WHERE conversation = 'agent-dm' AND endpoint = ?", owner.endpoint_id)
-        store.post(store.authenticate(author.token), {
-            "destination": {"kind": "direct", "conversationId": "agent-dm", "topicId": "agent-topic"},
-            "body": {"text": "Please act."}, "idempotencyKey": "agent-ask", "intent": "ask", "mentions": [],
-        }, frozenset())
+            store.run(
+                "DELETE FROM membership WHERE conversation = 'agent-dm' AND endpoint = ?",
+                owner.endpoint_id,
+            )
+        store.post(
+            store.authenticate(author.token),
+            {
+                "destination": {
+                    "kind": "direct",
+                    "conversationId": "agent-dm",
+                    "topicId": "agent-topic",
+                },
+                "body": {"text": "Please act."},
+                "idempotencyKey": "agent-ask",
+                "intent": "ask",
+                "mentions": [],
+            },
+            frozenset(),
+        )
     intake = Intake(ledger)
-    delivery, = intake.ingest()
+    (delivery,) = intake.ingest()
     assert (delivery["state"], delivery["held_reason"]) == ("held", "agent-budget")
     assert intake.ingest() == intake.schedule() == []
     with pytest.raises(WireError):

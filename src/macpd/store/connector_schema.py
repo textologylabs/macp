@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS native_turn_events (
 );
 """
 
-CONNECTOR_SCHEMA = """
+CONNECTOR_SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT NOT NULL PRIMARY KEY,
     connector TEXT NOT NULL,
@@ -170,4 +171,6 @@ CREATE INDEX IF NOT EXISTS deliveries_by_session ON deliveries(session, created,
 CREATE INDEX IF NOT EXISTS delivery_items_by_message ON delivery_items(message);
 CREATE INDEX IF NOT EXISTS permission_requests_by_delivery ON permission_requests(delivery);
 CREATE INDEX IF NOT EXISTS permission_rules_by_session ON permission_rules(session);
-""" + MANAGED_RUNTIME_SCHEMA
+"""
+    + MANAGED_RUNTIME_SCHEMA
+)

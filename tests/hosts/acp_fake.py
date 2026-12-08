@@ -34,12 +34,22 @@ ALLOW = {"kind": "allow_once", "name": "Allow once", "optionId": "one-yes"}
 DENY = {"kind": "reject_once", "name": "Reject once", "optionId": "one-no"}
 ALWAYS = {"kind": "allow_always", "name": "Always allow", "optionId": "always"}
 USAGE = {
-    "inputTokens": 2, "outputTokens": 7, "totalTokens": 50,
-    "cachedReadTokens": 10, "cachedWriteTokens": 31,
+    "inputTokens": 2,
+    "outputTokens": 7,
+    "totalTokens": 50,
+    "cachedReadTokens": 10,
+    "cachedWriteTokens": 31,
 }
 LAUNCH_ENV = {
-    "HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR",
-    "CLAUDE_CODE_EXECUTABLE", "CLAUDE_AGENT_ACP_PROTOCOL", "LC_CTYPE",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "TMPDIR",
+    "CLAUDE_CODE_TMPDIR",
+    "CLAUDE_CODE_EXECUTABLE",
+    "CLAUDE_AGENT_ACP_PROTOCOL",
+    "LC_CTYPE",
 }
 
 
@@ -64,8 +74,13 @@ def _redacted(value: object) -> object:
             if key == "env" and isinstance(item, dict):
                 result[key] = sorted(item)
             elif key == "env" and isinstance(item, list):
-                result[key] = [{"name": entry["name"], "value": "[fixture-redacted]"} for entry in item]
-            elif isinstance(item, str) and any(word in key.casefold() for word in ("token", "secret", "credential", "authorization")):
+                result[key] = [
+                    {"name": entry["name"], "value": "[fixture-redacted]"} for entry in item
+                ]
+            elif isinstance(item, str) and any(
+                word in key.casefold()
+                for word in ("token", "secret", "credential", "authorization")
+            ):
                 result[key] = "[fixture-redacted]"
             else:
                 result[key] = _redacted(item)
@@ -100,12 +115,18 @@ class Peer:
         self.send(id=identifier, error={"code": code, "message": message})
 
     def update(self, update: str, *, session_id: str | None = None, **data: object) -> None:
-        self.send(method="session/update", params={
-            "sessionId": session_id or self.native_id, "update": {"sessionUpdate": update, **data},
-        })
+        self.send(
+            method="session/update",
+            params={
+                "sessionId": session_id or self.native_id,
+                "update": {"sessionUpdate": update, **data},
+            },
+        )
 
     def text(self, text: str, *, session_id: str | None = None) -> None:
-        self.update("agent_message_chunk", session_id=session_id, content={"type": "text", "text": text})
+        self.update(
+            "agent_message_chunk", session_id=session_id, content={"type": "text", "text": text}
+        )
 
     def finish(self, stop: str = "end_turn", *, usage: bool = False) -> None:
         data = {"usage": USAGE} if usage else {}
@@ -115,25 +136,37 @@ class Peer:
     def tool(self, name: str, call_id: str, options: list[dict] | None = None) -> None:
         input_data = (
             {"command": "mkdir fixture-only", "cwd": str(self.folder)}
-            if name == "Bash" else {"kind": "drill", "plan": "Fixture plan"}
+            if name == "Bash"
+            else {"kind": "drill", "plan": "Fixture plan"}
         )
         tool = {
-            "name": name, "toolCallId": call_id, "kind": "execute" if name == "Bash" else "other",
-            "title": name, "status": "pending", "rawInput": input_data,
+            "name": name,
+            "toolCallId": call_id,
+            "kind": "execute" if name == "Bash" else "other",
+            "title": name,
+            "status": "pending",
+            "rawInput": input_data,
             "_meta": {"claudeCode": {"toolName": name}},
         }
         if name.startswith("mcp__"):
             tool["_meta"]["claudeCode"]["mcpServer"] = {
-                "name": name.split("__")[1], "source": "dynamic",
+                "name": name.split("__")[1],
+                "source": "dynamic",
             }
         self.update("tool_call", **tool)
         if options is not None:
             self.serial += 1
             request_id = f"permission-{self.serial}"
             self.requests[request_id] = tool
-            self.send(id=request_id, method="session/request_permission", params={
-                "sessionId": self.native_id, "toolCall": tool, "options": options,
-            })
+            self.send(
+                id=request_id,
+                method="session/request_permission",
+                params={
+                    "sessionId": self.native_id,
+                    "toolCall": tool,
+                    "options": options,
+                },
+            )
 
     def withdraw_permission(self, request_id: str) -> None:
         self.send(method="$/cancel_request", params={"requestId": request_id})
@@ -155,7 +188,8 @@ class Peer:
     def hold_descendant(self) -> None:
         self.descendant = subprocess.Popen(
             [sys.executable, "-B", "-c", _DESCENDANT, str(self.folder / DESCENDANT_LOCK)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
         )
         assert self.descendant.stdout is not None
         if self.descendant.stdout.readline() != b"locked\n":
@@ -178,9 +212,17 @@ class Peer:
             self.update("tool_call_update", toolCallId="service", status="completed")
             self.text("TER")
             for used, cost in [(36, 0.125), (50, 0.25)]:
-                self.update("usage_update", used=used, size=1000, cost={"amount": cost, "currency": "USD"})
+                self.update(
+                    "usage_update", used=used, size=1000, cost={"amount": cost, "currency": "USD"}
+                )
             self.finish(usage=True)
-        elif self.scenario in TWO_PERMISSIONS | {"permit", "no-deny", "no-deny-ignore", "guide", "lookalike"}:
+        elif self.scenario in TWO_PERMISSIONS | {
+            "permit",
+            "no-deny",
+            "no-deny-ignore",
+            "guide",
+            "lookalike",
+        }:
             name = {
                 "guide": "mcp__macp__start_guide",
                 "lookalike": "mcp__macp-lookalike__start_guide",
@@ -197,7 +239,9 @@ class Peer:
                 self.update("tool_call_update", toolCallId="tool-1", status="failed")
         elif self.scenario in {"cancel-after", "cancel-ignore", "held"}:
             self.text("partial")
-            self.update("usage_update", used=8, size=1000, cost={"amount": 0.125, "currency": "USD"})
+            self.update(
+                "usage_update", used=8, size=1000, cost={"amount": 0.125, "currency": "USD"}
+            )
         elif self.scenario == "cancel-before":
             pass
         elif self.scenario == "stray":
@@ -216,7 +260,9 @@ class Peer:
             self.error(request_id, -32000, "Authentication required")
             self.prompt_id = None
         elif self.scenario in {"prompt-auth-notify", "auth-loss-ignore"}:
-            self.send(method="auth/status_update", params={"state": "unauthenticated", "accounts": []})
+            self.send(
+                method="auth/status_update", params={"state": "unauthenticated", "accounts": []}
+            )
         elif self.scenario == "unknown-update":
             self.update("future_annotation", value="ignore this")
             self.text("READY")
@@ -231,26 +277,45 @@ class Peer:
 
     @staticmethod
     def mode(mode: str) -> dict:
-        return {"modes": {"currentModeId": mode, "availableModes": [
-            {"id": name, "name": name, "description": ""}
-            for name in ("default", "acceptEdits", "plan")
-        ]}}
+        return {
+            "modes": {
+                "currentModeId": mode,
+                "availableModes": [
+                    {"id": name, "name": name, "description": ""}
+                    for name in ("default", "acceptEdits", "plan")
+                ],
+            }
+        }
 
     def dispatch(self, message: dict) -> None:
-        method, identifier, params = message.get("method"), message.get("id"), message.get("params", {})
+        method, identifier, params = (
+            message.get("method"),
+            message.get("id"),
+            message.get("params", {}),
+        )
         if method == "initialize":
             self.result(
-                identifier, protocolVersion=1, agentInfo={"name": "fixture", "version": "0.109.0"},
-                authMethods=[], agentCapabilities={"loadSession": True, "sessionCapabilities": {"list": {}}},
+                identifier,
+                protocolVersion=1,
+                agentInfo={"name": "fixture", "version": "0.109.0"},
+                authMethods=[],
+                agentCapabilities={"loadSession": True, "sessionCapabilities": {"list": {}}},
             )
         elif method == "auth/status":
             auth = self.settings.get("auth", "account")
             if auth == "required":
                 self.result(identifier, state="unauthenticated", accounts=[])
             else:
-                self.result(identifier, state="authenticated", accounts=[{
-                    "active": True, "_meta": {"claudeCode": {"kind": auth, "plan": "max"}},
-                }])
+                self.result(
+                    identifier,
+                    state="authenticated",
+                    accounts=[
+                        {
+                            "active": True,
+                            "_meta": {"claudeCode": {"kind": auth, "plan": "max"}},
+                        }
+                    ],
+                )
         elif method in {"session/new", "session/load"}:
             if method == "session/load":
                 if self.settings.get("missing"):
@@ -258,12 +323,21 @@ class Peer:
                     return
                 self.native_id = params["sessionId"]
                 if self.settings.get("replay"):
-                    self.update("user_message_chunk", content={"type": "text", "text": "replayed user"})
+                    self.update(
+                        "user_message_chunk", content={"type": "text", "text": "replayed user"}
+                    )
                     self.text("replayed assistant")
             mode = self.settings.get("mode", "default")
-            if not self.settings.get("ignore_mode_request") and {"configId": "mode", "value": "default"} in params.get("configOptions", []):
+            if not self.settings.get("ignore_mode_request") and {
+                "configId": "mode",
+                "value": "default",
+            } in params.get("configOptions", []):
                 mode = "default"
-            reported_id = self.settings.get("load_id", self.native_id) if method == "session/load" else self.native_id
+            reported_id = (
+                self.settings.get("load_id", self.native_id)
+                if method == "session/load"
+                else self.native_id
+            )
             self.result(identifier, sessionId=reported_id, **self.mode(mode))
         elif method in {"session/set_mode", "session/set_config_option"}:
             mode = self.settings.get("forced_mode", "default")
@@ -282,12 +356,19 @@ class Peer:
             self.error(identifier, -32601, "Method not found")
 
     def run(self) -> None:
-        self.record({"launch": {
-            "argv": sys.argv, "cwd": str(self.folder),
-            "environment_keys": sorted(LAUNCH_ENV.intersection(os.environ)),
-            "unexpected_environment_count": len(set(os.environ) - LAUNCH_ENV),
-            "credential_present": any("TOKEN" in key or "API_KEY" in key for key in os.environ),
-        }})
+        self.record(
+            {
+                "launch": {
+                    "argv": sys.argv,
+                    "cwd": str(self.folder),
+                    "environment_keys": sorted(LAUNCH_ENV.intersection(os.environ)),
+                    "unexpected_environment_count": len(set(os.environ) - LAUNCH_ENV),
+                    "credential_present": any(
+                        "TOKEN" in key or "API_KEY" in key for key in os.environ
+                    ),
+                }
+            }
+        )
         for line in sys.stdin:
             message = json.loads(line)
             self.record({"input": message})

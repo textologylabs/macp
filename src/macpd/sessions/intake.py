@@ -57,16 +57,24 @@ class Intake:
                     continue
                 principal = recipient(self.store, session["endpoint"])
                 message = self.store.message_row(principal, candidate["message"])
-                allowed = allowed_operations(self.store, session, self.store.present(principal, message))
+                allowed = allowed_operations(
+                    self.store, session, self.store.present(principal, message)
+                )
                 accepted_at = min(timestamp(now), timestamp(candidate["committed"]))
                 ttl = (accepted_at + QUEUE_TTL).isoformat()
                 delivery = self.ledger.create_delivery(
-                    session["id"], "request",
-                    [DeliveryItem(candidate["message"], candidate["request"])], ttl,
-                    allowed_ops=allowed, in_transaction=True, allow_expired=True,
+                    session["id"],
+                    "request",
+                    [DeliveryItem(candidate["message"], candidate["request"])],
+                    ttl,
+                    allowed_ops=allowed,
+                    in_transaction=True,
+                    allow_expired=True,
                 )
                 if delivery["expires"] <= now:
-                    delivery = self.ledger._advance_delivery(delivery["id"], "expired", attester="manager")
+                    delivery = self.ledger._advance_delivery(
+                        delivery["id"], "expired", attester="manager"
+                    )
                 elif self.ledger._agent_originated(delivery):
                     delivery = self.ledger._advance_delivery(
                         delivery["id"], "held", attester="manager", held_reason="agent-budget"
@@ -104,9 +112,13 @@ class Intake:
                         continue
                     self.ledger._advance_delivery(delivery_id, "pending", attester="manager")
                 if reason is not None:
-                    self.ledger._advance_delivery(delivery_id, "held", attester="manager", held_reason=reason)
+                    self.ledger._advance_delivery(
+                        delivery_id, "held", attester="manager", held_reason=reason
+                    )
                 elif session["state"] == "ready" and session["native_id"] is not None:
-                    queued.append(self.ledger._advance_delivery(delivery_id, "queued", attester="manager"))
+                    queued.append(
+                        self.ledger._advance_delivery(delivery_id, "queued", attester="manager")
+                    )
             return queued
 
     def retry(self, delivery_id: str) -> Row:
@@ -124,9 +136,12 @@ class Intake:
             ):
                 raise conflict()
             retry = self.ledger.create_delivery(
-                session["id"], "request", [DeliveryItem(item["message"], item["request"])],
+                session["id"],
+                "request",
+                [DeliveryItem(item["message"], item["request"])],
                 (timestamp(self.ledger._now()) + QUEUE_TTL).isoformat(),
-                retry_of=delivery_id, in_transaction=True,
+                retry_of=delivery_id,
+                in_transaction=True,
             )
             if self.ledger._agent_originated(retry):
                 return self.ledger._advance_delivery(

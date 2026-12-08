@@ -56,7 +56,9 @@ class ConformanceChild(Peer):
         option = outcome["optionId"]
         # The scenario labels the expected owner decision in the incoming native prompt.
         expected = next(
-            choice for choice in ("allow", "deny") if f"owner decision {choice}." in self.prompt_text
+            choice
+            for choice in ("allow", "deny")
+            if f"owner decision {choice}." in self.prompt_text
         )
         assert option == {"allow": ALLOW["optionId"], "deny": DENY["optionId"]}[expected]
         status = "completed" if option == ALLOW["optionId"] else "failed"

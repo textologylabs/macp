@@ -22,17 +22,33 @@ def test_only_documented_prompt_budget_is_accepted(case, budget):
 
 @pytest.mark.parametrize("case", ["full", "recover"])
 def test_recovery_cases_cannot_disable_persistence(case):
-    command = [case, "--budget", str(launcher.CASE_BUDGETS[case]),
-               "--node", "/node", "--claude", "/claude", "--no-persist"]
+    command = [
+        case,
+        "--budget",
+        str(launcher.CASE_BUDGETS[case]),
+        "--node",
+        "/node",
+        "--claude",
+        "/claude",
+        "--no-persist",
+    ]
     with pytest.raises(SystemExit, match="2"):
         launcher._parse(command)
 
 
 def test_child_environment_is_constructed_from_an_allowlist(monkeypatch, tmp_path):
-    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "MACP_TOKEN",
-                 "PYTEST_ADDOPTS", "NODE_OPTIONS", "CLAUDE_CONFIG_DIR"):
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "MACP_TOKEN",
+        "PYTEST_ADDOPTS",
+        "NODE_OPTIONS",
+        "CLAUDE_CONFIG_DIR",
+    ):
         monkeypatch.setenv(name, "untrusted")
-    env = launcher._child_environment(tmp_path, tmp_path / "result.jsonl", "/node", "/entry", "/claude")
+    env = launcher._child_environment(
+        tmp_path, tmp_path / "result.jsonl", "/node", "/entry", "/claude"
+    )
     assert "untrusted" not in env.values()
     assert env["TMPDIR"] == env["MACP_ACP_LIVE_TMP"] == str(tmp_path)
     assert env["MACP_ACP_LIVE_FENCED"] == "1"
@@ -100,7 +116,7 @@ def test_profile_has_no_nonpersistent_home_grant(layout):
     bucket = launcher._bucket(root)
     persistent_profile = launcher._profile(root, results, bucket)
     assert f'(require-all (vnode-type DIRECTORY) (literal "{bucket}"))' in persistent_profile
-    assert '(vnode-type REGULAR-FILE)' in persistent_profile
+    assert "(vnode-type REGULAR-FILE)" in persistent_profile
     assert f'(subpath "{bucket}")' not in persistent_profile
     assert "\\.jsonl$" in persistent_profile
 
@@ -120,7 +136,12 @@ def test_main_dispatches_only_fenced_pytest_and_cleans_scratch(layout, monkeypat
         assert command[3:9] == [str(python), "-B", "-m", "pytest", "-q", "-m"]
         assert command[9] == "live"
         assert command[-6:] == [
-            "--acp-live", "--acp-live-case", "timeout", "--acp-live-budget", "1", "--no-persist",
+            "--acp-live",
+            "--acp-live-case",
+            "timeout",
+            "--acp-live-budget",
+            "1",
+            "--no-persist",
         ]
         scratch = Path(env["MACP_ACP_LIVE_TMP"])
         result = Path(env["MACP_ACP_LIVE_RESULTS"])
@@ -133,9 +154,18 @@ def test_main_dispatches_only_fenced_pytest_and_cleans_scratch(layout, monkeypat
         return launcher.subprocess.CompletedProcess(command, 4, stdout="dummy private text")
 
     monkeypatch.setattr(launcher.subprocess, "run", run)
-    status = launcher.main([
-        "timeout", "--budget", "1", "--node", "/node", "--claude", "/claude", "--no-persist",
-    ])
+    status = launcher.main(
+        [
+            "timeout",
+            "--budget",
+            "1",
+            "--node",
+            "/node",
+            "--claude",
+            "/claude",
+            "--no-persist",
+        ]
+    )
     assert status == 4
     assert not run.scratch.exists()
     output = capsys.readouterr()
@@ -192,12 +222,25 @@ def test_darwin_fence_enforces_actual_writes(layout, persist):
     bucket = launcher._bucket(root)
 
     command = [
-        str(launcher.SANDBOX_EXEC), "-p", launcher._profile(root, results, bucket if persist else None),
-        launcher.sys.executable, "-B", "-c", DARWIN_PROBE,
-        str(_MODULE.resolve()), str(root), str(results), str(home), str(persist),
+        str(launcher.SANDBOX_EXEC),
+        "-p",
+        launcher._profile(root, results, bucket if persist else None),
+        launcher.sys.executable,
+        "-B",
+        "-c",
+        DARWIN_PROBE,
+        str(_MODULE.resolve()),
+        str(root),
+        str(results),
+        str(home),
+        str(persist),
     ]
     run = launcher.subprocess.run(
-        command, env={"MACP_ACP_LIVE_FENCED": "1"}, capture_output=True, text=True, check=False,
+        command,
+        env={"MACP_ACP_LIVE_FENCED": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert run.returncode == 0, run.stderr
     assert results.read_text() == "result"

@@ -12,7 +12,9 @@ SCHEMAS = {
     path.stem: json.loads(path.read_text()) for path in (CONTRACTS / "schemas").glob("*.json")
 }
 CASES = json.loads((CONTRACTS / "fixtures.json").read_text())
-GUIDE_SEMANTIC_CASES = json.loads((CONTRACTS / "guided-semantic-fixtures.json").read_text())["cases"]
+GUIDE_SEMANTIC_CASES = json.loads((CONTRACTS / "guided-semantic-fixtures.json").read_text())[
+    "cases"
+]
 
 
 def test_complete_corpus():
@@ -70,9 +72,7 @@ def test_embedded_guided_definitions_match_message_contract(name):
     candidate_defs = candidate["$defs"]
     if name != "message-post":
         assert candidate_defs["message"] == {
-            key: value
-            for key, value in message.items()
-            if key not in {"$schema", "$defs", "title"}
+            key: value for key, value in message.items() if key not in {"$schema", "$defs", "title"}
         }
         assert set(candidate_defs) - {"message", "entry"} == set(message["$defs"])
     for definition, value in message["$defs"].items():
@@ -91,8 +91,7 @@ def test_projection_contract_rejects_more_than_32_siblings(name, level):
     siblings = step_lists[level]
     anchor = siblings[0]["anchor"]
     siblings[:] = [
-        dict(stepId=f"bound-{index}", text="Review a step.", anchor=anchor)
-        for index in range(32)
+        dict(stepId=f"bound-{index}", text="Review a step.", anchor=anchor) for index in range(32)
     ]
     validator = Draft202012Validator(SCHEMAS[name])
     validator.validate(page)

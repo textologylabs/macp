@@ -23,9 +23,7 @@ LOCK_NAME = "process.lock"
 
 
 def open_lock(scratch: Path) -> int:
-    fd = os.open(
-        scratch / LOCK_NAME, os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600
-    )
+    fd = os.open(scratch / LOCK_NAME, os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         os.close(fd)
@@ -73,7 +71,8 @@ class _ExitWatch:
         if self._queue is not None:
             try:
                 event = getattr(select, "kevent")(
-                    pid, filter=getattr(select, "KQ_FILTER_PROC"),
+                    pid,
+                    filter=getattr(select, "KQ_FILTER_PROC"),
                     flags=getattr(select, "KQ_EV_ADD") | getattr(select, "KQ_EV_ONESHOT"),
                     fflags=getattr(select, "KQ_NOTE_EXIT"),
                 )
@@ -87,9 +86,13 @@ class _ExitWatch:
         if not self._exited:
             if self._queue is None:
                 assert self._waitid is not None
-                self._exited = bool(self._waitid(
-                    os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT,
-                ))
+                self._exited = bool(
+                    self._waitid(
+                        os.P_PID,
+                        self.pid,
+                        os.WEXITED | os.WNOHANG | os.WNOWAIT,
+                    )
+                )
             else:
                 self._exited = bool(self._queue.control(None, 1, 0))
         return self._exited
@@ -164,8 +167,12 @@ def _supervise(control: socket.socket, scratch: Path) -> None:
 
 
 def _run_child(
-    control: socket.socket, selector: selectors.BaseSelector, executable: str,
-    args: list[str], cwd: str, env: dict[str, str],
+    control: socket.socket,
+    selector: selectors.BaseSelector,
+    executable: str,
+    args: list[str],
+    cwd: str,
+    env: dict[str, str],
 ) -> int:
     watch = _ExitWatch()
     try:

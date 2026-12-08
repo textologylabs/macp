@@ -57,10 +57,22 @@ _SETUP = {
     "compaction": ("status", str),
 }
 _CHUNKS = {
-    "agent_message_chunk", "agent_thought_chunk", "user_message_chunk", "compaction_summary_chunk",
+    "agent_message_chunk",
+    "agent_thought_chunk",
+    "user_message_chunk",
+    "compaction_summary_chunk",
 }
 _TOOL_KINDS = {
-    "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other",
+    "read",
+    "edit",
+    "delete",
+    "move",
+    "search",
+    "execute",
+    "think",
+    "fetch",
+    "switch_mode",
+    "other",
 }
 _TOOL_STATUS: dict[str, Literal["started", "completed", "failed", "denied"]] = {
     "pending": "started",
@@ -112,7 +124,8 @@ def _money(value: object) -> float | None:
     if value is None:
         return None
     if (
-        not isinstance(value, (int, float)) or isinstance(value, bool)
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
         or not 0 <= value < float("inf")
     ):
         raise AcpStreamError("Invalid ACP usage cost")
@@ -151,8 +164,10 @@ def _tool_identity(frame: dict[str, Any]) -> tuple[str | None, bool, bool]:
 
 def _mcp_binding(frame: dict[str, Any]) -> bool:
     meta = _claude_meta(frame)
-    if any(meta.get(key) is not None or frame.get(key) is not None
-           for key in ("parentToolUseId", "subagentId", "agentId")):
+    if any(
+        meta.get(key) is not None or frame.get(key) is not None
+        for key in ("parentToolUseId", "subagentId", "agentId")
+    ):
         return False
     server = meta.get("mcpServer")
     if server is None:
@@ -196,15 +211,18 @@ def _text(value: str) -> bool:
 
 
 def _classify(
-    tool: str, value: dict[str, Any],
+    tool: str,
+    value: dict[str, Any],
 ) -> tuple[ActionKind, ActionDetail]:
     # The shell can change directories across calls; the session folder
     # cannot corroborate a missing native working directory.
     if tool == "Bash" and set(value) <= {"command", "cwd"}:
         command, directory = value.get("command"), value.get("cwd")
         if (
-            isinstance(command, str) and _text(command)
-            and isinstance(directory, str) and _text(directory)
+            isinstance(command, str)
+            and _text(command)
+            and isinstance(directory, str)
+            and _text(directory)
             and PurePath(directory).is_absolute()
         ):
             return "command", {"command": command, "cwd": directory}
@@ -213,7 +231,9 @@ def _classify(
         optional = {"replace_all"} if tool == "Edit" else set()
         path = value.get("file_path")
         if (
-            isinstance(path, str) and _text(path) and PurePath(path).is_absolute()
+            isinstance(path, str)
+            and _text(path)
+            and PurePath(path).is_absolute()
             and set(value) <= required | optional | {"file_path"}
             and all(isinstance(value.get(field), str) for field in required)
             and ("replace_all" not in value or isinstance(value["replace_all"], bool))
@@ -237,7 +257,11 @@ class AcpTurn:
     """A single correlated prompt. The reader serializes updates and settlement."""
 
     def __init__(
-        self, delivery: Delivery, sink: EventSink, now: Callable[[], datetime], *,
+        self,
+        delivery: Delivery,
+        sink: EventSink,
+        now: Callable[[], datetime],
+        *,
         service_enabled: bool,
     ) -> None:
         self.delivery = delivery
@@ -276,8 +300,11 @@ class AcpTurn:
             self._early_usage[scope] = figures
             return
         event: Usage = {
-            **self._envelope(), "kind": "usage", "figures": figures,
-            "source": _USAGE_SOURCE, "scope": scope,
+            **self._envelope(),
+            "kind": "usage",
+            "figures": figures,
+            "source": _USAGE_SOURCE,
+            "scope": scope,
         }
         await self.sink(event)
 
@@ -326,7 +353,11 @@ class AcpTurn:
         trusted = not conflict and _mcp_binding(update)
         origin: Literal["service", "external"]
         if previous is None:
-            origin = "service" if self.service_enabled and trusted and name == _SERVICE_TOOL else "external"
+            origin = (
+                "service"
+                if self.service_enabled and trusted and name == _SERVICE_TOOL
+                else "external"
+            )
         else:
             origin = previous.origin
             if name is not None and previous.name is not None and name != previous.name:
@@ -351,8 +382,12 @@ class AcpTurn:
         await self._accept()
         envelope = self._envelope()
         event: Activity = {
-            "delivery_id": envelope["delivery_id"], "seq": envelope["seq"], "at": envelope["at"],
-            "kind": "activity", "id": call_id, "origin": origin,
+            "delivery_id": envelope["delivery_id"],
+            "seq": envelope["seq"],
+            "at": envelope["at"],
+            "kind": "activity",
+            "id": call_id,
+            "origin": origin,
         }
         if title is not None:
             event["title"] = title
@@ -379,7 +414,9 @@ class AcpTurn:
             await self._usage("cumulative", _figures(cost_usd=usage_cost))
 
     async def permission(
-        self, params: object, cancel: Callable[[], Awaitable[object]],
+        self,
+        params: object,
+        cancel: Callable[[], Awaitable[object]],
     ) -> asyncio.Future[PermissionResult]:
         result: asyncio.Future[PermissionResult] = asyncio.get_running_loop().create_future()
         if self.ended or self._withdrawn:
@@ -390,9 +427,16 @@ class AcpTurn:
         call_id = _tool_call_id(frame.get("toolCallId"))
         allow, reject = _once_options(request.get("options"))
         previous = self._tools.get(call_id)
-        if previous is None or call_id in self._permission_ids or previous.status in {
-            "completed", "failed", "cancelled",
-        }:
+        if (
+            previous is None
+            or call_id in self._permission_ids
+            or previous.status
+            in {
+                "completed",
+                "failed",
+                "cancelled",
+            }
+        ):
             # The pinned host always emits the call before asking. Unbound or
             # repeated requests cannot reuse an earlier prompt's authority.
             if reject is not None:
@@ -407,13 +451,18 @@ class AcpTurn:
         bundled = self.service_enabled and (possibly_service or previous.possibly_service)
         blocked_service = bundled and not self._guide_granted
         valid = (
-            previous.trusted and not conflict and _mcp_binding(frame)
+            previous.trusted
+            and not conflict
+            and _mcp_binding(frame)
             and (name is None or name == previous.name)
         )
         expires_at = min(self.delivery["expires_at"], self.now() + PERMISSION_TIMEOUT)
         if (
-            previous.origin == "service" and valid and not blocked_service
-            and allow is not None and self.now() < expires_at
+            previous.origin == "service"
+            and valid
+            and not blocked_service
+            and allow is not None
+            and self.now() < expires_at
         ):
             self._service_approvals[call_id] = allow
             result.set_result(_selected(allow))
@@ -423,7 +472,12 @@ class AcpTurn:
             await cancel()
             result.set_result(_cancelled())
             return result
-        if blocked_service or previous.origin == "service" or allow is None or self.now() >= expires_at:
+        if (
+            blocked_service
+            or previous.origin == "service"
+            or allow is None
+            or self.now() >= expires_at
+        ):
             result.set_result(_selected(reject))
             return result
 
@@ -455,10 +509,18 @@ class AcpTurn:
         if valid and tool == "Bash" and isinstance(command, str) and _text(command):
             summary = command
         event: Permission = {
-            "delivery_id": envelope["delivery_id"], "seq": envelope["seq"], "at": envelope["at"],
-            "kind": "permission", "id": call_id, "tool_call_id": call_id,
-            "tool": tool, "summary": summary,
-            "action": action, "detail": detail, "expires_at": expires_at, "settle": settle,
+            "delivery_id": envelope["delivery_id"],
+            "seq": envelope["seq"],
+            "at": envelope["at"],
+            "kind": "permission",
+            "id": call_id,
+            "tool_call_id": call_id,
+            "tool": tool,
+            "summary": summary,
+            "action": action,
+            "detail": detail,
+            "expires_at": expires_at,
+            "settle": settle,
         }
         if isinstance(raw, dict):
             event["tool_input"] = raw
@@ -470,7 +532,9 @@ class AcpTurn:
             return
         self._external_cards.remove(call_id)
         event: PermissionWithdrawn = {
-            **self._envelope(), "kind": "permission-withdrawn", "tool_call_id": call_id,
+            **self._envelope(),
+            "kind": "permission-withdrawn",
+            "tool_call_id": call_id,
         }
         await self.sink(event)
 
@@ -519,8 +583,11 @@ class AcpTurn:
         await self.end(outcome, reason=reason, stop_reason=stop_reason)
 
     async def end(
-        self, outcome: Literal["completed", "failed", "interrupted"], *,
-        reason: ReasonCode | None = None, stop_reason: str | None = None,
+        self,
+        outcome: Literal["completed", "failed", "interrupted"],
+        *,
+        reason: ReasonCode | None = None,
+        stop_reason: str | None = None,
     ) -> None:
         if self.ended:
             return
@@ -528,8 +595,11 @@ class AcpTurn:
         self.withdraw()
         envelope = self._envelope()
         event: Ended = {
-            "delivery_id": envelope["delivery_id"], "seq": envelope["seq"], "at": envelope["at"],
-            "kind": "ended", "outcome": outcome,
+            "delivery_id": envelope["delivery_id"],
+            "seq": envelope["seq"],
+            "at": envelope["at"],
+            "kind": "ended",
+            "outcome": outcome,
         }
         if reason is not None:
             event["reason"] = reason

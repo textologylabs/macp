@@ -38,7 +38,9 @@ class Turn:
         self.cancelled += 1
 
     async def update(self, update_type, **fields):
-        await self.turn.update({"sessionId": "native", "update": {"sessionUpdate": update_type, **fields}})
+        await self.turn.update(
+            {"sessionId": "native", "update": {"sessionUpdate": update_type, **fields}}
+        )
 
     async def tool(self, name, **fields):
         await self.update("tool_call", toolCallId="tool-1", name=name, status="pending", **fields)
@@ -67,13 +69,22 @@ def test_setup_stays_unaccepted_and_usage_keeps_source_scope_and_null():
         assert f.events == []
         await f.update("agent_message_chunk", content={"type": "text", "text": "First"})
         await f.update("agent_message_chunk", content={"type": "text", "text": " second"})
-        await f.turn.finish({"stopReason": "end_turn", "usage": {
-            "inputTokens": 7, "outputTokens": 8, "cachedReadTokens": None, "cachedWriteTokens": 0,
-        }})
+        await f.turn.finish(
+            {
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 7,
+                    "outputTokens": 8,
+                    "cachedReadTokens": None,
+                    "cachedWriteTokens": 0,
+                },
+            }
+        )
         assert f.kinds() == ["accepted", "usage", "usage", "text", "text", "usage", "ended"]
         assert [event["seq"] for event in f.events] == list(range(1, 8))
         assert [event["block"] for event in f.events if event["kind"] == "text"] == [
-            "First", " second",
+            "First",
+            " second",
         ]
         snapshot, cost, final = [event for event in f.events if event["kind"] == "usage"]
         assert (snapshot["scope"], snapshot["figures"]["context_tokens"]) == ("snapshot", 10)
@@ -81,8 +92,12 @@ def test_setup_stays_unaccepted_and_usage_keeps_source_scope_and_null():
         assert final["source"] == "claude-agent-acp"
         assert final["scope"] == "turn"
         assert final["figures"] == {
-            "input_tokens": 7, "output_tokens": 8, "cache_read_tokens": None,
-            "cache_write_tokens": 0, "context_tokens": None, "cost_usd": None,
+            "input_tokens": 7,
+            "output_tokens": 8,
+            "cache_read_tokens": None,
+            "cache_write_tokens": 0,
+            "context_tokens": None,
+            "cost_usd": None,
         }
 
     asyncio.run(run())
@@ -124,8 +139,12 @@ def test_service_binding_uses_only_the_native_once_option_and_tracks_service_act
         await f.tool("mcp__macp__start_guide", kind="other", title="Start guide")
         pending = await f.permission(
             rawInput={"plan": []},
-            _meta={"claudeCode": {"toolName": "mcp__macp__start_guide",
-                                  "mcpServer": {"name": "macp", "source": "dynamic"}}},
+            _meta={
+                "claudeCode": {
+                    "toolName": "mcp__macp__start_guide",
+                    "mcpServer": {"name": "macp", "source": "dynamic"},
+                }
+            },
         )
         assert pending.result() == {"outcome": {"outcome": "selected", "optionId": "yes"}}
         await f.update("tool_call_update", toolCallId="tool-1", status="completed", rawOutput="x")
@@ -138,13 +157,16 @@ def test_service_binding_uses_only_the_native_once_option_and_tracks_service_act
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("name, service_enabled, frame_metadata", [
-    ("mcp__elsewhere__start_guide", True, {}),
-    ("mcp__macp__start_guide", False, {}),
-    ("mcp__macp__start_guide", True, {"parentToolUseId": "parent"}),
-    ("mcp__macp__start_guide", True, {"mcpServer": {"name": "macp", "source": "project"}}),
-    ("mcp__macp__start_guide", True, {"toolName": "mcp__elsewhere__start_guide"}),
-])
+@pytest.mark.parametrize(
+    "name, service_enabled, frame_metadata",
+    [
+        ("mcp__elsewhere__start_guide", True, {}),
+        ("mcp__macp__start_guide", False, {}),
+        ("mcp__macp__start_guide", True, {"parentToolUseId": "parent"}),
+        ("mcp__macp__start_guide", True, {"mcpServer": {"name": "macp", "source": "project"}}),
+        ("mcp__macp__start_guide", True, {"toolName": "mcp__elsewhere__start_guide"}),
+    ],
+)
 def test_external_lookalikes_stay_external(name, service_enabled, frame_metadata):
     async def run():
         f = Turn(service_enabled=service_enabled)
@@ -159,11 +181,14 @@ def test_external_lookalikes_stay_external(name, service_enabled, frame_metadata
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("fields", [
-    {"name": "mcp__other__start_guide"},
-    {"_meta": {"claudeCode": {"parentToolUseId": "parent"}}},
-    {"_meta": {"claudeCode": {"mcpServer": {"name": "other", "source": "dynamic"}}}},
-])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"name": "mcp__other__start_guide"},
+        {"_meta": {"claudeCode": {"parentToolUseId": "parent"}}},
+        {"_meta": {"claudeCode": {"mcpServer": {"name": "other", "source": "dynamic"}}}},
+    ],
+)
 def test_permission_conflicting_with_emitted_service_tool_is_denied(fields):
     async def run():
         f = Turn()
@@ -175,18 +200,35 @@ def test_permission_conflicting_with_emitted_service_tool_is_denied(fields):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("tool, raw, action, detail", [
-    ("Bash", {"command": "pwd"}, "other", {}),
-    ("Bash", {"command": "cd /tmp", "cwd": "/one"}, "command",
-     {"command": "cd /tmp", "cwd": "/one"}),
-    ("Bash", {"command": "pwd", "cwd": "relative"}, "other", {}),
-    ("Bash", {"command": "pwd", "run_in_background": True}, "other", {}),
-    ("Write", {"file_path": "one", "content": ""}, "other", {}),
-    ("Write", {"file_path": "/one", "content": ""}, "edit", {"path": "/one"}),
-    ("Edit", {"file_path": "/one", "old_string": "", "new_string": "x"}, "edit", {"path": "/one"}),
-    ("Edit", {"file_path": "one", "old_string": "", "new_string": "x", "files": []}, "other", {}),
-    ("Read", {"file_path": "one"}, "other", {}),
-])
+@pytest.mark.parametrize(
+    "tool, raw, action, detail",
+    [
+        ("Bash", {"command": "pwd"}, "other", {}),
+        (
+            "Bash",
+            {"command": "cd /tmp", "cwd": "/one"},
+            "command",
+            {"command": "cd /tmp", "cwd": "/one"},
+        ),
+        ("Bash", {"command": "pwd", "cwd": "relative"}, "other", {}),
+        ("Bash", {"command": "pwd", "run_in_background": True}, "other", {}),
+        ("Write", {"file_path": "one", "content": ""}, "other", {}),
+        ("Write", {"file_path": "/one", "content": ""}, "edit", {"path": "/one"}),
+        (
+            "Edit",
+            {"file_path": "/one", "old_string": "", "new_string": "x"},
+            "edit",
+            {"path": "/one"},
+        ),
+        (
+            "Edit",
+            {"file_path": "one", "old_string": "", "new_string": "x", "files": []},
+            "other",
+            {},
+        ),
+        ("Read", {"file_path": "one"}, "other", {}),
+    ],
+)
 def test_cards_use_native_structured_input_and_never_wait_for_the_owner(tool, raw, action, detail):
     async def run():
         f = Turn()
@@ -229,9 +271,12 @@ def test_service_cannot_use_ambiguous_once_or_fall_back_to_persistent_options():
     async def run():
         f = Turn()
         await f.tool("mcp__macp__start_guide")
-        pending = await f.permission(options=[
-            *OPTIONS, {"kind": "allow_always", "optionId": "yes", "name": "Conflicting id"},
-        ])
+        pending = await f.permission(
+            options=[
+                *OPTIONS,
+                {"kind": "allow_always", "optionId": "yes", "name": "Conflicting id"},
+            ]
+        )
         assert pending.result() == {"outcome": {"outcome": "selected", "optionId": "no"}}
         f = Turn()
         await f.tool("Bash")
@@ -313,11 +358,14 @@ def test_native_withdrawal_emits_one_card_event_and_fences_late_decision():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("initial, permission", [
-    ("mcp__macp__start_guide", {}),
-    ("mcp__macp__start_guide", {"_meta": {"claudeCode": {"parentToolUseId": "parent"}}}),
-    ("other-native", {"_meta": {"claudeCode": {"toolName": "mcp__macp__start_guide"}}}),
-])
+@pytest.mark.parametrize(
+    "initial, permission",
+    [
+        ("mcp__macp__start_guide", {}),
+        ("mcp__macp__start_guide", {"_meta": {"claudeCode": {"parentToolUseId": "parent"}}}),
+        ("other-native", {"_meta": {"claudeCode": {"toolName": "mcp__macp__start_guide"}}}),
+    ],
+)
 def test_private_tool_is_denied_without_a_frame_grant(initial, permission):
     async def run():
         f = Turn(grant=False)
@@ -348,10 +396,14 @@ def test_ineligible_private_tool_without_reject_cancels_and_distinct_lookalike_c
 
 
 @pytest.mark.parametrize("status, unfinished", [("completed", False), ("failed", True)])
-def test_owner_allow_for_ambiguous_private_call_is_tracked_without_service_origin(status, unfinished):
+def test_owner_allow_for_ambiguous_private_call_is_tracked_without_service_origin(
+    status, unfinished
+):
     async def run():
         f = Turn()
-        await f.tool("same-display-name", _meta={"claudeCode": {"toolName": "mcp__macp__start_guide"}})
+        await f.tool(
+            "same-display-name", _meta={"claudeCode": {"toolName": "mcp__macp__start_guide"}}
+        )
         pending = await f.permission()
         assert f.events[1]["origin"] == "external"
         assert not pending.done()
@@ -373,7 +425,9 @@ def test_invalid_tool_call_identifiers_fail_before_event_sink(bad_id):
             await f.update("tool_call", toolCallId=bad_id, name="Read", status="pending")
         assert f.events == []
         with pytest.raises(AcpStreamError):
-            await f.turn.permission({"toolCall": {"toolCallId": bad_id}, "options": OPTIONS}, f.cancel)
+            await f.turn.permission(
+                {"toolCall": {"toolCallId": bad_id}, "options": OPTIONS}, f.cancel
+            )
         assert f.events == []
 
     asyncio.run(run())

@@ -314,10 +314,16 @@ async def test_native_withdrawal_races_remember_for_one_card(managed, owner_firs
         assert refused.value.code == "ledger_conflict"
     await asyncio.sleep(0)
     assert managed.store.row("SELECT COUNT(*) AS n FROM permission_rules")["n"] == int(owner_first)
-    states = {row["tool_call"]: row["state"] for row in managed.store.rows(
-        "SELECT tool_call, state FROM permission_requests WHERE delivery=?", delivery
-    )}
-    assert states == {"tool-target": "allowed" if owner_first else "cancelled", "tool-other": "pending"}
+    states = {
+        row["tool_call"]: row["state"]
+        for row in managed.store.rows(
+            "SELECT tool_call, state FROM permission_requests WHERE delivery=?", delivery
+        )
+    }
+    assert states == {
+        "tool-target": "allowed" if owner_first else "cancelled",
+        "tool-other": "pending",
+    }
     assert managed.driver.turns[delivery].permission_settlements == {
         "target": {"decision": "allow", "remember": True} if owner_first else None
     }

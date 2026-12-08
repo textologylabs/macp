@@ -28,10 +28,16 @@ class RecordingHost(ManagedHost):
         self.revoked = []
         self.issued = []
         self.now_offset = timedelta()
-        super().__init__(root, lambda sid: {
-            "name": "macp", "command": binary, "args": ["--not-run"],
-            "env": {TOKEN_ENV: "synthetic-mcp-token", SOCKET_ENV: str(root / "unused.sock")},
-        }, self.revoked.append)
+        super().__init__(
+            root,
+            lambda sid: {
+                "name": "macp",
+                "command": binary,
+                "args": ["--not-run"],
+                "env": {TOKEN_ENV: "synthetic-mcp-token", SOCKET_ENV: str(root / "unused.sock")},
+            },
+            self.revoked.append,
+        )
 
     async def launch(self, session_id, executable, args, *, cwd, env):
         self.launches.append((session_id, executable, tuple(args), cwd, dict(env)))
@@ -92,18 +98,35 @@ def fixture(tmp_path, monkeypatch):
     entry = tmp_path / "fixture-acp.py"
     shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
     account = {
-        "HOME": str(home), "USER": "fixture-user", "LOGNAME": "fixture-login",
-        "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "LC_CTYPE": "C",
+        "HOME": str(home),
+        "USER": "fixture-user",
+        "LOGNAME": "fixture-login",
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "LC_CTYPE": "C",
         "SHELL": "/bin/sh",
     }
     for name, value in account.items():
         monkeypatch.setenv(name, value)
-    for name in (TOKEN_ENV, SOCKET_ENV, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-                 "CLAUDE_CONFIG_DIR", "NODE_OPTIONS", "OTHER_TOKEN"):
+    for name in (
+        TOKEN_ENV,
+        SOCKET_ENV,
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CONFIG_DIR",
+        "NODE_OPTIONS",
+        "OTHER_TOKEN",
+    ):
         monkeypatch.setenv(name, "fixture-do-not-inherit")
-    monkeypatch.setattr(acp.pwd, "getpwuid", lambda uid: SimpleNamespace(
-        pw_dir=str(home), pw_name=account["USER"],
-    ))
+    monkeypatch.setattr(
+        acp.pwd,
+        "getpwuid",
+        lambda uid: SimpleNamespace(
+            pw_dir=str(home),
+            pw_name=account["USER"],
+        ),
+    )
     return FixtureData(tmp_path, workspace, entry, binary, account)
 
 
@@ -116,14 +139,26 @@ class FixtureData:
         self.account = account
 
     def launch(self, **replacements):
-        return AcpLaunch(**({
-            "node": Path(sys.executable), "entry": self.entry, "claude": self.binary,
-        } | replacements))
+        return AcpLaunch(
+            **(
+                {
+                    "node": Path(sys.executable),
+                    "entry": self.entry,
+                    "claude": self.binary,
+                }
+                | replacements
+            )
+        )
 
     def spec(self, identifier="first"):
         return {
-            "id": identifier, "name": "Synthetic ACP", "folder": self.workspace,
-            "profile": "neutral", "permissions": "ask", "model": None, "brief": None,
+            "id": identifier,
+            "name": "Synthetic ACP",
+            "folder": self.workspace,
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": None,
+            "brief": None,
             "conversation": None,
         }
 
@@ -143,14 +178,20 @@ def run(case):
 async def opened(driver, spec, *, completed=False):
     assert await driver.open(spec) == {"native_id": NATIVE_ID, "state": "ready"}
     return {
-        "spec": spec, "kind": "managed", "native_id": NATIVE_ID, "state": "ready",
-        "tool_version": "fixture", "has_completed_turn": completed,
+        "spec": spec,
+        "kind": "managed",
+        "native_id": NATIVE_ID,
+        "state": "ready",
+        "tool_version": "fixture",
+        "has_completed_turn": completed,
     }
 
 
 def delivery(host, prompt, identifier="delivery"):
     return {
-        "id": identifier, "frame": {"allowed": ["answer", "start_guide"]}, "prompt": prompt,
+        "id": identifier,
+        "frame": {"allowed": ["answer", "start_guide"]},
+        "prompt": prompt,
         "expires_at": host.now() + timedelta(minutes=4),
     }
 
@@ -162,7 +203,8 @@ def requests(workspace, method=None):
 
 def outcomes(workspace):
     return [
-        row["result"]["outcome"] for row in requests(workspace)
+        row["result"]["outcome"]
+        for row in requests(workspace)
         if "outcome" in row.get("result", {})
     ]
 
@@ -210,7 +252,12 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
             (version_launch,) = [item for item in host.launches if item[1] == fixture.binary]
             assert version_launch[2] == ("--version",)
             assert set(version_launch[-1]) == {
-                "HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "CLAUDE_CODE_TMPDIR",
+                "HOME",
+                "PATH",
+                "USER",
+                "LOGNAME",
+                "TMPDIR",
+                "CLAUDE_CODE_TMPDIR",
             }
 
             first = await opened(driver, fixture.spec())
@@ -220,7 +267,8 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
             assert_sequences(first_events)
             prompt_message = requests(fixture.workspace, "session/prompt")[0]
             assert prompt_message["params"] == {
-                "sessionId": NATIVE_ID, "prompt": [{"type": "text", "text": "ready"}],
+                "sessionId": NATIVE_ID,
+                "prompt": [{"type": "text", "text": "ready"}],
             }
 
             await opened(driver, fixture.spec("second"))
@@ -232,8 +280,14 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
                 assert args == (str(fixture.entry),)
                 assert cwd == fixture.workspace
                 assert set(env) == {
-                    "HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "CLAUDE_CODE_TMPDIR",
-                    "CLAUDE_CODE_EXECUTABLE", "CLAUDE_AGENT_ACP_PROTOCOL",
+                    "HOME",
+                    "PATH",
+                    "USER",
+                    "LOGNAME",
+                    "TMPDIR",
+                    "CLAUDE_CODE_TMPDIR",
+                    "CLAUDE_CODE_EXECUTABLE",
+                    "CLAUDE_AGENT_ACP_PROTOCOL",
                 }
                 assert env["HOME"] == fixture.account["HOME"]
                 assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -255,9 +309,17 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
                 assert set(item["launch"]["environment_keys"]) - {"LC_CTYPE"} == set(invocation[-1])
                 assert item["launch"]["credential_present"] is False
                 assert item["launch"]["unexpected_environment_count"] == 0
-            assert len({row["pid"] for row in wire(fixture.workspace) if (
-                row.get("input", {}).get("method") == "session/prompt"
-            )} | {launches[0]["pid"]}) == 1
+            assert (
+                len(
+                    {
+                        row["pid"]
+                        for row in wire(fixture.workspace)
+                        if (row.get("input", {}).get("method") == "session/prompt")
+                    }
+                    | {launches[0]["pid"]}
+                )
+                == 1
+            )
 
             await driver.close(first)
             assert_dead(launches[0]["pid"])
@@ -266,9 +328,13 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
     run(exercise)
 
 
-@pytest.mark.parametrize(("auth", "reason"), [
-    ("required", "sign-in-needed"), ("api_key", "login-mismatch"),
-])
+@pytest.mark.parametrize(
+    ("auth", "reason"),
+    [
+        ("required", "sign-in-needed"),
+        ("api_key", "login-mismatch"),
+    ],
+)
 def test_check_rejects_unusable_adapter_account(fixture, auth, reason):
     configure(fixture.root, auth=auth)
 
@@ -316,7 +382,10 @@ def test_new_and_load_are_persistent_neutral_and_replay_is_fenced(fixture):
             session = await opened(driver, fixture.spec(), completed=True)
             first_pid = wire(fixture.workspace)[0]["pid"]
             events = Events()
-            assert await driver.recover(session, [], events) == {"native_id": NATIVE_ID, "state": "ready"}
+            assert await driver.recover(session, [], events) == {
+                "native_id": NATIVE_ID,
+                "state": "ready",
+            }
             assert events.events == []
             assert_dead(first_pid)
             for method in ("session/new", "session/load"):
@@ -368,13 +437,19 @@ def test_recover_unused_session_can_rebind_and_cannot_replay_a_delivery(fixture)
             events = Events()
             previous = {"delivery": delivery(host, "held"), "last_sequence": 2}
             assert await driver.recover(session, [previous], events) == {
-                "native_id": OTHER_NATIVE_ID, "state": "ready",
+                "native_id": OTHER_NATIVE_ID,
+                "state": "ready",
             }
-            assert not any(event["kind"] in {"text", "activity", "permission"} for event in events.events)
+            assert not any(
+                event["kind"] in {"text", "activity", "permission"} for event in events.events
+            )
             assert requests(fixture.workspace, "session/prompt") == []
             rebound = await prompt(driver, host, session | {"native_id": OTHER_NATIVE_ID}, "ready")
             assert (await rebound.next("ended"))["outcome"] == "completed"
-            assert requests(fixture.workspace, "session/prompt")[0]["params"]["sessionId"] == OTHER_NATIVE_ID
+            assert (
+                requests(fixture.workspace, "session/prompt")[0]["params"]["sessionId"]
+                == OTHER_NATIVE_ID
+            )
 
     run(exercise)
 
@@ -401,32 +476,51 @@ def test_usage_and_activity_share_serial_prompt_stream(fixture):
             assert (await events.next("ended"))["outcome"] == "completed"
             assert events.events[0]["kind"] == "accepted"
             assert events.text() == ["BE", "FORE", "AF", "TER"]
-            assert [(item["id"], item["origin"], item["status"]) for item in events.kind("activity")] == [
-                ("outside", "external", "started"), ("outside", "external", "completed"),
-                ("service", "service", "started"), ("service", "service", "completed"),
+            assert [
+                (item["id"], item["origin"], item["status"]) for item in events.kind("activity")
+            ] == [
+                ("outside", "external", "started"),
+                ("outside", "external", "completed"),
+                ("service", "service", "started"),
+                ("service", "service", "completed"),
             ]
             usage = events.kind("usage")
-            figures = {scope: [item["figures"] for item in usage if item["scope"] == scope]
-                       for scope in ("snapshot", "cumulative", "turn")}
+            figures = {
+                scope: [item["figures"] for item in usage if item["scope"] == scope]
+                for scope in ("snapshot", "cumulative", "turn")
+            }
             assert [item["context_tokens"] for item in figures["snapshot"]] == [36, 50]
             assert [item["cost_usd"] for item in figures["cumulative"]] == [0.125, 0.25]
             assert {item["source"] for item in usage} == {"claude-agent-acp"}
-            assert figures["turn"] == [{
-                "input_tokens": 2, "output_tokens": 7, "cache_read_tokens": 10,
-                "cache_write_tokens": 31, "context_tokens": None, "cost_usd": None,
-            }]
+            assert figures["turn"] == [
+                {
+                    "input_tokens": 2,
+                    "output_tokens": 7,
+                    "cache_read_tokens": 10,
+                    "cache_write_tokens": 31,
+                    "context_tokens": None,
+                    "cost_usd": None,
+                }
+            ]
             assert_sequences(events)
 
     run(exercise)
 
 
-@pytest.mark.parametrize(("decision", "expire", "expected", "status"), [
-    ({"decision": "allow", "remember": True}, False,
-     {"outcome": "selected", "optionId": "one-yes"}, "completed"),
-    ({"decision": "deny"}, False, {"outcome": "selected", "optionId": "one-no"}, "failed"),
-    ({"decision": "allow"}, True, {"outcome": "selected", "optionId": "one-no"}, "failed"),
-    (None, False, {"outcome": "cancelled"}, "failed"),
-])
+@pytest.mark.parametrize(
+    ("decision", "expire", "expected", "status"),
+    [
+        (
+            {"decision": "allow", "remember": True},
+            False,
+            {"outcome": "selected", "optionId": "one-yes"},
+            "completed",
+        ),
+        ({"decision": "deny"}, False, {"outcome": "selected", "optionId": "one-no"}, "failed"),
+        ({"decision": "allow"}, True, {"outcome": "selected", "optionId": "one-no"}, "failed"),
+        (None, False, {"outcome": "cancelled"}, "failed"),
+    ],
+)
 def test_permission_settlement_uses_one_shot_options(fixture, decision, expire, expected, status):
     async def exercise():
         async with fixture.run() as (driver, host):
@@ -467,9 +561,11 @@ def test_two_permissions_can_settle_in_reverse_order(fixture):
                 {"outcome": "selected", "optionId": "one-no"},
                 {"outcome": "selected", "optionId": "one-yes"},
             ]
-            assert [event["id"] for event in events.kind("activity") if (
-                event["status"] in {"completed", "failed"}
-            )] == ["tool-2", "tool-1"]
+            assert [
+                event["id"]
+                for event in events.kind("activity")
+                if (event["status"] in {"completed", "failed"})
+            ] == ["tool-2", "tool-1"]
             assert_sequences(events)
 
     run(exercise)
@@ -515,7 +611,10 @@ def test_unavailable_deny_option_cancels_prompt(fixture):
             assert (await events.next("ended"))["outcome"] == "interrupted"
             assert events.kind("permission") == []
             assert len(requests(fixture.workspace, "session/cancel")) == 1
-            assert all(item.get("optionId") not in {"one-yes", "always"} for item in outcomes(fixture.workspace))
+            assert all(
+                item.get("optionId") not in {"one-yes", "always"}
+                for item in outcomes(fixture.workspace)
+            )
             assert_sequences(events)
 
     run(exercise)
@@ -577,7 +676,6 @@ def test_interrupt_waits_for_terminal_or_host_reap(fixture, monkeypatch, label):
     run(exercise)
 
 
-
 @pytest.mark.parametrize("failure", ["error", "timeout", "cancel"])
 def test_partial_prompt_write_reaps_before_deliver_returns(fixture, monkeypatch, failure):
     async def exercise():
@@ -610,9 +708,7 @@ def test_partial_prompt_write_reaps_before_deliver_returns(fixture, monkeypatch,
             events = Events()
             if failure == "timeout":
                 monkeypatch.setattr(_acp_rpc, "_WRITE_TIMEOUT", 0.1)
-            handoff = asyncio.create_task(
-                driver.deliver(session, delivery(host, "ready"), events)
-            )
+            handoff = asyncio.create_task(driver.deliver(session, delivery(host, "ready"), events))
             await asyncio.wait_for(partial.wait(), 2)
             if failure == "cancel":
                 handoff.cancel()
@@ -644,6 +740,7 @@ def test_next_delivery_automatically_loads_after_reaping_ignored_cancel(fixture,
             assert busy.value.code == "busy"
 
             stopping = asyncio.create_task(driver.interrupt(session, "delivery"))
+
             async def observe_cancel():
                 while not requests(fixture.workspace, "session/cancel"):
                     await asyncio.sleep(0.005)
@@ -668,18 +765,24 @@ def test_next_delivery_automatically_loads_after_reaping_ignored_cancel(fixture,
             (loaded,) = requests(fixture.workspace, "session/load")
             assert loaded["params"]["sessionId"] == NATIVE_ID
             assert host.issued == ["first", "first"]
-            assert [item["params"]["prompt"][0]["text"] for item in requests(
-                fixture.workspace, "session/prompt"
-            )] == ["cancel-ignore", "ready"]
+            assert [
+                item["params"]["prompt"][0]["text"]
+                for item in requests(fixture.workspace, "session/prompt")
+            ] == ["cancel-ignore", "ready"]
 
     run(exercise)
 
 
-@pytest.mark.parametrize(("label", "outcome", "reason"), [
-    ("no-deny-ignore", "interrupted", "interrupted"),
-    ("auth-loss-ignore", "failed", "sign-in-needed"),
-])
-def test_driver_cancel_reaps_group_and_revokes_before_terminal(fixture, monkeypatch, label, outcome, reason):
+@pytest.mark.parametrize(
+    ("label", "outcome", "reason"),
+    [
+        ("no-deny-ignore", "interrupted", "interrupted"),
+        ("auth-loss-ignore", "failed", "sign-in-needed"),
+    ],
+)
+def test_driver_cancel_reaps_group_and_revokes_before_terminal(
+    fixture, monkeypatch, label, outcome, reason
+):
     monkeypatch.setattr(acp, "_CANCEL_TIMEOUT", 0.6)
 
     async def exercise():
@@ -688,10 +791,17 @@ def test_driver_cancel_reaps_group_and_revokes_before_terminal(fixture, monkeypa
             leader_pid = wire(fixture.workspace)[0]["pid"]
             terminal_state = []
             events = await prompt(
-                driver, host, session, label,
-                on_ended=lambda: terminal_state.append((
-                    process_alive(leader_pid), descendant_lock_held(fixture.workspace), tuple(host.revoked),
-                )),
+                driver,
+                host,
+                session,
+                label,
+                on_ended=lambda: terminal_state.append(
+                    (
+                        process_alive(leader_pid),
+                        descendant_lock_held(fixture.workspace),
+                        tuple(host.revoked),
+                    )
+                ),
             )
 
             async def observe_cancel():
@@ -733,19 +843,26 @@ def test_recovery_rechecks_downgraded_cli_before_descriptor(fixture):
             assert requests(fixture.workspace, "session/load") == []
             assert requests(fixture.workspace, "session/prompt") == []
             assert [item[2] for item in host.launches if item[1] == fixture.binary] == [
-                ("--version",), ("--version",),
+                ("--version",),
+                ("--version",),
             ]
 
     run(exercise)
 
 
-@pytest.mark.parametrize(("label", "reason"), [
-    ("malformed", "stream-invalid"), ("lone-surrogate", "stream-invalid"),
-    ("oversized", "stream-invalid"),
-    ("exit", "stream-invalid"), ("prompt-auth", "sign-in-needed"),
-    ("prompt-auth-notify", "sign-in-needed"),
-    ("changed-mode", "stream-invalid"), ("unknown-update", "stream-invalid"),
-])
+@pytest.mark.parametrize(
+    ("label", "reason"),
+    [
+        ("malformed", "stream-invalid"),
+        ("lone-surrogate", "stream-invalid"),
+        ("oversized", "stream-invalid"),
+        ("exit", "stream-invalid"),
+        ("prompt-auth", "sign-in-needed"),
+        ("prompt-auth-notify", "sign-in-needed"),
+        ("changed-mode", "stream-invalid"),
+        ("unknown-update", "stream-invalid"),
+    ],
+)
 def test_failed_stream_has_one_terminal_and_no_fabricated_reply(fixture, label, reason):
     async def exercise():
         async with fixture.run() as (driver, host):
@@ -753,7 +870,10 @@ def test_failed_stream_has_one_terminal_and_no_fabricated_reply(fixture, label, 
             pid = wire(fixture.workspace)[0]["pid"]
             terminal_state = []
             events = await prompt(
-                driver, host, session, label,
+                driver,
+                host,
+                session,
+                label,
                 on_ended=lambda: terminal_state.append((process_alive(pid), tuple(host.revoked))),
             )
             ended = await events.next("ended")
@@ -766,4 +886,3 @@ def test_failed_stream_has_one_terminal_and_no_fabricated_reply(fixture, label, 
             assert_sequences(events)
 
     run(exercise)
-

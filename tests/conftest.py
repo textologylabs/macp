@@ -11,15 +11,27 @@ def managed(tmp_path):
         yield case
 
 
-_ACP_LIVE_PROMPTS = {"full": 5, "guide": 1, "deny": 1, "cancel": 1, "allow": 1, "recover": 2, "timeout": 1}
+_ACP_LIVE_PROMPTS = {
+    "full": 5,
+    "guide": 1,
+    "deny": 1,
+    "cancel": 1,
+    "allow": 1,
+    "recover": 2,
+    "timeout": 1,
+}
 
 
 def pytest_addoption(parser):
     group = parser.getgroup("Claude ACP live tests")
-    group.addoption("--acp-live", action="store_true", help="Opt in to the fenced Claude ACP live tests")
+    group.addoption(
+        "--acp-live", action="store_true", help="Opt in to the fenced Claude ACP live tests"
+    )
     group.addoption("--acp-live-case", choices=tuple(_ACP_LIVE_PROMPTS))
     group.addoption("--acp-live-budget", type=int)
-    group.addoption("--no-persist", action="store_true", help="Disable native ACP session persistence")
+    group.addoption(
+        "--no-persist", action="store_true", help="Disable native ACP session persistence"
+    )
 
 
 @pytest.hookimpl(trylast=True)
