@@ -91,17 +91,12 @@ def _builtin_packages() -> tuple[Path, ...]:
     return tuple(folders[:PACKAGE_LIMIT])
 
 
-def load(packages: tuple[Path, ...] | None = None) -> dict[str, Object]:
-    """Valid manifests by provider id: built-in by default, or up to 64 selected packages.
-
-    A malformed, oversized, irregular or unsupported manifest is left out, and so is every
-    manifest of an id that more than one package claims.
-    """
+def _load(packages: tuple[Path, ...] | None) -> dict[str, tuple[Object, Path]]:
     if packages is None:
         packages = _builtin_packages()
     elif len(packages) > PACKAGE_LIMIT:
         raise ValueError("Too many provider packages")
-    manifests: dict[str, Object] = {}
+    manifests: dict[str, tuple[Object, Path]] = {}
     duplicates = set()
     for package in packages:
         try:
@@ -111,15 +106,34 @@ def load(packages: tuple[Path, ...] | None = None) -> dict[str, Object]:
         provider_id = manifest["id"]
         if provider_id in manifests:
             duplicates.add(provider_id)
-        manifests[provider_id] = manifest
+        manifests[provider_id] = (manifest, package)
     for provider_id in duplicates:
         del manifests[provider_id]
     return dict(sorted(manifests.items()))
 
 
+def load(packages: tuple[Path, ...] | None = None) -> dict[str, Object]:
+    """Valid manifests by provider id: built-in by default, or up to 64 selected packages.
+
+    A malformed, oversized, irregular or unsupported manifest is left out, and so is every
+    manifest of an id that more than one package claims.
+    """
+    return {provider_id: manifest for provider_id, (manifest, _) in _load(packages).items()}
+
+
 def provider(provider_id: str, packages: tuple[Path, ...] | None = None) -> Object | None:
     """One provider's manifest, or None if no valid package declares it."""
     return load(packages).get(provider_id)
+
+
+def located(
+    provider_id: str, packages: tuple[Path, ...] | None = None
+) -> tuple[Object, Path] | None:
+    """One provider's manifest and its package folder, or None if no valid package declares it.
+
+    The folder is where a provider ``command`` resolves.
+    """
+    return _load(packages).get(provider_id)
 
 
 def label(manifest: Object) -> str:
@@ -238,8 +252,14 @@ def discover(
     ]
 
 
-def listing(store: Store, principal: Principal) -> Object:
-    providers = discover()
+def listing(
+    store: Store,
+    principal: Principal,
+    *,
+    packages: tuple[Path, ...] | None = None,
+    connectors: AbstractSet[str] | None = None,
+) -> Object:
+    providers = discover(packages, connectors=connectors)
     acknowledged = {
         row["connector"]
         for row in store.rows(
@@ -251,10 +271,16 @@ def listing(store: Store, principal: Principal) -> Object:
     return {"connectors": providers}
 
 
-def acknowledge(store: Store, principal: Principal, provider_id: str) -> Object:
+def acknowledge(
+    store: Store,
+    principal: Principal,
+    provider_id: str,
+    *,
+    packages: tuple[Path, ...] | None = None,
+) -> Object:
     if not principal.owner or principal.scope is not None:
         raise forbidden()
-    if provider(provider_id) is None:
+    if provider(provider_id, packages) is None:
         raise missing()
     with store.write():
         store.run(

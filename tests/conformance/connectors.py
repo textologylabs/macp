@@ -50,6 +50,16 @@ def fake_manifest(*, control: Path | None = None, **overrides: object) -> dict[s
     return manifest
 
 
+def fake_package(
+    parent: Path, *, control: Path | None = None, name: str = "example-agent", **overrides: object
+) -> Path:
+    """A provider package folder holding `fake_manifest(...)` as its provider.json."""
+    package = parent / name
+    package.mkdir(parents=True)
+    (package / "provider.json").write_text(json.dumps(fake_manifest(control=control, **overrides)))
+    return package
+
+
 def fake_setup(
     control: Path,
     *,

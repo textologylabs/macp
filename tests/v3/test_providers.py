@@ -13,6 +13,7 @@ from test_kernel import Client
 from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
 from macpd.registry import discover, inspect_manifest, load, manifests
+from macpd.store.kernel import Principal
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROVIDERS = _ROOT / "providers"
@@ -241,6 +242,42 @@ def test_corrupt_missing_or_duplicate_candidates_leave_other_providers_visible(t
     assert [item["id"] for item in discover(candidates + (claude,), tool_dirs=())] == ["macp.codex"]
     with pytest.raises(ValueError, match="Too many"):
         load((claude,) * 65)
+
+
+def test_located_returns_the_manifest_and_its_package(tmp_path):
+    claude = _package(tmp_path, "claude", _fixture())
+    codex = _package(tmp_path, "codex", _fixture("macp.codex"))
+    again = _package(tmp_path, "again", _fixture("macp.codex"))
+    assert registry.located(_CLAUDE, (claude, codex)) == (_fixture(), claude)
+    assert registry.located("macp.codex", (claude, codex)) == (_fixture("macp.codex"), codex)
+    assert registry.located("macp.unknown", (claude, codex)) is None
+    assert registry.located("macp.codex", (claude, codex, again)) is None
+    assert registry.located("macp.kiro") == (_fixture("macp.kiro"), _PROVIDERS / "kiro")
+
+
+class _NoNotices:
+    def rows(self, *_args):
+        return []
+
+
+def test_listing_checks_the_runnable_connectors(tmp_path):
+    # Without a required binary the tool counts as present, whatever this machine has.
+    package = _package(tmp_path, "claude", {**_fixture(), "requires": {}})
+    owner = Principal("human", "owner", None)
+    reasons = {
+        connectors: [
+            entry["adapters"][0]["reason"]
+            for entry in registry.listing(
+                _NoNotices(), owner, packages=(package,), connectors=connectors
+            )["connectors"]
+        ]
+        for connectors in (None, frozenset(), frozenset({"acp"}))
+    }
+    assert reasons == {
+        None: ["unsupported"],
+        frozenset(): ["later-version"],
+        frozenset({"acp"}): ["unsupported"],
+    }
 
 
 def test_unrecognised_extensions_do_not_control_launch_or_projection(tmp_path):

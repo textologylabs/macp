@@ -41,7 +41,7 @@ from macpd.store.kernel import Object, Principal
 from macpd.store.wire import WireError, invalid
 
 StopReason = Literal["interrupted", "timeout", "app-quit"]
-DriverFactory = Callable[[SessionSpec], SessionAdapter]
+DriverFactory = Callable[[SessionSpec, str], SessionAdapter]
 _REJECTED_ANSWER = frozenset({"request_closed", "unknown_request", "not_member"})
 # A lost session whose restart failed waits this long before the next attempt.
 RESTART_BACKOFF = timedelta(seconds=5)
@@ -111,18 +111,20 @@ class SessionManager:
     def _now(self) -> datetime:
         return timestamp(self.ledger._now())
 
-    def _new_driver(self, spec: SessionSpec) -> SessionAdapter:
+    def _new_driver(self, spec: SessionSpec, connector: str) -> SessionAdapter:
         provider = self._provider
-        return cast(SessionAdapter, provider) if hasattr(provider, "deliver") else provider(spec)
+        if hasattr(provider, "deliver"):
+            return cast(SessionAdapter, provider)
+        return provider(spec, connector)
 
     def _turn_deadline(self, delivery_id: str) -> datetime:
         handed = self.ledger.handoff_at(delivery_id)
         assert handed is not None
         return timestamp(handed) + TURN_LIMIT
 
-    def _driver(self, spec: SessionSpec) -> SessionAdapter:
+    def _driver(self, spec: SessionSpec, connector: str) -> SessionAdapter:
         if spec["id"] not in self._drivers:
-            self._drivers[spec["id"]] = self._new_driver(spec)
+            self._drivers[spec["id"]] = self._new_driver(spec, connector)
         return self._drivers[spec["id"]]
 
     def _session(self, row: sqlite3.Row) -> Session:
@@ -188,7 +190,7 @@ class SessionManager:
         attempted_open = False
         version = native = reason = detail = None
         try:
-            driver = self._new_driver(spec)
+            driver = self._new_driver(spec, connector)
             try:
                 check = await driver.check()
                 version, reason, detail = check["tool_version"], check["reason"], check["detail"]
@@ -367,7 +369,8 @@ class SessionManager:
                         or row["session"] in self._reaping
                     ):
                         return
-                    session = self._session(self.ledger._session(row["session"]))
+                    session_row = self.ledger._session(row["session"])
+                    session = self._session(session_row)
                     if not session["native_id"]:
                         return
                     try:
@@ -381,7 +384,7 @@ class SessionManager:
                 if not self.ledger.claim_managed_handoff(delivery_id, allowed_ops=allowed):
                     return
                 delivery["expires_at"] = self._turn_deadline(delivery_id)
-                driver = self._driver(session["spec"])
+                driver = self._driver(session["spec"], session_row["connector"])
             try:
                 await driver.deliver(session, delivery, self._sink(row["session"], delivery_id))
             except AdapterError as error:
@@ -908,9 +911,12 @@ class SessionManager:
             current = self.ledger._delivery(row["id"])
             if current["state"] in terminal_deliveries():
                 return
-            session = self._session(self.ledger._session(row["session"]))
+            session_row = self.ledger._session(row["session"])
+            session = self._session(session_row)
         try:
-            await self._driver(session["spec"]).interrupt(session, row["id"])
+            await self._driver(session["spec"], session_row["connector"]).interrupt(
+                session, row["id"]
+            )
         except (AdapterError, OSError):
             # The grace deadline still fences the slot and reaps the session.
             return
@@ -1090,8 +1096,9 @@ class SessionManager:
             await self._reap(session_id)
         else:
             with self.store.condition:
-                session = self._session(self.ledger._session(session_id))
-            await self._driver(session["spec"]).close(session)
+                session_row = self.ledger._session(session_id)
+                session = self._session(session_row)
+            await self._driver(session["spec"], session_row["connector"]).close(session)
         async with self._lock:
             if self._closing and self._reap is None:
                 self._drivers.pop(session_id, None)
@@ -1145,7 +1152,7 @@ class SessionManager:
         error = None
         recovered = None
         try:
-            recovered = await self._driver(session["spec"]).recover(
+            recovered = await self._driver(session["spec"], row["connector"]).recover(
                 session, open_deliveries, self._sink(session_id)
             )
         except AdapterError as exc:

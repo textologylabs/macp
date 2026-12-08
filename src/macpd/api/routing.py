@@ -123,7 +123,15 @@ def session_write_route(
         _feature(capabilities, _AGENT_SESSIONS)
         _query(uri.query)
         value = body("session-start", raw)
-        return runtime.call(lambda manager: session_routes.start(manager, authorize, value))
+        return runtime.call(
+            lambda manager: session_routes.start(
+                manager,
+                authorize,
+                value,
+                providers=runtime.providers,
+                connectors=runtime.connectors,
+            )
+        )
     if method == "PATCH" and (match := _SESSION.fullmatch(path)):
         _feature(capabilities, _AGENT_SESSIONS)
         _query(uri.query)
@@ -212,14 +220,18 @@ def route(
     target: str,
     raw: bytes,
     last_event: str | None,
+    *,
+    runtime: SessionRuntime | None = None,
 ) -> tuple[int, Object] | EventStream:
     uri = urlsplit(target)
     path, query = uri.path, uri.query
+    packages = None if runtime is None else runtime.providers
     if method == "GET":
         if path == "/v3/connectors":
             _feature(capabilities, _AGENT_SESSIONS)
             _query(query)
-            return 200, registry.listing(store, principal)
+            connectors = None if runtime is None else runtime.connectors
+            return 200, registry.listing(store, principal, packages=packages, connectors=connectors)
         if path == "/v3/sessions":
             _feature(capabilities, _AGENT_SESSIONS)
             _query(query)
@@ -321,7 +333,7 @@ def route(
         _feature(capabilities, _AGENT_SESSIONS)
         if raw.strip(b" \t\r\n") not in (b"", b"{}"):
             raise invalid()
-        return 200, registry.acknowledge(store, principal, identifier(match[1]))
+        return 200, registry.acknowledge(store, principal, identifier(match[1]), packages=packages)
     if method == "POST" and path == "/v3/messages":
         return store.post(principal, body("message-post", raw), capabilities)
     if method == "POST" and path == "/v3/inbox/receipts":

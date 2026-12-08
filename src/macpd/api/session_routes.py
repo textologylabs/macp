@@ -8,6 +8,7 @@ import json
 import os
 import stat
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from sqlite3 import Row
 from typing import TYPE_CHECKING
@@ -31,12 +32,9 @@ from macpd.store.wire import (
 if TYPE_CHECKING:
     from macpd.sessions.manager import SessionManager
 
-# The provider whose sessions the in-process driver runs, until the process host starts each
-# provider's connector from its manifest.
-_PROVIDER = "macp.claude-code"
 _ADAPTER = "start"
-# What the in-process ACP driver declares for the sessions it runs. The provider manifest has
-# no session declarations; they belong to the connector.
+# What a session served through the Sessions interface declares. The provider manifest has no
+# session declarations, and the process protocol carries none for a connector to send.
 _DECLARES: Object = {
     "deliver.wake": "idle",
     "turn.stop": True,
@@ -198,12 +196,23 @@ async def start(
     manager: SessionManager,
     authorize: Callable[[], Principal],
     value: Object,
+    *,
+    providers: tuple[Path, ...] | None = None,
+    connectors: AbstractSet[str] | None = None,
 ) -> tuple[int, Object]:
+    """Start a session of any provider in ``providers``.
+
+    ``connectors`` is the set of connector ids the process host can run; a provider whose
+    connector is not in it is unsupported. None means an in-process driver serves every
+    provider.
+    """
     actor = _actor(manager, authorize())
-    if value["connector"] != _PROVIDER or value["adapter"] != _ADAPTER:
-        raise unsupported()
-    provider = registry.provider(value["connector"])
-    if provider is None:
+    provider = registry.provider(value["connector"], providers)
+    if (
+        provider is None
+        or value["adapter"] != _ADAPTER
+        or (connectors is not None and provider["connector"]["id"] not in connectors)
+    ):
         raise unsupported()
     if value["profile"] != "neutral" or "conversation" in value:
         raise unsupported()
@@ -323,9 +332,9 @@ async def _check(
             ):
                 raise conflict()
             if row["native_id"] is None:
-                driver = manager._new_driver(_spec(row))
+                driver = manager._new_driver(_spec(row), row["connector"])
             else:
-                driver = manager._driver(_spec(row))
+                driver = manager._driver(_spec(row), row["connector"])
             manager._reaping.add(session_id)
     spec = _spec(row)
     native = version = reason = detail = None
@@ -406,7 +415,7 @@ async def _remove(
                 manager._request_stop(turn, "interrupted")
             manager._reaping.add(session_id)
             session = manager._session(row) if row["native_id"] is not None else None
-            driver = manager._driver(_spec(row)) if session is not None else None
+            driver = manager._driver(_spec(row), row["connector"]) if session is not None else None
     try:
         # A restart in flight would bind a program to the session after its reap.
         await manager._end_restart(session_id)

@@ -238,7 +238,7 @@ def test_simultaneous_session_start_and_replay_after_restart(workspace, setup):
 
         async def prewarm(manager):
             # Construct the injected driver without checking or opening it.
-            _ = manager._provider({"id": "ignored"})
+            _ = manager._provider({"id": "ignored"}, "macp.claude-code")
 
         _runtime(service, prewarm)
         driver = drivers[0]

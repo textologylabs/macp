@@ -6,53 +6,62 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import CancelledError, Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
 from typing import TypeVar
 
 from macpd.ledger import Ledger
-from macpd.process import ConnectorSetup, ProcessHost
-from macpd.process.routing import HostPrograms
+from macpd import registry
+from macpd.process import ConnectorProgram, ProcessLimits
 from macpd.registry import CapabilityRouter, Waker
 from macpd.registry.wake import CAPABILITY as WAKE
 from macpd.store.kernel import Store
 from macpd.store.wire import WireError
 
 from .adapter import Host, SessionAdapter, StdioServer
-from .connector_client import ConnectorSessions
 from .host import ManagedHost
 from .limits import QUIT_GRACE
 from .manager import SessionManager
+from .providers import ProviderPrograms, ProviderSessions
 
 T = TypeVar("T")
 _LOG = logging.getLogger(__name__)
 
 
-def _waker(store: Store, processes: ProcessHost) -> Waker | None:
-    """Wake through the configured provider when its manifest declares Wake."""
-    provider = processes.setup.provider
-    if WAKE not in provider.capabilities or not provider.manifest:
+def _waker(
+    store: Store, providers: ProviderSessions, packages: tuple[Path, ...] | None
+) -> Waker | None:
+    """Wake through every served provider whose manifest declares Wake and whose connector
+    this runtime can run."""
+    manifests = {
+        provider_id: manifest
+        for provider_id, manifest in registry.load(packages).items()
+        if WAKE in manifest["capabilities"]
+        and manifest["connector"]["id"] in providers.connector_ids
+    }
+    if not manifests:
         return None
-    manifest = dict(provider.manifest)
-    router = CapabilityRouter(
-        store,
-        HostPrograms(processes),
-        lambda provider_id: manifest if provider_id == provider.id else None,
-    )
-    return Waker(store, router, (provider.id,))
+    router = CapabilityRouter(store, ProviderPrograms(providers), manifests.get)
+    return Waker(store, router, manifests)
 
 
 @dataclass(frozen=True)
 class SessionConfig:
-    """Configure either an in-process driver or connector programs for this service."""
+    """Configure either an in-process driver or connector programs for this service.
+
+    ``connectors`` are the connector programs the process host can run, by connector id.
+    ``providers`` are the provider packages to serve; None means the built-in providers.
+    """
 
     scratch_root: Path
     driver: Callable[[Host], SessionAdapter] | None = None
     tick_seconds: float = 0.05
-    connectors: ConnectorSetup | None = None
+    connectors: Mapping[str, ConnectorProgram] | None = None
+    providers: tuple[Path, ...] | None = None
+    limits: ProcessLimits = field(default_factory=ProcessLimits)
 
     def __post_init__(self) -> None:
         if not isfinite(self.tick_seconds) or self.tick_seconds <= 0:
@@ -93,6 +102,17 @@ class SessionRuntime:
             self._thread.join()
             raise
         self._accepting = True
+
+    @property
+    def connectors(self) -> frozenset[str] | None:
+        """The connector ids this runtime can run, or None when an in-process driver serves."""
+        connectors = self._config.connectors
+        return None if connectors is None else frozenset(connectors)
+
+    @property
+    def providers(self) -> tuple[Path, ...] | None:
+        """The provider packages this runtime serves; None means the built-in providers."""
+        return self._config.providers
 
     def _interrupt_startup(self) -> None:
         if self._started.done():
@@ -166,22 +186,29 @@ class SessionRuntime:
         host = ManagedHost(
             self._config.scratch_root, self._agent_ops_server, self._revoke_agent_ops
         )
-        processes: ProcessHost | None = None
+        providers: ProviderSessions | None = None
         self._waker: Waker | None = None
         try:
             connectors, driver = self._config.connectors, self._config.driver
             if connectors is not None:
-                processes = ProcessHost(host, connectors, release=host.reap_session)
-                sessions = ConnectorSessions(processes, host)
-                self._manager = SessionManager(
-                    Ledger(self._store), sessions.client, reap=sessions.reap_session
+                providers = ProviderSessions(
+                    host,
+                    connectors,
+                    release=host.reap_session,
+                    packages=self._config.providers,
+                    limits=self._config.limits,
                 )
-                processes.on_lost(self._manager.connector_lost)
-                self._waker = _waker(self._store, processes)
+                self._manager = SessionManager(
+                    Ledger(self._store), providers.client, reap=providers.reap_session
+                )
+                providers.on_lost(self._manager.connector_lost)
+                self._waker = _waker(self._store, providers, self._config.providers)
             else:
                 assert driver is not None
                 self._manager = SessionManager(
-                    Ledger(self._store), lambda _spec: driver(host), reap=host.reap_session
+                    Ledger(self._store),
+                    lambda _spec, _provider: driver(host),
+                    reap=host.reap_session,
                 )
             await self._manager.recover()
             if self._waker is not None:
@@ -194,8 +221,8 @@ class SessionRuntime:
             try:
                 if self._waker is not None:
                     await self._waker.close()
-                if processes is not None:
-                    await processes.close()
+                if providers is not None:
+                    await providers.close()
             finally:
                 await host.close()
 

@@ -84,7 +84,7 @@ class ConnectorFakePeer(ScriptedManagedPeer):
     def __init__(self, host, case):
         self.host = host
         self.case = case
-        self.driver = host.sessions.client
+        self.driver = lambda spec, _provider: host.sessions.client(spec)
         self.context = {}
 
     def bind(self, manager):

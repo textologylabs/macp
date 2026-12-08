@@ -352,6 +352,7 @@ class _Connection(socketserver.StreamRequestHandler):
                                 request.target,
                                 raw,
                                 request.headers.get("last-event-id"),
+                                runtime=runtime,
                             )
                 if isinstance(result, EventStream):
                     assert session is not None

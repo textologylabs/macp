@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 import pytest
-from conformance.connectors import fake_setup
+from conformance.connectors import fake_package, fake_program
 
 from macpd.api.service import Service
 from macpd.sessions import manager as manager_module
@@ -250,20 +250,27 @@ def test_stop_bounds_partial_open_cleanup(monkeypatch, managed_service_home):
 
 
 def test_session_config_takes_exactly_one_driver_source(tmp_path):
-    setup = fake_setup(tmp_path)
+    connectors = {"fake": fake_program()}
+    providers = (fake_package(tmp_path, control=tmp_path),)
     assert SessionConfig(tmp_path, FakeAdapter).driver is FakeAdapter
-    assert SessionConfig(tmp_path, connectors=setup).connectors is setup
+    config = SessionConfig(tmp_path, connectors=connectors, providers=providers)
+    assert (config.connectors, config.providers) == (connectors, providers)
+    assert SessionConfig(tmp_path, connectors=connectors).providers is None
     with pytest.raises(ValueError):
         SessionConfig(tmp_path)
     with pytest.raises(ValueError):
-        SessionConfig(tmp_path, FakeAdapter, connectors=setup)
+        SessionConfig(tmp_path, FakeAdapter, connectors=connectors)
 
 
 def test_connector_runtime_opens_a_session_and_stops_its_program(managed_service_home):
     workspace, config = managed_service_home
     control = config.scratch_root.parent / "control"
     control.mkdir()
-    config = SessionConfig(config.scratch_root, connectors=fake_setup(control))
+    config = SessionConfig(
+        config.scratch_root,
+        connectors={"fake": fake_program()},
+        providers=(fake_package(config.scratch_root.parent, control=control),),
+    )
     with Service(workspace, sessions=config) as service:
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
 
@@ -276,6 +283,7 @@ def test_connector_runtime_opens_a_session_and_stops_its_program(managed_service
                 conversation="direct",
                 name="Connector session",
                 folder=workspace.path,
+                connector="example-agent",
             )
             program = manager._drivers[row["id"]]._processes.bound(row["id"])
             return row["state"], row["native_id"], row["id"], program.pid

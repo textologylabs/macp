@@ -8,7 +8,16 @@ from .capabilities import (
     Programs,
     endpoint_capabilities,
 )
-from .manifests import acknowledge, discover, inspect_manifest, label, listing, load, provider
+from .manifests import (
+    acknowledge,
+    discover,
+    inspect_manifest,
+    label,
+    listing,
+    load,
+    located,
+    provider,
+)
 from .wake import Waker
 
 __all__ = [
@@ -25,5 +34,6 @@ __all__ = [
     "label",
     "listing",
     "load",
+    "located",
     "provider",
 ]
