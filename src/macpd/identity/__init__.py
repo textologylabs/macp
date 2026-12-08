@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from macpd.store.connector_schema import WAKE_MARK_RAISE
 from macpd.store.wire import encode, forbidden, identifier, invalid, missing
 from macpd.store.workspace import verifier
 
@@ -485,6 +486,9 @@ class Identity:
                 label,
                 endpoint,
             )
+            if row["trust"] != VERIFIED:
+                # Mail it received before it was verified is never woken.
+                self.store.run(WAKE_MARK_RAISE, endpoint, endpoint)
             self._record(endpoint, provider, evidence)
             pending = self.store.row(
                 "SELECT id FROM join_requests WHERE endpoint = ? AND state = 'pending'", endpoint

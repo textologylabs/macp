@@ -188,6 +188,35 @@ def test_a_restart_sends_no_wake_twice(workspace):
     assert [m["params"]["messageId"] for m in wakes] == [first, second]
 
 
+def test_mail_from_before_an_endpoint_was_verified_never_wakes_it(workspace):
+    with start_service(workspace, sessions=_config(workspace)) as service:
+        chat = service.register_endpoint("some-tool", "A chat", host_ref="host-1")
+        _mail(service, workspace, chat, "mail-1")
+        _mail(service, workspace, chat, "mail-2")
+        time.sleep(0.3)
+        assert service.attest_endpoint(chat.endpoint_id, FakeAttester())
+        last = _mail(service, workspace, chat, "mail-3")
+        _wait(lambda: _states(service) == {last: "woken"}, "the wake for the last message")
+        time.sleep(0.3)
+        wakes = _requests(_trace(workspace), "capability/wake/deliver")
+        assert [m["params"]["messageId"] for m in wakes] == [last]
+
+
+def test_mail_from_before_the_provider_had_wake_never_wakes(workspace):
+    with start_service(workspace, sessions=_config(workspace, "connector", {})) as service:
+        chat = _attested(service)
+        _mail(service, workspace, chat, "mail-1")
+        time.sleep(0.3)
+    with start_service(workspace, sessions=_config(workspace, "connector")) as service:
+        time.sleep(0.3)
+        assert _states(service) == {}
+        last = _mail(service, workspace, chat, "mail-2")
+        _wait(lambda: _states(service) == {last: "woken"}, "the wake for the new message")
+        time.sleep(0.3)
+    wakes = _requests(_trace(workspace, "connector"), "capability/wake/deliver")
+    assert [m["params"]["messageId"] for m in wakes] == [last]
+
+
 def test_only_endpoints_of_a_provider_with_wake_are_woken(workspace):
     with start_service(workspace, sessions=_config(workspace)) as service:
         guest = service.register_endpoint("some-tool", "A guest", host_ref="host-2")

@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS wakes (
 );
 CREATE INDEX IF NOT EXISTS wakes_by_state ON wakes(state, endpoint, position);
 """
+# Mail already in an endpoint's inbox when it becomes eligible for wakes is not new mail:
+# move the endpoint's wake mark up to its inbox high-water mark.
+WAKE_MARK_RAISE = """
+INSERT INTO wake_marks(endpoint, position)
+SELECT ?, COALESCE(MAX(position), 0) FROM inbox WHERE endpoint = ?
+ON CONFLICT(endpoint) DO UPDATE SET position = MAX(position, excluded.position)
+"""
 # Tables a current-version store gains on open if it lacks them.
 MANAGED_RUNTIME_TABLES = (
     "managed_session_starts",

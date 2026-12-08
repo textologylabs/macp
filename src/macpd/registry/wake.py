@@ -9,6 +9,10 @@ Each wake is recorded before it is sent and never sent twice. A wake that may ha
 provider when the service stopped is settled as ``unknown`` on the next start, not resent. An
 endpoint has at most one wake in flight; the next waits for the provider's answer.
 
+Only mail that arrives once an endpoint is eligible is woken. Each endpoint's wake mark starts
+at its inbox high-water mark when it is verified, and again when the waker starts, so mail it
+received before then (often already read) never wakes it.
+
 Endpoints whose sessions the core manages are left out: their mail reaches them through
 ``session/deliver``.
 """
@@ -20,6 +24,7 @@ import logging
 from collections.abc import Iterable
 from sqlite3 import Row
 
+from macpd.store.connector_schema import WAKE_MARK_RAISE
 from macpd.store.kernel import Object, Store
 from macpd.store.wire import utc_now
 
@@ -51,6 +56,9 @@ WHERE w.state = 'pending'
   )
 ORDER BY w.recorded, w.endpoint
 """
+_ELIGIBLE = """
+SELECT e.id FROM endpoints AS e WHERE e.trust = 'verified' AND e.attested_by = ?
+"""
 
 
 class Waker:
@@ -63,12 +71,19 @@ class Waker:
         self._tasks: set[asyncio.Task[None]] = set()
 
     def recover(self) -> None:
-        """Settle wakes that were in flight when the service stopped. They are not resent."""
+        """Settle wakes that were in flight when the service stopped. They are not resent.
+
+        Mail already in an eligible endpoint's inbox is not new: it arrived while no waker ran
+        for its provider, for example before the provider's manifest declared Wake.
+        """
         with self.store.condition, self.store.write():
             self.store.run(
                 "UPDATE wakes SET state = 'unknown', settled = ? WHERE state = 'sending'",
                 utc_now(),
             )
+            for provider in self.providers:
+                for row in self.store.rows(_ELIGIBLE, provider):
+                    self.store.run(WAKE_MARK_RAISE, row["id"], row["id"])
 
     def pulse(self) -> None:
         """Record wakes for new mail and start sending the ones that are due."""
@@ -155,7 +170,15 @@ class Waker:
             )
 
     async def close(self) -> None:
-        """Stop sending. A wake cut off here stays in flight and is settled on recovery."""
+        """Stop sending. A wake cut off here stays in flight and is settled on recovery.
+
+        Mail that arrived since the last pulse is recorded first, so the next start does not
+        take it for old mail.
+        """
+        try:
+            self.collect()
+        except Exception:
+            _LOG.warning("New mail could not be recorded for wakes at the stop.")
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
