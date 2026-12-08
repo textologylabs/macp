@@ -14,10 +14,12 @@ from pathlib import Path
 from typing import TypeVar
 
 from macpd.ledger import Ledger
+from macpd.process import ConnectorSetup, ProcessHost
 from macpd.store.kernel import Store
 from macpd.store.wire import WireError
 
 from .adapter import Host, SessionAdapter, StdioServer
+from .connector_client import ConnectorSessions
 from .host import ManagedHost
 from .limits import QUIT_GRACE
 from .manager import SessionManager
@@ -28,15 +30,18 @@ _LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class SessionConfig:
-    """Configure the explicitly supplied driver for this managed service."""
+    """Configure either an in-process driver or connector programs for this service."""
 
     scratch_root: Path
-    driver: Callable[[Host], SessionAdapter]
+    driver: Callable[[Host], SessionAdapter] | None = None
     tick_seconds: float = 0.05
+    connectors: ConnectorSetup | None = None
 
     def __post_init__(self) -> None:
         if not isfinite(self.tick_seconds) or self.tick_seconds <= 0:
             raise ValueError("Managed session ticks must have a positive interval.")
+        if (self.driver is None) == (self.connectors is None):
+            raise ValueError("Managed sessions need exactly one of a driver or connectors.")
 
 
 class SessionRuntime:
@@ -144,17 +149,32 @@ class SessionRuntime:
         host = ManagedHost(
             self._config.scratch_root, self._agent_ops_server, self._revoke_agent_ops
         )
+        processes: ProcessHost | None = None
         try:
-            self._manager = SessionManager(
-                Ledger(self._store), lambda _spec: self._config.driver(host), reap=host.reap_session
-            )
+            connectors, driver = self._config.connectors, self._config.driver
+            if connectors is not None:
+                processes = ProcessHost(host, connectors, release=host.reap_session)
+                sessions = ConnectorSessions(processes, host)
+                self._manager = SessionManager(
+                    Ledger(self._store), sessions.client, reap=sessions.reap_session
+                )
+                processes.on_lost(self._manager.connector_lost)
+            else:
+                assert driver is not None
+                self._manager = SessionManager(
+                    Ledger(self._store), lambda _spec: driver(host), reap=host.reap_session
+                )
             await self._manager.recover()
             progress = asyncio.create_task(self._progress())
             self._started.set_result(None)
             await self._stopping.wait()
             await self._shutdown(progress)
         finally:
-            await host.close()
+            try:
+                if processes is not None:
+                    await processes.close()
+            finally:
+                await host.close()
 
     async def _progress(self) -> None:
         while True:

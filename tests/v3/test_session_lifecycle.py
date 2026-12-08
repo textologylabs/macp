@@ -1,8 +1,10 @@
 """The opt-in runtime owns startup, progress, and shutdown on one event loop."""
 
 import asyncio
+import os
 import socket
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -10,6 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 import pytest
+from conformance.connectors import fake_setup
 
 from macpd.api.service import Service
 from macpd.sessions import manager as manager_module
@@ -244,3 +247,48 @@ def test_stop_bounds_partial_open_cleanup(monkeypatch, managed_service_home):
 
     assert cancelled.is_set()
     assert not service.socket_path.exists()
+
+
+def test_session_config_takes_exactly_one_driver_source(tmp_path):
+    setup = fake_setup(tmp_path)
+    assert SessionConfig(tmp_path, FakeAdapter).driver is FakeAdapter
+    assert SessionConfig(tmp_path, connectors=setup).connectors is setup
+    with pytest.raises(ValueError):
+        SessionConfig(tmp_path)
+    with pytest.raises(ValueError):
+        SessionConfig(tmp_path, FakeAdapter, connectors=setup)
+
+
+def test_connector_runtime_opens_a_session_and_stops_its_program(managed_service_home):
+    workspace, config = managed_service_home
+    control = config.scratch_root.parent / "control"
+    control.mkdir()
+    config = SessionConfig(config.scratch_root, connectors=fake_setup(control))
+    with Service(workspace, sessions=config) as service:
+        service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
+
+        async def start(manager):
+            with manager.store.condition:
+                owner = manager.store.authenticate(workspace.human.token)
+            row = await manager.create(
+                owner,
+                endpoint="worker",
+                conversation="direct",
+                name="Connector session",
+                folder=workspace.path,
+            )
+            program = manager._drivers[row["id"]]._processes.bound(row["id"])
+            return row["state"], row["native_id"], row["id"], program.pid
+
+        state, native_id, session_id, pid = service._server.sessions.call(start)
+        assert (state, native_id) == ("ready", f"fake-{session_id}")
+        os.kill(pid, 0)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("The connector program outlived the service")

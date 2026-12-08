@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast
@@ -102,6 +102,7 @@ class SessionManager:
         self._launching: set[str] = set()
         self._reaping: set[str] = set()
         self._interrupting: dict[str, asyncio.Task[None]] = {}
+        self._lost: set[str] = set()
 
     def _now(self) -> datetime:
         return timestamp(self.ledger._now())
@@ -994,7 +995,49 @@ class SessionManager:
         if self._closing:
             await self._close_quiet_sessions()
         else:
+            await self._restart_lost()
             await self.pump()
+
+    async def connector_lost(self, session_ids: Collection[str], reason: ReasonCode) -> None:
+        """End the turns of sessions whose program stopped, and block them until needed."""
+        async with self._lock:
+            if self._closing:
+                return
+            for turn in self._open_turns():
+                if turn["session"] in session_ids:
+                    self._force_end(turn["id"], reason)
+            for session_id in sorted(session_ids):
+                with self.store.condition:
+                    row = self.store.row("SELECT state FROM sessions WHERE id = ?", session_id)
+                if row is None or row["state"] in {"blocked", "stopped", "lost"}:
+                    continue
+                self.ledger.advance_session(
+                    session_id,
+                    "blocked",
+                    reason=reason,
+                    detail="The connector program stopped unexpectedly.",
+                )
+                self._lost.add(session_id)
+
+    async def _restart_lost(self) -> None:
+        """Recover a lost session once a request waits for it."""
+        for session_id in sorted(self._lost):
+            with self.store.condition:
+                row = self.store.row("SELECT * FROM sessions WHERE id = ?", session_id)
+                needed = self.store.row(
+                    """SELECT 1 FROM deliveries WHERE session = ? AND state = 'held'
+                       AND held_reason = 'blocked' LIMIT 1""",
+                    session_id,
+                )
+            if row is None or row["state"] != "blocked":
+                self._lost.discard(session_id)
+                continue
+            if needed is None:
+                continue
+            await self._recover_session(row)
+            with self.store.condition:
+                if self.ledger._session(session_id)["state"] != "blocked":
+                    self._lost.discard(session_id)
 
     async def _reap_turn(self, row: sqlite3.Row) -> None:
         session_id = row["session"]

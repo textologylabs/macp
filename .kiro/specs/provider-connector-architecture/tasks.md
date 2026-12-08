@@ -12,13 +12,13 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [x] 1.3 Write the provider manifest schema `contracts/v3/schemas/provider-manifest.json`, including `connector`, `command` and `processScope`.
   - _Requirements: 2.2, 3.1, 3.2, 3.5, 3.6, 3.7_
 
-- [ ] 2. Process host (plan R2)
-  - [ ] 2.1 Build the fake connector program under `connectors/fake` speaking the protocol.
-  - [ ] 2.2 Build the process host: start from the manifest, minimal environment, scratch folder, `initialize` check, one channel per process.
-  - [ ] 2.3 Add per-request timeouts and size limits; stop and mark unavailable on timeout, crash or protocol error; restart on next need.
-  - [ ] 2.4 Support `processScope` `provider` (default) and `session`; stop idle processes.
-  - [ ] 2.5 Add the isolation interface with a macOS stub that logs a warning.
-  - [ ] 2.6 Point the session manager at a connector client through the host, mapping to the existing `SessionAdapter` types; run the existing session tests against the fake connector.
+- [x] 2. Process host (plan R2)
+  - [x] 2.1 Build the fake connector program under `connectors/fake` speaking the protocol.
+  - [x] 2.2 Build the process host: start from the manifest, minimal environment, scratch folder, `initialize` check, one channel per process.
+  - [x] 2.3 Add per-request timeouts and size limits; stop and mark unavailable on timeout, crash or protocol error; restart on next need.
+  - [x] 2.4 Support `processScope` `provider` (default) and `session`; stop idle processes.
+  - [x] 2.5 Add the isolation interface with a macOS stub that logs a warning.
+  - [x] 2.6 Point the session manager at a connector client through the host, mapping to the existing `SessionAdapter` types; run the existing session tests against the fake connector.
   - _Requirements: 3.2, 3.3, 3.4, 4.1–4.7, 5.1–5.4, 11.1–11.3, 12.2_
 
 - [ ] 3. Generic ACP connector with Modes (plan R3)

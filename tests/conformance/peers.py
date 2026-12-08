@@ -246,6 +246,9 @@ class ManagedCase:
         self.manager = SessionManager(
             self.ledger, self.driver, clock=self.clock.now, reap=self.host.reap
         )
+        bind = getattr(self.peer, "bind", None)
+        if bind is not None:
+            bind(self.manager)
 
     async def restart(self):
         self.store.database.close()
