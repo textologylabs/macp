@@ -16,7 +16,7 @@ from uuid import uuid4
 from macpd.receipts import HOLD_SCHEMA
 from macpd.rooms.schema import COORDINATION_BACKFILL, COORDINATION_SCHEMA, RESPONSE_ACCESS_BACKFILL
 
-from .connector_schema import CONNECTOR_SCHEMA, MANAGED_RUNTIME_SCHEMA
+from .connector_schema import CONNECTOR_SCHEMA, MANAGED_RUNTIME_SCHEMA, MANAGED_RUNTIME_TABLES
 from .private import private_directory, private_open, read_private, replace_private, writer_lock
 from .schema import SCHEMA, SCHEMA_VERSION
 from .wire import encode, identifier
@@ -109,11 +109,12 @@ def _upgrade(database: sqlite3.Connection) -> None:
 
 
 def _managed_runtime_missing(database: sqlite3.Connection) -> bool:
+    marks = ", ".join("?" for _ in MANAGED_RUNTIME_TABLES)
     count = database.execute(
-        """SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table'
-           AND name IN ('managed_session_starts', 'managed_handoffs', 'native_turn_events')"""
+        f"SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ({marks})",
+        MANAGED_RUNTIME_TABLES,
     ).fetchone()[0]
-    return int(count) != 3
+    return int(count) != len(MANAGED_RUNTIME_TABLES)
 
 
 def _ensure_managed_runtime(database: sqlite3.Connection) -> None:

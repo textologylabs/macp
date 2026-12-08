@@ -15,6 +15,9 @@ from typing import TypeVar
 
 from macpd.ledger import Ledger
 from macpd.process import ConnectorSetup, ProcessHost
+from macpd.process.routing import HostPrograms
+from macpd.registry import CapabilityRouter, Waker
+from macpd.registry.wake import CAPABILITY as WAKE
 from macpd.store.kernel import Store
 from macpd.store.wire import WireError
 
@@ -26,6 +29,20 @@ from .manager import SessionManager
 
 T = TypeVar("T")
 _LOG = logging.getLogger(__name__)
+
+
+def _waker(store: Store, processes: ProcessHost) -> Waker | None:
+    """Wake through the configured provider when its manifest declares Wake."""
+    provider = processes.setup.provider
+    if WAKE not in provider.capabilities or not provider.manifest:
+        return None
+    manifest = dict(provider.manifest)
+    router = CapabilityRouter(
+        store,
+        HostPrograms(processes),
+        lambda provider_id: manifest if provider_id == provider.id else None,
+    )
+    return Waker(store, router, (provider.id,))
 
 
 @dataclass(frozen=True)
@@ -150,6 +167,7 @@ class SessionRuntime:
             self._config.scratch_root, self._agent_ops_server, self._revoke_agent_ops
         )
         processes: ProcessHost | None = None
+        self._waker: Waker | None = None
         try:
             connectors, driver = self._config.connectors, self._config.driver
             if connectors is not None:
@@ -159,18 +177,23 @@ class SessionRuntime:
                     Ledger(self._store), sessions.client, reap=sessions.reap_session
                 )
                 processes.on_lost(self._manager.connector_lost)
+                self._waker = _waker(self._store, processes)
             else:
                 assert driver is not None
                 self._manager = SessionManager(
                     Ledger(self._store), lambda _spec: driver(host), reap=host.reap_session
                 )
             await self._manager.recover()
+            if self._waker is not None:
+                self._waker.recover()
             progress = asyncio.create_task(self._progress())
             self._started.set_result(None)
             await self._stopping.wait()
             await self._shutdown(progress)
         finally:
             try:
+                if self._waker is not None:
+                    await self._waker.close()
                 if processes is not None:
                     await processes.close()
             finally:
@@ -184,6 +207,12 @@ class SessionRuntime:
             except Exception:
                 # Resume from durable intake and handoff records after a failed tick.
                 _LOG.warning("A managed session tick failed and will be retried.")
+            if self._waker is not None:
+                try:
+                    self._waker.pulse()
+                except Exception:
+                    # Wakes are recorded durably, so the next tick picks them up.
+                    _LOG.warning("A wake tick failed and will be retried.")
 
     async def _shutdown(self, progress: asyncio.Task[None]) -> None:
         # Let cancelled requests clean up while app-quit is recorded. An adapter

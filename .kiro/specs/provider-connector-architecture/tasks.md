@@ -43,9 +43,9 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [x] 5.5 Enforce guest scope on directory reads and unprompted sends; standing trust per label; Away presence.
   - _Requirements: 9.1–9.6, 10.1–10.8_
 
-- [ ] 6. Wake on demand
-  - [ ] 6.1 On new mail for an endpoint whose provider has Wake, start the provider if needed and call `capability/wake/deliver`; suppress duplicates.
-  - [ ] 6.2 Test with the fake connector acting as a provider with Wake.
+- [x] 6. Wake on demand
+  - [x] 6.1 On new mail for an endpoint whose provider has Wake, start the provider if needed and call `capability/wake/deliver`; suppress duplicates.
+  - [x] 6.2 Test with the fake connector acting as a provider with Wake.
   - _Requirements: 8.1–8.3_
 
 - [ ] 7. Remove agent knowledge from the core (plan R6)

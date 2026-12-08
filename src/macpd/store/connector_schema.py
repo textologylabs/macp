@@ -26,7 +26,32 @@ CREATE TABLE IF NOT EXISTS native_turn_events (
     applied INTEGER NOT NULL DEFAULT 0 CHECK(applied IN (0, 1)),
     PRIMARY KEY(delivery, seq)
 );
+CREATE TABLE IF NOT EXISTS wake_marks (
+    endpoint TEXT NOT NULL PRIMARY KEY REFERENCES endpoints(id),
+    position INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wakes (
+    endpoint TEXT NOT NULL REFERENCES endpoints(id),
+    message TEXT NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    conversation TEXT NOT NULL REFERENCES conversations(id),
+    state TEXT NOT NULL CHECK(state IN (
+        'pending', 'sending', 'woken', 'awake', 'unreachable', 'absent', 'failed', 'unknown'
+    )),
+    recorded TEXT NOT NULL,
+    settled TEXT,
+    PRIMARY KEY(endpoint, message)
+);
+CREATE INDEX IF NOT EXISTS wakes_by_state ON wakes(state, endpoint, position);
 """
+# Tables a current-version store gains on open if it lacks them.
+MANAGED_RUNTIME_TABLES = (
+    "managed_session_starts",
+    "managed_handoffs",
+    "native_turn_events",
+    "wake_marks",
+    "wakes",
+)
 
 CONNECTOR_SCHEMA = (
     """

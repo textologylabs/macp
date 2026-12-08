@@ -86,6 +86,7 @@ class FakeConnector:
         self.interrupts: list[str] = []
         self.closed: list[dict[str, object]] = []
         self.recoveries: list[str] = []
+        self.wakes: list[dict[str, object]] = []
         self.turns: dict[str, dict[str, object]] = {}
 
     # Wire
@@ -149,6 +150,10 @@ class FakeConnector:
             return self.connector()
         elif method.startswith("session/") and "session" in self.interfaces:
             handler = getattr(self, "session_" + method[len("session/") :], None)
+        elif method.startswith("capability/") and method.count("/") == 2:
+            _, name, verb = method.split("/")
+            offered = name in self.capabilities
+            handler = getattr(self, f"capability_{name}_{verb}", None) if offered else None
         else:
             handler = None
         if handler is None:
@@ -257,6 +262,13 @@ class FakeConnector:
             turn["settlements"][params["permissionId"]] = params["decision"]
         return {}
 
+    # Capabilities
+
+    def capability_wake_deliver(self, params: dict[str, object]) -> dict[str, object]:
+        self._failure("wakeError")
+        self.wakes.append(params)
+        return {"outcome": self.config.get("wakeOutcome", "woken")}
+
     # Test controls
 
     def fake_emit(self, params: dict[str, object]) -> dict[str, object]:
@@ -276,7 +288,16 @@ class FakeConnector:
         return {}
 
     def fake_configure(self, params: dict[str, object]) -> dict[str, object]:
-        for key in ("deliverError", "recoverError", "recoverAnswer", "ignoreStop", "hang"):
+        keys = (
+            "deliverError",
+            "recoverError",
+            "recoverAnswer",
+            "ignoreStop",
+            "hang",
+            "wakeOutcome",
+            "wakeError",
+        )
+        for key in keys:
             if key in params:
                 self.config[key] = params[key]
         return {}
@@ -304,6 +325,7 @@ class FakeConnector:
             "interrupts": self.interrupts,
             "closed": self.closed,
             "recoveries": self.recoveries,
+            "wakes": self.wakes,
             "turns": self.turns,
             "argv": sys.argv,
             "environ": dict(os.environ),

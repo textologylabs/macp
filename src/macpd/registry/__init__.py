@@ -1,4 +1,4 @@
-"""Provider registry and capability routing."""
+"""Provider registry, capability routing and wake on demand."""
 
 from .capabilities import (
     CapabilityAbsent,
@@ -9,6 +9,7 @@ from .capabilities import (
     endpoint_capabilities,
 )
 from .manifests import acknowledge, discover, inspect_manifest, label, listing, load, provider
+from .wake import Waker
 
 __all__ = [
     "CapabilityAbsent",
@@ -16,6 +17,7 @@ __all__ = [
     "Program",
     "ProgramError",
     "Programs",
+    "Waker",
     "acknowledge",
     "discover",
     "endpoint_capabilities",

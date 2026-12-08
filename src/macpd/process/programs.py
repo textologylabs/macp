@@ -95,6 +95,8 @@ class ProviderSetup:
     command: Command | None
     process_scope: ProcessScope
     capabilities: Mapping[str, tuple[int, int]]
+    # The manifest this setup was read from, for the capability router. Empty when built by hand.
+    manifest: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def from_manifest(
@@ -129,6 +131,7 @@ class ProviderSetup:
             command=command,
             process_scope=scope,
             capabilities=_capabilities(manifest.get("capabilities", {})),
+            manifest=manifest,
         )
 
 
