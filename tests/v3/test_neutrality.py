@@ -12,10 +12,6 @@ _ROOT = Path(__file__).resolve().parents[2]
 _CORE = _ROOT / "src" / "macpd"
 _AGENT_TOOLS = ("claude", "codex", "kiro")
 _PACKAGES = frozenset({"providers", "connectors"})
-# The core's schemas are links to the published v3 contract, which this change does not edit.
-# One schema description still gives ``.claude`` as an example of a protected edit target; the
-# core's own rule now protects every dot path inside the project. Nothing else may be added here.
-_CONTRACT_TEXT = frozenset({"api/turn-event.json: names claude"})
 
 
 def _connector_modules() -> frozenset[str]:
@@ -85,11 +81,7 @@ def test_connector_modules_are_found():
 
 def test_core_names_no_agent_tool_and_imports_no_provider_or_connector():
     assert _sources(_CORE)
-    for allowed in _CONTRACT_TEXT:
-        link = _CORE / allowed.split(":", 1)[0]
-        assert link.resolve().is_relative_to(_ROOT / "contracts" / "v3"), allowed
-    remaining = violations(_CORE, _connector_modules())
-    assert [item for item in remaining if item not in _CONTRACT_TEXT] == []
+    assert violations(_CORE, _connector_modules()) == []
 
 
 def test_checker_reports_a_connector_import_and_an_agent_name(tmp_path):

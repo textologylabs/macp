@@ -182,7 +182,7 @@
           }
         }
       ],
-      "description": "A session-scoped suggestion. Command rules match the exact command and working directory. Edit rules apply to recognised edit actions on resolved paths under the session folder. They exclude .git, .claude, .mcp.json and shell startup files. The service resolves paths and rejects uncertain or protected targets before applying a rule."
+      "description": "A session-scoped suggestion. Command rules match the exact command and working directory. Edit rules apply to recognised edit actions on resolved paths under the session folder. They exclude .git, .mcp.json, shell startup files and any dot path inside the session folder. The service resolves paths and rejects uncertain or protected targets before applying a rule."
     }
   },
   "allOf": [
