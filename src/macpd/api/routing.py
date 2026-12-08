@@ -171,8 +171,13 @@ def _empty(raw: bytes) -> None:
 
 def _query(raw: str, *keys: str, required: str | None = None) -> dict[str, str]:
     try:
-        pairs = parse_qsl(
-            raw, strict_parsing=True, keep_blank_values=True, encoding="utf-8", errors="strict"
+        # Python 3.10 rejects an empty query under strict parsing; 3.11 and later accept it.
+        pairs = (
+            parse_qsl(
+                raw, strict_parsing=True, keep_blank_values=True, encoding="utf-8", errors="strict"
+            )
+            if raw
+            else []
         )
     except ValueError as error:
         raise invalid() from error
