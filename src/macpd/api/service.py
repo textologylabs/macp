@@ -21,6 +21,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
+from macpd import registry
 from macpd.agentops import private as agent_ops_private
 from macpd.agentops.credentials import PATH as AGENT_OPS_PATH
 from macpd.agentops.credentials import SessionCredentials
@@ -643,6 +644,11 @@ class Service:
     def describe_endpoint(self, endpoint_id: str) -> Object:
         with self._store.condition:
             return self._store.identity.describe(endpoint_id)
+
+    def endpoint_capabilities(self, endpoint_id: str) -> Object:
+        """What the endpoint can do: its provider's capabilities, with their versions."""
+        with self._store.condition:
+            return registry.endpoint_capabilities(self._store, endpoint_id)
 
     def directory(self, token: str) -> Object:
         with self._store.condition:

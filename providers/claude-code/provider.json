@@ -1,0 +1,33 @@
+{
+  "id": "macp.claude-code",
+  "name": "Claude Code",
+  "publisher": "MACP project",
+  "version": "1.0.0",
+  "icon": "glyph:terminal",
+  "description": "Anthropic’s coding agent, run through ACP.",
+  "notice": "Claude Code uses the account signed in on this computer. Commands you approve run as your OS user and can access service credentials. Permission cards help prevent mistakes.",
+  "label": "claude-code",
+  "providerApi": {
+    "major": 1,
+    "minMinor": 0
+  },
+  "connector": {
+    "id": "acp",
+    "settings": {
+      "launch": {
+        "command": "claude-agent-acp",
+        "args": []
+      }
+    }
+  },
+  "requires": {
+    "binary": "claude"
+  },
+  "capabilities": {},
+  "setup": [
+    {
+      "kind": "install",
+      "url": "https://code.claude.com/docs/en/setup"
+    }
+  ]
+}

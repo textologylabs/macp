@@ -1,0 +1,33 @@
+{
+  "id": "macp.codex",
+  "name": "Codex",
+  "publisher": "MACP project",
+  "version": "1.0.0",
+  "icon": "glyph:terminal",
+  "description": "OpenAI’s coding agent, run through ACP.",
+  "notice": "Turns run in Codex on this computer under the account signed in to it.",
+  "label": "codex",
+  "providerApi": {
+    "major": 1,
+    "minMinor": 0
+  },
+  "connector": {
+    "id": "acp",
+    "settings": {
+      "launch": {
+        "command": "codex-acp",
+        "args": []
+      }
+    }
+  },
+  "requires": {
+    "binary": "codex"
+  },
+  "capabilities": {},
+  "setup": [
+    {
+      "kind": "install",
+      "url": "https://developers.openai.com/codex/cli"
+    }
+  ]
+}

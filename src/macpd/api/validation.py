@@ -109,7 +109,15 @@ def _valid(root: dict[str, Any], schema: dict[str, Any] | bool, value: Any) -> b
             return False
     match schema.get("type"):
         case "object":
-            if not isinstance(value, dict) or len(value) < schema.get("minProperties", 0):
+            if not isinstance(value, dict) or not (
+                schema.get("minProperties", 0)
+                <= len(value)
+                <= schema.get("maxProperties", len(value))
+            ):
+                return False
+            if "propertyNames" in schema and not all(
+                _valid(root, schema["propertyNames"], key) for key in value
+            ):
                 return False
         case "string":
             if not isinstance(value, str):
@@ -139,7 +147,17 @@ def _valid(root: dict[str, Any], schema: dict[str, Any] | bool, value: Any) -> b
         properties = schema.get("properties", {})
         if not all(key in value for key in schema.get("required", ())):
             return False
-        if schema.get("additionalProperties") is False and value.keys() - properties.keys():
+        if any(
+            dependent in value and not all(key in value for key in needed)
+            for dependent, needed in schema.get("dependentRequired", {}).items()
+        ):
+            return False
+        extra = schema.get("additionalProperties", True)
+        if extra is False and value.keys() - properties.keys():
+            return False
+        if isinstance(extra, dict) and not all(
+            _valid(root, extra, value[key]) for key in value.keys() - properties.keys()
+        ):
             return False
         return all(
             _valid(root, rule, value[key]) for key, rule in properties.items() if key in value

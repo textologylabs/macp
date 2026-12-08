@@ -1,0 +1,305 @@
+"""Provider manifest safety, passive registry reads and authenticated notice recording."""
+
+import json
+import os
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+from test_kernel import Client
+
+from macpd import registry
+from macpd.api import bootstrap_workspace, start_service
+from macpd.registry import discover, inspect_manifest, load, manifests
+
+_ROOT = Path(__file__).resolve().parents[2]
+_PROVIDERS = _ROOT / "providers"
+_CONTRACTS = _ROOT / "contracts" / "v3" / "schemas"
+_CLAUDE = "macp.claude-code"
+_NOTICE = f"/v3/connectors/{_CLAUDE}/notice"
+_FEATURE = {
+    "supported": [{"major": 3, "minMinor": 1, "maxMinor": 1}],
+    "capabilities": ["agent-sessions"],
+}
+_BUILTIN = {"macp.claude-code": "claude-code", "macp.codex": "codex", "macp.kiro": "kiro"}
+
+
+def _fixture(provider=_CLAUDE):
+    return json.loads((_PROVIDERS / _BUILTIN[provider] / "provider.json").read_bytes())
+
+
+def _schema(name):
+    return Draft202012Validator(
+        json.loads((_CONTRACTS / f"{name}.json").read_bytes()), format_checker=FormatChecker()
+    )
+
+
+def _package(parent, name, manifest):
+    package = parent / name
+    package.mkdir()
+    (package / "provider.json").write_text(json.dumps(manifest))
+    return package
+
+
+def test_builtin_providers_are_acp_manifests_only():
+    assert sorted(path.name for path in _PROVIDERS.iterdir()) == sorted(_BUILTIN.values())
+    for provider_id, folder in _BUILTIN.items():
+        package = _PROVIDERS / folder
+        assert [path.name for path in package.iterdir()] == ["provider.json"]
+        manifest = _fixture(provider_id)
+        _schema("provider-manifest").validate(manifest)
+        assert inspect_manifest(package) == manifest
+        assert manifest["id"] == provider_id
+        assert "command" not in manifest
+        assert manifest["connector"]["id"] == "acp"
+        launch = manifest["connector"]["settings"]["launch"]
+        assert launch["command"] and isinstance(launch["args"], list)
+    labels = {provider_id: registry.label(_fixture(provider_id)) for provider_id in _BUILTIN}
+    assert labels == {
+        "macp.claude-code": "claude-code",
+        "macp.codex": "codex",
+        "macp.kiro": "kiro-cli",
+    }
+
+
+def test_registry_reads_the_builtin_folder():
+    assert manifests.builtin_root() == _PROVIDERS
+    assert list(load()) == [_CLAUDE, "macp.codex", "macp.kiro"]
+    assert registry.provider("macp.kiro") == _fixture("macp.kiro")
+    assert registry.provider("macp.unknown") is None
+
+
+def test_builtin_provider_projection_matches_contract():
+    providers = discover(tool_dirs=())
+    assert [entry["id"] for entry in providers] == [_CLAUDE, "macp.codex", "macp.kiro"]
+    for entry in providers:
+        manifest = _fixture(entry["id"])
+        for key in ("id", "name", "publisher", "description", "icon"):
+            assert entry[key] == manifest[key]
+        assert entry["notice"] == {"text": manifest["notice"], "acknowledged": False}
+        assert entry["requirement"] == {"state": "not-installed", "action": manifest["setup"][0]}
+        (published,) = entry["adapters"]
+        assert (published["id"], published["kind"]) == ("start", "managed")
+        assert published["available"] is False
+        assert published["reason"] == "not-installed"
+        _schema("capabilities").validate(published["capabilities"])
+        assert published["capabilities"]["values"] == {}
+
+
+def test_discovery_only_checks_registered_absolute_locations(tmp_path, monkeypatch):
+    binary = tmp_path / "claude"
+    marker = tmp_path / "ran"
+    binary.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert discover(tool_dirs=())[0]["requirement"]["state"] == "not-installed"
+    found = discover(tool_dirs=(tmp_path,))[0]
+    assert found["requirement"]["state"] == "unverified"
+    assert found["adapters"][0]["available"] is False
+    assert found["adapters"][0]["reason"] == "unsupported"
+    assert not marker.exists()
+    assert discover(tool_dirs=(tmp_path,), connectors=frozenset())[0]["adapters"][0]["reason"] == (
+        "later-version"
+    )
+    assert discover(tool_dirs=(tmp_path,), connectors={"acp"})[0]["adapters"][0]["reason"] == (
+        "unsupported"
+    )
+    binary.unlink()
+    binary.symlink_to("/usr/bin/true")
+    assert discover(tool_dirs=(tmp_path,))[0]["requirement"]["state"] == "not-installed"
+    with pytest.raises(ValueError, match="absolute"):
+        discover(tool_dirs=(Path("."),))
+
+
+def test_the_binary_comes_from_the_manifest(tmp_path):
+    manifest = _fixture()
+    manifest["id"] = "example.tool"
+    manifest["requires"] = {"binary": "example-tool"}
+    package = _package(tmp_path, "example", manifest)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    assert discover((package,), tool_dirs=(tools,))[0]["requirement"]["state"] == "not-installed"
+    (tools / "example-tool").write_text("fixture only")
+    (tools / "example-tool").chmod(0o700)
+    assert discover((package,), tool_dirs=(tools,))[0]["requirement"]["state"] == "unverified"
+    del manifest["requires"]["binary"]
+    (package / "provider.json").write_text(json.dumps(manifest))
+    (entry,) = discover((package,), tool_dirs=())
+    assert entry["requirement"]["state"] == "unverified"
+    assert entry["adapters"][0]["reason"] == "unsupported"
+
+
+def test_dock_lookup_recognizes_native_installer_links(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    bin_dir = tmp_path / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: (bin_dir,))
+    targets = {
+        "claude": tmp_path / ".local/share/claude/versions/2.0.0",
+        "codex": tmp_path
+        / ".codex/packages/standalone/releases/0.2.0-aarch64-apple-darwin/bin/codex",
+        "kiro-cli": Path("/usr/bin/true"),
+    }
+    for binary, target in targets.items():
+        if target.is_relative_to(tmp_path):
+            target.parent.mkdir(parents=True)
+            target.write_text("fixture only")
+            target.chmod(0o700)
+        (bin_dir / binary).symlink_to(target)
+    assert [item["requirement"]["state"] for item in discover()] == [
+        "unverified",
+        "unverified",
+        "not-installed",
+    ]
+
+
+@pytest.mark.parametrize("binary", ["sh", "bash", "/bin/claude", "../claude", "Claude"])
+def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
+    manifest = _fixture()
+    manifest["requires"]["binary"] = binary
+    package = _package(tmp_path, "provider", manifest)
+    with pytest.raises(ValueError, match="Invalid provider manifest"):
+        inspect_manifest(package)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda manifest: manifest.pop("connector"), "Invalid provider manifest"),
+        (lambda manifest: manifest.pop("version"), "Invalid provider manifest"),
+        (lambda manifest: manifest["providerApi"].update(major=2), "Invalid provider manifest"),
+        (lambda manifest: manifest["providerApi"].update(minMinor=1), "Unsupported provider API"),
+        (lambda manifest: manifest.update(id="owner"), "Reserved provider identity"),
+        (lambda manifest: manifest.update(processScope="turn"), "Invalid provider manifest"),
+        (
+            lambda manifest: manifest.update(command={"executable": "/usr/bin/true"}),
+            "Invalid provider manifest",
+        ),
+        (
+            lambda manifest: manifest["capabilities"].update(modes={"major": 1}),
+            "Invalid provider manifest",
+        ),
+        (
+            lambda manifest: manifest["capabilities"].update(Modes={"major": 1, "minor": 0}),
+            "Invalid provider manifest",
+        ),
+        (
+            lambda manifest: manifest.update(requires={"minVersion": "1.0.0"}),
+            "Invalid provider manifest",
+        ),
+        (
+            lambda manifest: manifest["setup"][0].update(url="https://user@example.com/"),
+            "Invalid provider setup URL",
+        ),
+    ],
+)
+def test_malformed_or_unsupported_manifests_are_rejected(tmp_path, change, message):
+    manifest = _fixture()
+    change(manifest)
+    package = _package(tmp_path, "provider", manifest)
+    with pytest.raises(ValueError, match=message):
+        inspect_manifest(package)
+    assert discover((package,), tool_dirs=()) == []
+
+
+def test_optional_manifest_fields_are_accepted(tmp_path):
+    manifest = _fixture()
+    manifest["command"] = {"executable": "bin/provider", "args": ["--stdio"]}
+    manifest["processScope"] = "session"
+    manifest["capabilities"] = {"modes": {"major": 1, "minor": 0}}
+    del manifest["label"]
+    _schema("provider-manifest").validate(manifest)
+    package = _package(tmp_path, "provider", manifest)
+    assert inspect_manifest(package) == manifest
+    assert registry.label(manifest) == manifest["id"]
+
+
+def test_corrupt_missing_or_duplicate_candidates_leave_other_providers_visible(tmp_path):
+    claude = _package(tmp_path, "claude", _fixture())
+    codex = _package(tmp_path, "codex", _fixture("macp.codex"))
+    missing = tmp_path / "missing"
+    bad = _package(tmp_path, "bad", _fixture("macp.kiro"))
+    path = bad / "provider.json"
+    path.write_text('{"id":"macp.kiro","id":"macp.codex"}')
+    candidates = (claude, missing, bad, codex)
+    assert [item["id"] for item in discover(candidates, tool_dirs=())] == [_CLAUDE, "macp.codex"]
+    with pytest.raises(ValueError, match="Invalid provider manifest"):
+        inspect_manifest(bad)
+    path.write_bytes(b" " * (64 * 1024 + 1))
+    with pytest.raises(ValueError, match="byte limit"):
+        inspect_manifest(bad)
+    path.unlink()
+    path.symlink_to(claude / "provider.json")
+    with pytest.raises(OSError):
+        inspect_manifest(bad)
+    path.unlink()
+    os.mkfifo(path)
+    with pytest.raises(ValueError, match="regular file"):
+        inspect_manifest(bad)
+    assert [item["id"] for item in discover(candidates + (claude,), tool_dirs=())] == ["macp.codex"]
+    with pytest.raises(ValueError, match="Too many"):
+        load((claude,) * 65)
+
+
+def test_unrecognised_extensions_do_not_control_launch_or_projection(tmp_path):
+    manifest = _fixture()
+    manifest["executable"] = "/usr/bin/true"
+    manifest["connector"]["settings"]["launch"] = {"command": "/usr/bin/true"}
+    package = _package(tmp_path, "provider", manifest)
+    actual = discover((package,), tool_dirs=())[0]
+    assert "executable" not in actual
+    assert "connector" not in actual
+    assert "launch" not in actual["adapters"][0]
+    assert actual["adapters"][0]["capabilities"]["values"] == {}
+
+
+def test_provider_routes_gate_feature_and_persist_one_notice_per_owner():
+    with tempfile.TemporaryDirectory(prefix="c-", dir=_ROOT) as root:
+        assert len(os.fsencode(Path(root) / "macpd.sock")) <= 103
+        workspace = bootstrap_workspace(root)
+        with start_service(workspace) as service:
+            with (
+                closing(Client(service.socket_path, workspace.human.token)) as owner,
+                closing(Client(service.socket_path, workspace.agents[0].token)) as agent,
+            ):
+                assert owner.call("GET", "/v3/connectors")[0] == 401
+                owner.negotiate()
+                assert owner.call("GET", "/v3/connectors")[0] == 409
+                assert owner.call("POST", _NOTICE, {})[0] == 409
+                owner.negotiate(_FEATURE)
+                agent.negotiate(_FEATURE)
+                assert agent.call("POST", _NOTICE, {})[0] == 403
+                assert owner.call("POST", "/v3/connectors/unknown/notice", {})[0] == 404
+                assert owner.call("POST", _NOTICE, {"connector": "macp.codex"})[0] == 400
+                status, response = owner.call("GET", "/v3/connectors")
+                assert status == 200
+                assert [entry["id"] for entry in response["connectors"]] == list(_BUILTIN)
+                assert response["connectors"][0]["notice"]["acknowledged"] is False
+                assert owner.call("POST", _NOTICE, {}) == (200, {"acknowledged": True})
+                store = service._store
+                with store.condition:
+                    original = dict(store.row("SELECT * FROM connector_notices"))
+                assert owner.call("POST", _NOTICE, {}) == (200, {"acknowledged": True})
+                with store.condition:
+                    assert [dict(row) for row in store.rows("SELECT * FROM connector_notices")] == [
+                        original
+                    ]
+                assert original["owner"] == workspace.human.endpoint_id
+                assert original["connector"] == _CLAUDE
+                assert (
+                    agent.call("GET", "/v3/connectors")[1]["connectors"][0]["notice"][
+                        "acknowledged"
+                    ]
+                    is False
+                )
+        with start_service(workspace) as service:
+            with closing(Client(service.socket_path, workspace.human.token)) as owner:
+                owner.negotiate(_FEATURE)
+                assert (
+                    owner.call("GET", "/v3/connectors")[1]["connectors"][0]["notice"][
+                        "acknowledged"
+                    ]
+                    is True
+                )

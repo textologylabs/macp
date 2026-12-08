@@ -12,6 +12,7 @@ import pytest
 from test_kernel import Client, error
 from test_kernel import workspace as workspace
 
+from macpd import registry
 from macpd.api import IncompatibleStoreError, bootstrap_workspace, session_routes, start_service
 from macpd.identity import EVIDENCE_LIMIT, JOIN_TTL
 from macpd.store.wire import WireError
@@ -366,7 +367,8 @@ def test_sessions_the_core_starts_are_verified_at_birth(workspace):
         store = service._store
         actor = store.authenticate(workspace.human.token)
         with store.condition:
-            receipt = session_routes._reserve(store, actor, "start-1", "digest")
+            provider = registry.provider("macp.claude-code")
+            receipt = session_routes._reserve(store, actor, "start-1", "digest", provider)
             described = store.identity.describe(receipt["endpoint"])
             records = store.identity.attestations(receipt["endpoint"])
         assert (described["trust"], described["attestedBy"]) == ("verified", "macp.claude-code")
@@ -494,7 +496,8 @@ def test_away_presence(workspace):
         store = service._store
         actor = store.authenticate(owner)
         with store.condition:
-            receipt = session_routes._reserve(store, actor, "start-1", "digest")
+            provider = registry.provider("macp.claude-code")
+            receipt = session_routes._reserve(store, actor, "start-1", "digest", provider)
             with store.write():
                 store.run(
                     """INSERT INTO sessions(id, connector, adapter, kind, endpoint, conversation,

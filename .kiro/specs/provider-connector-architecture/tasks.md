@@ -28,11 +28,11 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [ ] 3.4 Remove the in-process driver registry.
   - _Requirements: 5.2, 5.3, 6.1–6.4, 7.3_
 
-- [ ] 4. Provider manifests and registry (plan R4)
-  - [ ] 4.1 Write manifests for Claude Code, Kiro and Codex under `providers/`, each naming the ACP connector and its launch command.
-  - [ ] 4.2 Replace connector discovery with the provider registry; delete `_BINARIES` and `_DRIVERS`.
-  - [ ] 4.3 Add the capability router and the "what can this endpoint do" answer.
-  - [ ] 4.4 Retire the old `connectors/macp.*` manifests and `api/builtin-*.json`.
+- [x] 4. Provider manifests and registry (plan R4)
+  - [x] 4.1 Write manifests for Claude Code, Kiro and Codex under `providers/`, each naming the ACP connector and its launch command.
+  - [x] 4.2 Replace connector discovery with the provider registry; delete `_BINARIES` and `_DRIVERS`.
+  - [x] 4.3 Add the capability router and the "what can this endpoint do" answer.
+  - [x] 4.4 Retire the old `connectors/macp.*` manifests and `api/builtin-*.json`.
   - _Requirements: 1.4, 2.1–2.5, 7.1, 7.2, 7.4_
 
 - [x] 5. Open registration and trust (plan R5; can run alongside 1 to 4)

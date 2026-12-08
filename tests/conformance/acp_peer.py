@@ -8,12 +8,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from macpd.api import session_routes
 from macpd.sessions.drivers.acp import AcpDriver, AcpLaunch
 from macpd.sessions.host import ManagedHost
 
 from .peers import FakeHost
 
-_ROOT = Path(__file__).resolve().parents[2]
 _ENTRY = Path(__file__).with_name("acp_child.py")
 
 
@@ -72,9 +72,7 @@ class ScriptedAcpPeer:
     usage_source = "claude-agent-acp"
     permission_activity_status = {"allow": "completed", "deny": "failed"}
     permission_activity_has_detail = False
-    declares = json.loads(
-        (_ROOT / "connectors" / "macp.claude-code" / "connector.json").read_text()
-    )["adapters"][0]["declares"]
+    declares = session_routes._DECLARES
     host_type = ConformanceAcpHost
 
     def __init__(self, host, case):

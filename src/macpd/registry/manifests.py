@@ -1,0 +1,267 @@
+"""Provider registry: bounded reads of provider manifests. Nothing in a manifest runs code.
+
+A provider package is a folder holding ``provider.json`` and, if it needs one, its own
+program. The built-in providers are manifests only. The registry learns everything about an
+agent tool (its binary, its connector and launch command, its capabilities and its endpoint
+label) from the manifest and never executes anything to find out.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+from collections.abc import Set as AbstractSet
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from macpd.store.kernel import Object, Principal, Store
+from macpd.store.wire import WireError, forbidden, missing, utc_now
+
+MANIFEST = "provider.json"
+MANIFEST_LIMIT = 64 * 1024
+PACKAGE_LIMIT = 64
+# The highest minor of process protocol major 1 that the core speaks.
+PROVIDER_API_MINOR = 0
+# The attester recorded for owner acceptance. A provider may not use it as its id.
+_RESERVED_IDS = frozenset({"owner"})
+# Every provider is listed with one way in: starting a new managed session.
+_START = {"id": "start", "kind": "managed", "label": "Start a new session"}
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?")
+
+
+def builtin_root() -> Path | None:
+    """The folder of built-in provider packages, found by path and never imported.
+
+    An installed wheel places it beside the ``macpd`` package; a source checkout keeps it at
+    the repository root, beside ``src``.
+    """
+    base = Path(__file__).resolve().parents[2]
+    candidates = [base / "providers"]
+    if base.name == "src":
+        candidates.append(base.parent / "providers")
+    return next((root for root in candidates if root.is_dir()), None)
+
+
+def _manifest(raw: bytes) -> Object:
+    # At runtime the API package is initialized, including when callers inspect manifests directly.
+    from macpd.api.validation import body
+
+    if len(raw) > MANIFEST_LIMIT:
+        raise ValueError("Provider manifest exceeds the byte limit")
+    try:
+        value = body("provider-manifest", raw)
+    except WireError as error:
+        raise ValueError("Invalid provider manifest") from error
+    if value["id"] in _RESERVED_IDS:
+        raise ValueError("Reserved provider identity")
+    if value["providerApi"]["minMinor"] > PROVIDER_API_MINOR:
+        raise ValueError("Unsupported provider API")
+    for action in value["setup"]:
+        url = action["url"]
+        if any(character.isspace() or ord(character) < 32 for character in url) or "\\" in url:
+            raise ValueError("Invalid provider setup URL")
+        uri = urlsplit(url)
+        if not uri.hostname or uri.username is not None or uri.password is not None:
+            raise ValueError("Invalid provider setup URL")
+        # Accessing the parsed port rejects malformed or out-of-range ports.
+        _ = uri.port
+    return value
+
+
+def inspect_manifest(package: Path) -> Object:
+    """Inspect one unpacked provider package through a bounded, regular-file read."""
+    fd = os.open(package / MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError("Provider manifest must be a regular file")
+        return _manifest(handle.read(MANIFEST_LIMIT + 1))
+
+
+def _builtin_packages() -> tuple[Path, ...]:
+    root = builtin_root()
+    if root is None:
+        return ()
+    try:
+        folders = sorted(
+            entry for entry in root.iterdir() if entry.is_dir() and not entry.is_symlink()
+        )
+    except OSError:
+        return ()
+    return tuple(folders[:PACKAGE_LIMIT])
+
+
+def load(packages: tuple[Path, ...] | None = None) -> dict[str, Object]:
+    """Valid manifests by provider id: built-in by default, or up to 64 selected packages.
+
+    A malformed, oversized, irregular or unsupported manifest is left out, and so is every
+    manifest of an id that more than one package claims.
+    """
+    if packages is None:
+        packages = _builtin_packages()
+    elif len(packages) > PACKAGE_LIMIT:
+        raise ValueError("Too many provider packages")
+    manifests: dict[str, Object] = {}
+    duplicates = set()
+    for package in packages:
+        try:
+            manifest = inspect_manifest(package)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        provider_id = manifest["id"]
+        if provider_id in manifests:
+            duplicates.add(provider_id)
+        manifests[provider_id] = manifest
+    for provider_id in duplicates:
+        del manifests[provider_id]
+    return dict(sorted(manifests.items()))
+
+
+def provider(provider_id: str, packages: tuple[Path, ...] | None = None) -> Object | None:
+    """One provider's manifest, or None if no valid package declares it."""
+    return load(packages).get(provider_id)
+
+
+def label(manifest: Object) -> str:
+    """The free-text label of endpoints the provider starts or attests."""
+    return str(manifest.get("label", manifest["id"]))
+
+
+def trusted_tool_dirs() -> tuple[Path, ...]:
+    """Fixed Dock-launch defaults, independent of the service process's PATH."""
+    return (
+        Path.home() / ".local/bin",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+    )
+
+
+def _native_install(binary: str, target: Path, home: Path | None) -> bool:
+    if home is None:
+        return False
+    if binary == "claude":
+        return (
+            target.parent == home / ".local/share/claude/versions"
+            and _VERSION.fullmatch(target.name) is not None
+        )
+    if binary == "codex":
+        release = target.parent.parent
+        return (
+            target == release / "bin/codex"
+            and release.parent == home / ".codex/packages/standalone/releases"
+            and _VERSION.fullmatch(release.name) is not None
+        )
+    return False
+
+
+def _executable(binary: str, tool_dirs: tuple[Path, ...], home: Path | None) -> Path | None:
+    for directory in tool_dirs:
+        try:
+            root = directory.resolve(strict=True)
+            target = (root / binary).resolve(strict=True)
+            registered = target == root / binary or _native_install(binary, target, home)
+            if registered and target.is_file() and os.access(target, os.X_OK):
+                return target
+        except (OSError, RuntimeError):
+            continue
+    return None
+
+
+def _description(
+    manifest: Object,
+    tool_dirs: tuple[Path, ...],
+    home: Path | None,
+    connectors: AbstractSet[str] | None,
+) -> Object:
+    binary = manifest["requires"].get("binary")
+    installed = binary is None or _executable(binary, tool_dirs, home) is not None
+    requirement: Object
+    if not installed:
+        requirement = {"state": "not-installed"}
+        install = next(
+            (action for action in manifest["setup"] if action["kind"] == "install"), None
+        )
+        if install is not None:
+            requirement["action"] = {"kind": "install", "url": install["url"]}
+    else:
+        requirement = {
+            "state": "unverified",
+            "detail": "The tool was found. Its version and sign-in still need to be checked."
+            if binary is not None
+            else "Its version and sign-in still need to be checked.",
+        }
+    if connectors is not None and manifest["connector"]["id"] not in connectors:
+        reason = "later-version"
+    elif not installed:
+        reason = "not-installed"
+    else:
+        reason = "unsupported"  # Presence alone provides no version or capability proof.
+    return {
+        "id": manifest["id"],
+        "name": manifest["name"],
+        "publisher": manifest["publisher"],
+        "description": manifest["description"],
+        "icon": manifest["icon"],
+        "requirement": requirement,
+        "notice": {"text": manifest["notice"], "acknowledged": False},
+        "adapters": [
+            {
+                **_START,
+                "available": False,
+                "reason": reason,
+                "capabilities": {"v": 1, "values": {}, "assumed": [], "failed": []},
+            }
+        ],
+    }
+
+
+def discover(
+    packages: tuple[Path, ...] | None = None,
+    *,
+    tool_dirs: tuple[Path, ...] | None = None,
+    connectors: AbstractSet[str] | None = None,
+) -> list[Object]:
+    """Describe the listed providers for display, without running anything.
+
+    ``connectors`` is the set of connector ids the process host can run. A provider whose
+    connector is not in it is listed as needing a later version. Without the set, the
+    connector is not checked.
+    """
+    home = None
+    if tool_dirs is None:
+        tool_dirs = trusted_tool_dirs()
+        home = Path.home()
+    if len(tool_dirs) > 16 or any(not directory.is_absolute() for directory in tool_dirs):
+        raise ValueError("Expected up to 16 absolute trusted tool directories")
+    return [
+        _description(manifest, tool_dirs, home, connectors) for manifest in load(packages).values()
+    ]
+
+
+def listing(store: Store, principal: Principal) -> Object:
+    providers = discover()
+    acknowledged = {
+        row["connector"]
+        for row in store.rows(
+            "SELECT connector FROM connector_notices WHERE owner = ?", principal.endpoint_id
+        )
+    }
+    for entry in providers:
+        entry["notice"]["acknowledged"] = entry["id"] in acknowledged
+    return {"connectors": providers}
+
+
+def acknowledge(store: Store, principal: Principal, provider_id: str) -> Object:
+    if not principal.owner or principal.scope is not None:
+        raise forbidden()
+    if provider(provider_id) is None:
+        raise missing()
+    with store.write():
+        store.run(
+            """INSERT INTO connector_notices (connector, owner, acknowledged)
+               VALUES (?, ?, ?) ON CONFLICT(connector, owner) DO NOTHING""",
+            provider_id,
+            principal.endpoint_id,
+            utc_now(),
+        )
+    return {"acknowledged": True}

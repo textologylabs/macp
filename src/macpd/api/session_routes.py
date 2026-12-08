@@ -8,12 +8,12 @@ import json
 import os
 import stat
 from collections.abc import Callable
-from importlib.resources import files
 from pathlib import Path
 from sqlite3 import Row
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from macpd import registry
 from macpd.ledger import conflict, views
 from macpd.sessions.adapter import AdapterError
 from macpd.sessions.manager import _spec
@@ -31,10 +31,21 @@ from macpd.store.wire import (
 if TYPE_CHECKING:
     from macpd.sessions.manager import SessionManager
 
-_CONNECTOR = "macp.claude-code"
-# The endpoint label for sessions this connector starts. The provider manifest will declare it.
-_LABEL = "claude-code"
+# The provider whose sessions the in-process driver runs, until the process host starts each
+# provider's connector from its manifest.
+_PROVIDER = "macp.claude-code"
 _ADAPTER = "start"
+# What the in-process ACP driver declares for the sessions it runs. The provider manifest has
+# no session declarations; they belong to the connector.
+_DECLARES: Object = {
+    "deliver.wake": "idle",
+    "turn.stop": True,
+    "turn.events": ["text", "activity"],
+    "permissions.routed": True,
+    "guide.plan": True,
+    "presence": "exact",
+    "evidence": ["delivered", "read", "usage"],
+}
 _START_FIELDS = (
     "connector",
     "adapter",
@@ -142,7 +153,7 @@ def _folder(value: str) -> Path | None:
     return None
 
 
-def _reserve(store: Store, actor: Principal, key: str, digest: str) -> Row:
+def _reserve(store: Store, actor: Principal, key: str, digest: str, provider: Object) -> Row:
     with store.condition, store.write():
         suffix = uuid4().hex
         session_id, endpoint, direct, topic = (
@@ -151,8 +162,11 @@ def _reserve(store: Store, actor: Principal, key: str, digest: str) -> Row:
             f"dm_{suffix}",
             f"topic_{suffix}",
         )
-        # The core starts this session through a connector, so it is verified at birth.
-        store.identity.insert_started(endpoint, provider=_CONNECTOR, label=_LABEL, scope=direct)
+        # The core starts this session through a connector, so it is verified at birth, with
+        # the label its provider's manifest declares.
+        store.identity.insert_started(
+            endpoint, provider=provider["id"], label=registry.label(provider), scope=direct
+        )
         store.run(
             "INSERT INTO conversations(id, kind, name) VALUES (?, 'direct', ?)",
             direct,
@@ -186,7 +200,10 @@ async def start(
     value: Object,
 ) -> tuple[int, Object]:
     actor = _actor(manager, authorize())
-    if value["connector"] != _CONNECTOR or value["adapter"] != _ADAPTER:
+    if value["connector"] != _PROVIDER or value["adapter"] != _ADAPTER:
+        raise unsupported()
+    provider = registry.provider(value["connector"])
+    if provider is None:
         raise unsupported()
     if value["profile"] != "neutral" or "conversation" in value:
         raise unsupported()
@@ -227,8 +244,7 @@ async def start(
         if receipt is None:
             with store.condition:
                 _confirm_actor(authorize, actor)
-                receipt = _reserve(store, actor, key, digest)
-        manifest = json.loads(files("macpd.api").joinpath("builtin-claude-code.json").read_bytes())
+                receipt = _reserve(store, actor, key, digest, provider)
         row = await manager.create(
             actor,
             endpoint=receipt["endpoint"],
@@ -239,10 +255,10 @@ async def start(
             permissions=value["permissions"],
             model=value.get("model"),
             brief=value.get("brief"),
-            connector=_CONNECTOR,
+            connector=provider["id"],
             adapter=_ADAPTER,
             driver_version="1",
-            declared_capabilities=manifest["adapters"][0]["declares"],
+            declared_capabilities=_DECLARES,
             authorize=lambda: _confirm_actor(authorize, actor),
         )
         store.inject("managed_start_after_commit")
