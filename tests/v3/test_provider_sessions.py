@@ -135,6 +135,16 @@ async def test_an_unlisted_provider_is_not_installed(tmp_path):
 
 
 @asynchronous
+async def test_a_provider_whose_command_cannot_resolve_is_not_installed(tmp_path):
+    package = fake_package(tmp_path, command={"executable": "bin/missing"})
+    async with _providers(tmp_path, package) as (host, providers):
+        with pytest.raises(ProgramError) as raised:
+            await providers.client(_spec(tmp_path), "example-agent").check()
+        assert raised.value.code == "not-installed"
+        assert host.launches == []
+
+
+@asynchronous
 async def test_a_connector_the_host_cannot_run_is_not_installed(tmp_path):
     package = fake_package(tmp_path, connector={"id": "other", "settings": {}})
     async with _providers(tmp_path, package) as (host, providers):
