@@ -7,6 +7,7 @@ import hashlib
 import json
 import shlex
 import sys
+import tempfile
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from test_kernel import Client
 from test_kernel import workspace as workspace
 
 from macpd.api import session_routes, start_service
-from macpd.process import ConnectorSetup, ProcessLimits, ProviderSetup
+from macpd.process import ProcessLimits
 from macpd.registry import CapabilityAbsent, Waker
 from macpd.sessions.runtime import SessionConfig
 
@@ -40,15 +41,18 @@ class FakeAttester:
         return {"verified": True, "evidence": {"session": request["endpoint"]["hostRef"]}}
 
 
-def _provider_package(root, *args):
-    """A provider package whose program is the fake connector offering the provider."""
-    package = root / "provider-package"
+def _package(workspace):
+    """A fresh provider package folder, so each config in a test reads its own manifest."""
+    return Path(tempfile.mkdtemp(prefix="provider-", dir=workspace.path)) / _PROVIDER
+
+
+def _provider_program(package, *args):
+    """The fake connector offering the provider, as the package's provider program."""
     (package / "bin").mkdir(parents=True)
     program = package / "bin" / "provider"
     command = [sys.executable, "-I", "-B", str(FAKE), "--interfaces", "provider", *args]
     program.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
     program.chmod(0o755)
-    return package
 
 
 def _config(workspace, serves="provider", capabilities=None):
@@ -58,15 +62,20 @@ def _config(workspace, serves="provider", capabilities=None):
     wake_args = ("--capabilities", offered, "--trace") if offered else ("--trace",)
     connector_args: tuple[str, ...] = ("--trace",)
     overrides: dict[str, object] = {"capabilities": capabilities}
-    package = None
+    package = _package(workspace)
     if serves == "provider":
-        package = _provider_package(workspace.path, *wake_args)
+        _provider_program(package, *wake_args)
         overrides["command"] = {"executable": "bin/provider"}
     else:
+        package.mkdir(parents=True)
         connector_args = wake_args
-    provider = ProviderSetup.from_manifest(fake_manifest(**overrides), package)
-    setup = ConnectorSetup(provider, {"fake": fake_program(*connector_args)}, _LIMITS)
-    return SessionConfig(workspace.path / "scratch", connectors=setup)
+    (package / "provider.json").write_text(json.dumps(fake_manifest(**overrides)))
+    return SessionConfig(
+        workspace.path / "scratch",
+        connectors={"fake": fake_program(*connector_args)},
+        providers=(package,),
+        limits=_LIMITS,
+    )
 
 
 def _trace(workspace, serves="provider"):

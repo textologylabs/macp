@@ -13,8 +13,8 @@ from math import isfinite
 from pathlib import Path
 from typing import TypeVar
 
-from macpd.ledger import Ledger
 from macpd import registry
+from macpd.ledger import Ledger
 from macpd.process import ConnectorProgram, ProcessLimits
 from macpd.registry import CapabilityRouter, Waker
 from macpd.registry.wake import CAPABILITY as WAKE
