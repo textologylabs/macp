@@ -1,5 +1,10 @@
 """Run managed deliveries against a scripted ACP subprocess."""
 
+# Most tests here drive AcpDriver in-process, because they prove credential rotation
+# that the process protocol cannot yet carry: it sends agentOps only on session/open
+# and session/recover. test_bound_acp_connector_files_one_closing_reply_per_turn runs
+# the same managed flow through the connector process.
+
 import json
 import os
 import sys
@@ -10,6 +15,7 @@ from pathlib import Path
 import pytest
 from acp_fake import NATIVE_ID, configure, wire
 from claude_settings import claude_settings
+from process_harness import connector_driver
 
 from macp_connector_acp.driver import AcpDriver
 from macp_connector_acp.settings import parse_settings
@@ -41,6 +47,31 @@ def managed(request):
         )
         config = SessionConfig(root / "scratch", driver=lambda host: AcpDriver(host, settings))
         yield project, bootstrap_workspace(root / "ws"), config
+
+
+@pytest.fixture
+def connected():
+    cache = Path.cwd() / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="acp-", dir=cache) as temporary:
+        root = Path(temporary)
+        project = root / "project"
+        project.mkdir()
+        fake_cli = root / "test-version"
+        fake_cli.write_text(f"#!{sys.executable}\nprint('2.1.400 (Claude Code)')\n")
+        fake_cli.chmod(0o700)
+        settings = claude_settings(
+            node=Path(sys.executable),
+            entry=Path(__file__).with_name("acp_fake.py").resolve(),
+            claude=fake_cli,
+        )
+        driver = connector_driver(settings, root / "connector")
+        config = SessionConfig(root / "scratch", driver=driver)
+        try:
+            yield project, bootstrap_workspace(root / "ws"), config
+        finally:
+            # A test that fails before its in-loop shutdown leaves no connector behind.
+            driver.kill()
 
 
 def _open(service, workspace, project, *, guide_enabled=True):
@@ -134,6 +165,22 @@ def test_bound_acp_driver_files_one_closing_reply_per_turn(managed):
         with store.condition:
             assert store.row("SELECT COUNT(*) AS n FROM messages")["n"] == 4
         assert len(_prompts(project)) == 2
+
+
+def test_bound_acp_connector_files_one_closing_reply_per_turn(connected):
+    project, workspace, config = connected
+    configure(project, scenario="stream", replay=True)
+    with Service(workspace, sessions=config) as service:
+        store = service._store
+        runtime, owner, _ = _open(service, workspace, project)
+        for index in range(2):
+            message = _post(store, runtime, owner, index)
+            _closing_reply(store, _wait(store, message, terminal=True))
+        with store.condition:
+            assert store.row("SELECT COUNT(*) AS n FROM messages")["n"] == 4
+        assert len(_prompts(project)) == 2
+        # The connector processes belong to the service's event loop.
+        runtime.call(lambda _manager: config.driver.shutdown())
 
 
 def _guide_packet(project, index):

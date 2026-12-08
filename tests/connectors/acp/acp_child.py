@@ -19,7 +19,8 @@ class ConformanceChild(Peer):
     def __init__(self):
         super().__init__()
         self.scratch = Path(os.environ["CLAUDE_CODE_TMPDIR"])
-        self.settings = _settings(self.scratch)
+        # Peer merged the entry directory and cwd settings. The session scratch wins.
+        self.settings = self.settings | _settings(self.scratch)
         self.native_id = str(uuid4())
         self.prompt_count = 0
         self.usage = None

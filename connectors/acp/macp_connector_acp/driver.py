@@ -814,3 +814,16 @@ class AcpDriver:
             await connection.close()
             if self._sessions.get(sid) is connection:
                 self._sessions.pop(sid)
+
+    async def close_all(self) -> None:
+        """Cancel every preparation and close every connection, then report one failure."""
+        preparations = tuple(self._preparing.values())
+        await asyncio.gather(*(item.cancel() for item in preparations), return_exceptions=True)
+        connections = tuple(self._sessions.values())
+        self._sessions.clear()
+        results = await asyncio.gather(
+            *(connection.close() for connection in connections), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result

@@ -1,25 +1,28 @@
-"""Shared conformance controls for the real ACP driver and a local child."""
+"""Shared conformance controls for the ACP connector process and a local child."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 from claude_settings import claude_settings
 from conformance.peers import FakeHost
+from process_harness import AcpConnectorAdapter, ConnectorProcess
 
-from macp_connector_acp.driver import AcpDriver
-from macp_connector_acp.settings import parse_settings
 from macpd.api import session_routes
-from macpd.sessions.host import ManagedHost
 
-_ENTRY = Path(__file__).with_name("acp_child.py")
+_HERE = Path(__file__).resolve().parent
+_MARKERS = ("loaded", "cancelled", "command.json")
 
 
 class ConformanceAcpHost(FakeHost):
+    """The test side of the boundary. The connector launches and reaps the ACP children."""
+
     def __init__(self, root, clock):
         super().__init__(root, clock)
         self.binary = root / "fixture-claude"
@@ -27,42 +30,51 @@ class ConformanceAcpHost(FakeHost):
             '#!/bin/sh\n[ "$1" = "--version" ] || exit 77\nprintf "2.1.400 (Claude Code)\\n"\n'
         )
         self.binary.chmod(0o700)
-        self.home = root / "home"
-        self.home.mkdir()
+        # The connector, not this host, launches the children, so the fixture
+        # settings sit next to per-case copies of the scripted child.
+        for name in ("acp_child.py", "acp_fake.py"):
+            shutil.copyfile(_HERE / name, root / name)
+        self.entry = root / "acp_child.py"
         self.auth = "account"
-        self.process_host = self._process_host()
+        self.connector_root = root / "connector"
+        self.connector_root.mkdir(mode=0o700)
+        self.connector_root.chmod(0o700)
+        self.settings = claude_settings(Path(sys.executable), self.entry, self.binary)
+        self.processes = []
+        self.process = self._connector()
 
-    def _process_host(self):
-        return ManagedHost(self.root / "scratch", self.agent_ops_server, self.credentials.revoke)
+    @property
+    def auth(self):
+        return json.loads((self.root / ".acp-fake.json").read_text())["auth"]
+
+    @auth.setter
+    def auth(self, value):
+        (self.root / ".acp-fake.json").write_text(json.dumps({"auth": value}))
+
+    def _connector(self):
+        process = ConnectorProcess(self.settings, self.connector_root)
+        process.on_stderr = self.logs.append
+        self.processes.append(process)
+        return process
 
     def scratch(self, session_id):
-        return self.process_host.scratch(session_id)
-
-    async def launch(self, session_id, executable, args, *, cwd, env):
-        self.launches.append((session_id, executable, tuple(args), cwd))
-        scratch = self.scratch(session_id)
-        for marker in scratch.glob("prompt-*"):
-            marker.unlink()
-        for name in ("loaded", "cancelled", "command.json"):
-            (scratch / name).unlink(missing_ok=True)
-        (scratch / ".acp-fake.json").write_text(json.dumps({"auth": self.auth}))
-        return await self.process_host.launch(
-            session_id,
-            executable,
-            args,
-            cwd=cwd,
-            env={**env, "HOME": str(self.home)},
-        )
-
-    async def reap(self, session_id):
-        await self.process_host.reap_session(session_id)
+        # The private folder ManagedHost keeps inside the connector's TMPDIR.
+        digest = hashlib.sha256(session_id.encode()).hexdigest()
+        return self.connector_root / "macp-acp-sessions" / digest
 
     async def close(self):
-        await self.process_host.close()
+        await self.process.shutdown()
 
     async def restart(self):
         await self.close()
-        self.process_host = self._process_host()
+        sessions = self.connector_root / "macp-acp-sessions"
+        for scratch in sessions.iterdir() if sessions.exists() else ():
+            for marker in scratch.glob("prompt-*"):
+                marker.unlink()
+            for name in _MARKERS:
+                (scratch / name).unlink(missing_ok=True)
+        self.process = self._connector()
+        await self.process.ensure_started()
 
 
 class ScriptedAcpPeer:
@@ -80,9 +92,7 @@ class ScriptedAcpPeer:
     def __init__(self, host, case):
         self.host = host
         self.case = case
-        self.driver = AcpDriver(
-            host, parse_settings(claude_settings(Path(sys.executable), _ENTRY, host.binary))
-        )
+        self.driver = AcpConnectorAdapter(host, host.process)
         self.prompt_counts = defaultdict(int)
 
     def block(self, reason):

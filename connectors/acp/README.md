@@ -88,3 +88,29 @@ Settings for an agent called `example-agent`, installed with a separate launcher
 ```
 
 The smallest working settings are a launch command alone, for example `{"command": ["example-agent", "--acp"]}`.
+
+## Running
+
+The core starts the connector as `python -m macp_connector_acp`. Standard input and output carry the process protocol, one JSON-RPC 2.0 message per line of at most 4 MiB, and nothing else. Standard error is a diagnostic log that never contains the program token or the agent-operations credential. `TMPDIR` is the connector's scratch folder: it keeps a private `macp-acp-sessions` folder there with one subfolder per session.
+
+The connector answers these methods:
+
+| Method | Answer |
+|---|---|
+| `initialize` | `interfaces` `["session"]`, no capabilities, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings`. |
+| `session/check`, `open`, `deliver`, `interrupt`, `recover`, `close` | The Sessions interface verbs. `session/deliver` answers once the prompt is handed over; its turn events follow as `session/event` notifications. |
+| `session/settle_permission` | Settles a permission event once. |
+| `shutdown` | Closes every ACP session, reaps the agent processes, answers `{}` and exits with status 0. End of input does the same without an answer. |
+
+Errors use these codes:
+
+| Code | Meaning |
+|---|---|
+| -32700 | A line is not valid JSON, has duplicate keys, non-finite numbers or lone surrogates. The answer has a null id and reading continues. A line over the limit gets the same answer and the connector exits with status 1. |
+| -32600 | A request before `initialize`, a second `initialize`, or a malformed request envelope. |
+| -32601 | A method the connector does not implement. |
+| -32602 | Invalid params, an unsupported protocol version, a malformed setting (the message names the member) or an unknown permission. |
+| -32603 | An unexpected internal failure. The log names only the method. |
+| -32000 | A session failure. `data.reason` is the session reason and `data.detail` an owner-facing text. |
+
+Known gap: the protocol carries the agent-operations server only on `session/open` and `session/recover`. When the connector reconnects a lost agent process by itself, for example before a delivery, it reuses the server from the last of those requests for that session, so a credential the core has rotated since then does not reach the agent.

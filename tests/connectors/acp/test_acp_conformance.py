@@ -1,4 +1,4 @@
-"""Run the shared scenarios against the ACP connector and a scripted ACP child."""
+"""Run the shared scenarios against the ACP connector process and a scripted ACP child."""
 
 from __future__ import annotations
 
@@ -21,5 +21,19 @@ def test_scripted_conformance(tmp_path, peer_type, scenario):
             finally:
                 if hasattr(case.peer, "close"):
                     await case.peer.close()
+
+        asyncio.run(run())
+
+
+def test_peer_scratch_is_the_connector_session_folder(tmp_path):
+    with managed_case(tmp_path, ScriptedAcpPeer) as case:
+
+        async def run():
+            try:
+                session = await case.open()
+                assert session["state"] == "ready"
+                assert case.host.scratch(session["id"]).is_dir()
+            finally:
+                await case.peer.close()
 
         asyncio.run(run())
