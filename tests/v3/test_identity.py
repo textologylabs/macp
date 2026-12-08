@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -9,14 +10,18 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 from test_kernel import Client, error
 from test_kernel import workspace as workspace
 
 from macpd import registry
 from macpd.api import IncompatibleStoreError, bootstrap_workspace, session_routes, start_service
-from macpd.identity import EVIDENCE_LIMIT, JOIN_TTL
+from macpd.identity import EVIDENCE_LIMIT, HOST_REF_LIMIT, JOIN_TTL
 from macpd.store.wire import WireError
 from macpd.store.workspace import connect
+
+_CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "v3"
+_ABSENT = object()
 
 
 @dataclass
@@ -27,11 +32,15 @@ class FakeProvider:
     calls: list = field(default_factory=list)
     evidence: object = None
     meanwhile: object = None
+    # The whole reply, sent as is when set.
+    reply: object = _ABSENT
 
     def attest(self, request):
         self.calls.append(request)
         if self.meanwhile is not None:
             self.meanwhile()
+        if self.reply is not _ABSENT:
+            return self.reply
         evidence = self.evidence
         if evidence is None:
             evidence = {"session": request["endpoint"]["hostRef"]}
@@ -114,7 +123,10 @@ def test_open_registration_gives_a_guest_address_token_and_code(workspace):
             ("label", "\x1b[31m"),
         ):
             _wire("invalid_request", service.register_endpoint, label, title)
-        _wire("invalid_request", service.register_endpoint, "label", "title", host_ref="")
+        # Registration enforces the identity/attest limit, counted in UTF-8 bytes.
+        for host_ref in ("", "x" * (HOST_REF_LIMIT + 1), "é" * (HOST_REF_LIMIT // 2 + 1)):
+            _wire("invalid_request", service.register_endpoint, "label", "title", host_ref=host_ref)
+        assert service.register_endpoint("label", "title", host_ref="x" * HOST_REF_LIMIT).join
 
 
 def test_reregistration_by_token_and_fork_recording(workspace):
@@ -285,7 +297,7 @@ def test_provider_attestation_verifies_and_is_recorded(workspace):
         assert provider.calls == [
             {
                 "endpoint": {
-                    "endpointId": guest.endpoint_id,
+                    "address": guest.endpoint_id,
                     "label": "self-chosen",
                     "title": "Chat",
                     "hostRef": "host-1",
@@ -351,15 +363,55 @@ def test_attestation_refuses_bad_evidence_and_changes_meanwhile(workspace):
                 store.run("UPDATE endpoints SET title = 'Other' WHERE id = ?", guest.endpoint_id)
 
         for provider in (
-            FakeProvider(evidence="x" * EVIDENCE_LIMIT),
-            FakeProvider(evidence={1, 2}),
+            FakeProvider(evidence={"x": "x" * EVIDENCE_LIMIT}),
+            FakeProvider(evidence={"x": {1, 2}}),
+            # A verified answer must carry an evidence object.
+            FakeProvider(evidence="x"),
+            FakeProvider(evidence=[]),
+            FakeProvider(reply={"verified": True}),
+            FakeProvider(reply={"verified": True, "evidence": None}),
             FakeProvider(meanwhile=retitle),
         ):
             assert not service.attest_endpoint(guest.endpoint_id, provider)
             assert len(provider.calls) == 1
         assert service.describe_endpoint(guest.endpoint_id)["trust"] == "guest"
         assert store.identity.attestations(guest.endpoint_id) == []
-        assert service.attest_endpoint(guest.endpoint_id, FakeProvider(evidence="x" * 100))
+        assert service.attest_endpoint(guest.endpoint_id, FakeProvider(evidence={"x": "x" * 100}))
+
+
+def test_attestation_follows_the_process_contract(workspace):
+    schemas = {
+        name: Draft202012Validator(
+            json.loads((_CONTRACTS / "schemas" / "process" / f"{name}.json").read_text())
+        )
+        for name in ("identity-attest-request", "identity-attest-response")
+    }
+    fixtures = [
+        case
+        for case in json.loads((_CONTRACTS / "process-fixtures.json").read_text())
+        if case["schema"] == "process/identity-attest-response"
+    ]
+    assert fixtures
+    with start_service(workspace) as service:
+        # The request the core sends, at the longest host reference registration allows.
+        for host_ref in ("host:session:42", "x" * HOST_REF_LIMIT, "é" * (HOST_REF_LIMIT // 2)):
+            guest = service.register_endpoint("example-cli", "Review helper", host_ref=host_ref)
+            provider = FakeProvider(verified=False)
+            assert not service.attest_endpoint(guest.endpoint_id, provider)
+            envelope = {"jsonrpc": "2.0", "id": 3, "method": "identity/attest"}
+            schemas["identity-attest-request"].validate({**envelope, "params": provider.calls[0]})
+        # The core verifies on exactly the replies the contract calls verified.
+        for case in fixtures:
+            guest = service.register_endpoint(
+                "example-cli", "Review helper", host_ref=f"fixture:{case['name']}"
+            )
+            reply = case["value"]["result"]
+            assert schemas["identity-attest-response"].is_valid(case["value"]) is case["valid"]
+            expected = case["valid"] and reply["verified"]
+            assert service.attest_endpoint(guest.endpoint_id, FakeProvider(reply=reply)) is expected
+            if expected:
+                records = service._store.identity.attestations(guest.endpoint_id)
+                assert [item["evidence"] for item in records] == [reply["evidence"]]
 
 
 def test_sessions_the_core_starts_are_verified_at_birth(workspace):

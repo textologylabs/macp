@@ -51,7 +51,9 @@ OWNER_ATTESTER = "owner"
 JOIN_TTL = timedelta(minutes=15)
 LABEL_LIMIT = 128
 TITLE_LIMIT = 256
-HOST_REF_LIMIT = 1024
+# The identity/attest contract allows 512 characters. Registration allows 512 UTF-8 bytes,
+# which is never more characters, so any registered host reference can be attested.
+HOST_REF_LIMIT = 512
 EVIDENCE_LIMIT = 16 * 1024
 _SETTABLE_PRESENCE = frozenset({"ready", "working", "away"})
 # A session that cannot take a turn shows its endpoint as Away.
@@ -434,7 +436,7 @@ class Identity:
             return None
         return dict(
             endpoint=dict(
-                endpointId=endpoint,
+                address=endpoint,
                 label=row["label"],
                 title=row["title"],
                 hostRef=row["host_ref"],
@@ -458,7 +460,10 @@ class Identity:
         provider, label = _provider(attester.provider_id), _text(attester.label, LABEL_LIMIT)
         if not isinstance(reply, dict) or reply.get("verified") is not True:
             return False
-        evidence = reply.get("evidence", {})
+        # The contract requires an evidence object with a verified answer.
+        evidence = reply.get("evidence")
+        if not isinstance(evidence, dict):
+            return False
         try:
             size = len(encode(evidence))
         except (TypeError, ValueError):
