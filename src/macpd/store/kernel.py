@@ -16,6 +16,7 @@ from typing import Any, TypeAlias, cast
 from uuid import uuid4
 
 from macpd.guides import guide_steps
+from macpd.identity import GUEST, OWNER, Identity
 from macpd.rooms.service import RoomService
 
 from .wire import (
@@ -49,9 +50,22 @@ def _guide_steps(guide: Object) -> tuple[Object, ...]:
 @dataclass(frozen=True)
 class Principal:
     endpoint_id: str
-    kind: str
+    trust: str
     scope: str | None
     leases: dict[str, str] | None = None
+
+    @property
+    def owner(self) -> bool:
+        return self.trust == OWNER
+
+    @property
+    def guest(self) -> bool:
+        return self.trust == GUEST
+
+    @property
+    def role(self) -> str:
+        """The wire role: the owner is the human, every other endpoint an agent."""
+        return "human" if self.owner else "agent"
 
 
 class Store:
@@ -59,6 +73,7 @@ class Store:
         self.database = connect(workspace.path)
         self.workspace = workspace
         self.rooms = RoomService(self)
+        self.identity = Identity(self)
         self.fault = fault
         self.condition = threading.Condition()
         self.cursor_key = secrets.token_bytes(32)
@@ -93,13 +108,18 @@ class Store:
         if not token or not token.isascii() or len(token) > 128:
             raise unauthorized()
         row = self.row(
-            """SELECT e.id, e.kind, e.scope FROM credential_grants AS g
+            """SELECT e.id, e.trust, e.scope FROM credential_grants AS g
                JOIN endpoints AS e ON e.id = g.endpoint WHERE g.verifier = ?""",
             verifier(token),
         )
         if row is None:
             raise unauthorized()
-        return Principal(row["id"], row["kind"], row["scope"])
+        return Principal(row["id"], row["trust"], row["scope"])
+
+    def principal(self, endpoint: str) -> Principal | None:
+        """Load an endpoint's authority for trusted core code acting on its behalf."""
+        row = self.row("SELECT trust, scope FROM endpoints WHERE id = ?", endpoint)
+        return None if row is None else Principal(endpoint, row["trust"], row["scope"])
 
     def consumer_leases(self, principal: Principal) -> dict[str, str]:
         return dict(
@@ -260,7 +280,7 @@ class Store:
                 if parent.get("messageId") != guide["answersMessageId"]:
                     raise invalid()
                 author = self.row(
-                    "SELECT kind FROM endpoints WHERE id = ?", parent["senderEndpointId"]
+                    "SELECT trust FROM endpoints WHERE id = ?", parent["senderEndpointId"]
                 )
                 request = self.row(
                     """SELECT o.epoch FROM obligations AS o WHERE message = ? AND recipient = ?""",
@@ -270,7 +290,7 @@ class Store:
                 member = self.access(principal, topic["conversation"])
                 if (
                     author is None
-                    or author["kind"] != "human"
+                    or author["trust"] != OWNER
                     or request is None
                     or request["epoch"] != member["epoch"]
                 ):
@@ -392,9 +412,7 @@ class Store:
             and (
                 principal.scope not in (None, conversation)
                 or (
-                    asking
-                    and principal.kind != "human"
-                    and topic["coordinator"] == principal.endpoint_id
+                    asking and not principal.owner and topic["coordinator"] == principal.endpoint_id
                 )
             )
         ):
@@ -402,7 +420,7 @@ class Store:
         if (
             asking
             and room
-            and principal.kind != "human"
+            and not principal.owner
             and topic["coordinator"] != principal.endpoint_id
             and request_action != "clarify"
         ):
@@ -418,7 +436,7 @@ class Store:
                 datetime.fromisoformat(due.replace("Z", "+00:00"))
             except ValueError as error:
                 raise invalid() from error
-        if volunteer and (principal.kind != "agent" or "replyTo" not in payload):
+        if volunteer and (principal.owner or "replyTo" not in payload):
             raise invalid()
 
         mentions = set(payload["mentions"])
@@ -440,6 +458,14 @@ class Store:
             if parent_row["topic"] != topic["id"]:
                 raise missing()
             parent = json.loads(parent_row["payload"])
+        if (
+            principal.guest
+            and not room
+            and any(peer["trust"] != OWNER for peer in peers)
+            and parent.get("senderEndpointId") not in {peer["endpoint"] for peer in peers}
+        ):
+            # A guest talks to the owner and in rooms. Elsewhere it may only answer.
+            raise forbidden()
         request = self.rooms.reply_request(principal, member, topic, payload, parent)
         if request_action == "clarify" and (request is None or targets != {request["sender"]}):
             raise invalid()
@@ -447,9 +473,7 @@ class Store:
             request is None or len(targets) != 1 or request["recipient"] in targets
         ):
             raise invalid()
-        if topic["state"] == "paused" and (
-            asking or (principal.kind == "agent" and request is None)
-        ):
+        if topic["state"] == "paused" and (asking or (not principal.owner and request is None)):
             raise forbidden()
 
         guided = "guided" in payload["body"] or "stepContext" in payload
@@ -779,7 +803,7 @@ class Store:
         revision = json.loads(row["payload"])["revision"]
         if revision != payload["revision"]:
             raise stale(revision)
-        if not payload["evidence"].startswith(principal.kind + "-"):
+        if not payload["evidence"].startswith(principal.role + "-"):
             raise forbidden()
         seen = self.row(
             "SELECT * FROM seen WHERE message = ? AND revision = ? AND viewer = ?",
@@ -874,29 +898,39 @@ class Store:
         # update fails, the former secret is already invalid and bootstrap
         # will never reissue it. An operator can retry rotation.
         with self.write():
+            self.fence_credential(endpoint, token)
+        self.sync_credential(endpoint, token)
+        return token
+
+    def fence_credential(self, endpoint: str, token: str | None) -> None:
+        """Replace, or revoke when the token is None, inside the caller's write transaction."""
+        self.run(
+            "UPDATE credential_grants SET verifier = ?, generation = generation + 1 WHERE endpoint = ?",
+            verifier(token) if token is not None else None,
+            endpoint,
+        )
+        self.run("UPDATE consumers SET lease = ? WHERE endpoint = ?", uuid4().hex, endpoint)
+        self.run(
+            "DELETE FROM collected WHERE consumer IN (SELECT id FROM consumers WHERE endpoint = ?)",
+            endpoint,
+        )
+        if token is None:
             self.run(
-                "UPDATE credential_grants SET verifier = ?, generation = generation + 1 WHERE endpoint = ?",
-                verifier(token) if token is not None else None,
+                "UPDATE room_wakes SET state = 'suppressed' WHERE endpoint = ? AND state = 'queued'",
                 endpoint,
             )
-            self.run("UPDATE consumers SET lease = ? WHERE endpoint = ?", uuid4().hex, endpoint)
-            self.run(
-                "DELETE FROM collected WHERE consumer IN (SELECT id FROM consumers WHERE endpoint = ?)",
-                endpoint,
-            )
-            if revoke:
-                self.run(
-                    "UPDATE room_wakes SET state = 'suppressed' WHERE endpoint = ? AND state = 'queued'",
-                    endpoint,
-                )
-            self.audit(None, "credential-revoked" if revoke else "credential-rotated", endpoint)
+        self.audit(None, "credential-revoked" if token is None else "credential-rotated", endpoint)
+
+    def sync_credential(self, endpoint: str, token: str | None) -> None:
+        """Bring the private bootstrap credentials in line after a committed fence."""
         credentials = load_credentials(self.workspace.path)
+        if token is None and endpoint not in credentials:
+            return
         if token is None:
             credentials.pop(endpoint, None)
         else:
             credentials[endpoint] = token
         save_credentials(self.workspace.path, credentials)
-        return token
 
     def add_consumer(self, endpoint: str, consumer_id: str, scope: str | None) -> None:
         """Provision another durable consumer for an existing endpoint credential."""
@@ -973,7 +1007,7 @@ class Store:
         endpoint, conversation, topic = map(identifier, (endpoint, conversation, topic))
         human = self.workspace.human.endpoint_id
         existing = self.row(
-            """SELECT e.kind, e.scope, e.guided, c.kind AS conversation_kind, c.state, t.id AS topic
+            """SELECT e.trust, e.scope, e.guided, c.kind AS conversation_kind, c.state, t.id AS topic
                FROM endpoints AS e
                LEFT JOIN conversations AS c ON c.id = e.scope
                LEFT JOIN topics AS t ON t.conversation = c.id AND t.id = ?
@@ -983,8 +1017,11 @@ class Store:
         )
         if existing is None:
             with self.write():
+                # The owner's trusted control plane provisions it, so the owner accepts it.
                 self.run(
-                    "INSERT INTO endpoints VALUES (?, 'agent', 0, ?, ?)",
+                    """INSERT INTO endpoints(id, label, trust, attested_by, guided, scope)
+                       VALUES (?, ?, 'member', 'owner', ?, ?)""",
+                    endpoint,
                     endpoint,
                     bool(guided),
                     conversation,
@@ -1003,7 +1040,7 @@ class Store:
                         participant,
                     )
         elif (
-            existing["kind"] != "agent"
+            existing["trust"] == OWNER
             or existing["scope"] != conversation
             or existing["conversation_kind"] != "direct"
             or existing["topic"] != topic
@@ -1027,8 +1064,8 @@ class Store:
 
     def disconnect_direct_endpoint(self, endpoint: str, conversation: str) -> None:
         """Fence the scoped endpoint and both members' access to this direct."""
-        owner = self.row("SELECT kind, scope FROM endpoints WHERE id = ?", endpoint)
-        if owner is None or owner["kind"] != "agent" or owner["scope"] != conversation:
+        owner = self.row("SELECT trust, scope FROM endpoints WHERE id = ?", endpoint)
+        if owner is None or owner["trust"] == OWNER or owner["scope"] != conversation:
             raise missing()
         with self.write():
             self.run("UPDATE membership SET active = 0 WHERE conversation = ?", conversation)

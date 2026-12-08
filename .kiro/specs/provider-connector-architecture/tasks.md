@@ -35,12 +35,12 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [ ] 4.4 Retire the old `connectors/macp.*` manifests and `api/builtin-*.json`.
   - _Requirements: 1.4, 2.1–2.5, 7.1, 7.2, 7.4_
 
-- [ ] 5. Open registration and trust (plan R5; can run alongside 1 to 4)
-  - [ ] 5.1 Change the endpoint record: `label`, `host_ref`, `trust`, `attested_by`, `fork_of`; replace `Principal.kind`.
-  - [ ] 5.2 Open registration with re-registration by token and fork recording.
-  - [ ] 5.3 Join requests: short code, owner acceptance, expiry.
-  - [ ] 5.4 Attestation records and `identity/attest`; verified at birth for sessions the core starts.
-  - [ ] 5.5 Enforce guest scope on directory reads and unprompted sends; standing trust per label; Away presence.
+- [x] 5. Open registration and trust (plan R5; can run alongside 1 to 4)
+  - [x] 5.1 Change the endpoint record: `label`, `host_ref`, `trust`, `attested_by`, `fork_of`; replace `Principal.kind`.
+  - [x] 5.2 Open registration with re-registration by token and fork recording.
+  - [x] 5.3 Join requests: short code, owner acceptance, expiry.
+  - [x] 5.4 Attestation records and `identity/attest`; verified at birth for sessions the core starts.
+  - [x] 5.5 Enforce guest scope on directory reads and unprompted sends; standing trust per label; Away presence.
   - _Requirements: 9.1–9.6, 10.1–10.8_
 
 - [ ] 6. Wake on demand

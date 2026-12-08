@@ -121,7 +121,9 @@ def _counts(service):
 def _outsider(service):
     token = token_urlsafe(24)
     with service._store.condition, service._store.write():
-        service._store.run("INSERT INTO endpoints VALUES ('other-human', 'human', 0, 0, NULL)")
+        service._store.run(
+            "INSERT INTO endpoints(id, label, trust, guided) VALUES ('other-human', 'person', 'owner', 0)"
+        )
         service._store.run(
             "INSERT INTO credential_grants VALUES ('other-human', 1, ?)", verifier(token)
         )

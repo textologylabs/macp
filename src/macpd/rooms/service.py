@@ -52,7 +52,7 @@ class RoomService:
 
     def members(self, room: str) -> list[sqlite3.Row]:
         return self.store.rows(
-            """SELECT m.*, e.kind, e.addressed_only OR COALESCE(g.scoped_grant, 0) AS addressed_only,
+            """SELECT m.*, e.trust, e.addressed_only OR COALESCE(g.scoped_grant, 0) AS addressed_only,
                       e.guided, COALESCE(g.brief, '') AS brief
                FROM membership AS m JOIN endpoints AS e ON e.id = m.endpoint
                LEFT JOIN room_membership_epochs AS g
@@ -103,7 +103,7 @@ class RoomService:
             members=[
                 dict(
                     endpointId=member["endpoint"],
-                    kind=member["kind"],
+                    kind="human" if member["trust"] == "owner" else "agent",
                     brief=member["brief"],
                     epoch=member["epoch"],
                     role="coordinator" if member["endpoint"] == coordinator else "member",
@@ -639,7 +639,7 @@ class RoomService:
             requester["epoch"],
             parent,
         )
-        if wake and recipient["kind"] == "agent" and topic["state"] == "open":
+        if wake and recipient["trust"] != "owner" and topic["state"] == "open":
             room = self.room_row(topic["conversation"])
             if room["wake_used"] < room["wake_limit"]:
                 self.store.run(
@@ -708,7 +708,7 @@ class RoomService:
     ) -> bool:
         if topic["kind"] != "room":
             return False
-        if principal.kind == "human":
+        if principal.owner:
             self.store.run(
                 "UPDATE optional_slots SET state = 'invalidated' WHERE topic = ? AND state = 'open'",
                 topic["id"],

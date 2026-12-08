@@ -251,12 +251,12 @@ class SessionManager:
             actor = self.ledger._human(principal)
             self.store.access(actor, conversation)
             direct = self.store.row("SELECT kind FROM conversations WHERE id = ?", conversation)
-            agent = self.store.row("SELECT kind, scope FROM endpoints WHERE id = ?", endpoint)
+            agent = self.store.row("SELECT trust, scope FROM endpoints WHERE id = ?", endpoint)
             if (
                 direct is None
                 or direct["kind"] != "direct"
                 or agent is None
-                or agent["kind"] != "agent"
+                or agent["trust"] == "owner"
                 or agent["scope"] not in (None, conversation)
                 or self.store.member(endpoint, conversation) is None
                 or self.store.row("SELECT 1 FROM sessions WHERE endpoint = ?", endpoint)

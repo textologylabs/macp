@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from macpd.sessions.manager import SessionManager
 
 _CONNECTOR = "macp.claude-code"
+# The endpoint label for sessions this connector starts. The provider manifest will declare it.
+_LABEL = "claude-code"
 _ADAPTER = "start"
 _START_FIELDS = (
     "connector",
@@ -149,7 +151,8 @@ def _reserve(store: Store, actor: Principal, key: str, digest: str) -> Row:
             f"dm_{suffix}",
             f"topic_{suffix}",
         )
-        store.run("INSERT INTO endpoints VALUES (?, 'agent', 0, 1, ?)", endpoint, direct)
+        # The core starts this session through a connector, so it is verified at birth.
+        store.identity.insert_started(endpoint, provider=_CONNECTOR, label=_LABEL, scope=direct)
         store.run(
             "INSERT INTO conversations(id, kind, name) VALUES (?, 'direct', ?)",
             direct,

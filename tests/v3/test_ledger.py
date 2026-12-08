@@ -24,7 +24,7 @@ def ledger_case(tmp_path):
     workspace = bootstrap_workspace(
         tmp_path / "workspace",
         seed=WorkspaceSeed(
-            agents=tuple(EndpointSeed(f"agent-{i}", f"consumer-{i}", "agent") for i in range(4))
+            agents=tuple(EndpointSeed(f"agent-{i}", f"consumer-{i}", "member") for i in range(4))
         ),
     )
     folder = tmp_path / "project"
@@ -321,7 +321,7 @@ def test_permission_owner_exact_rule_revoke_and_expiry(ledger_case):
     delivery = _accepted(ledger_case, session)
     ledger.advance_session(sid, "working", delivery_id=delivery)
     human = ledger.store.authenticate(ledger.store.workspace.human.token)
-    fake_human = Principal(session["endpoint"], "human", None)
+    fake_human = Principal(session["endpoint"], "owner", None)
 
     def card(call, command="git status"):
         return ledger.open_permission(

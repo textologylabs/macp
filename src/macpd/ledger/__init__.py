@@ -335,7 +335,7 @@ class Ledger:
             and self.store.row(
                 """SELECT 1 FROM delivery_items AS i JOIN messages AS m ON m.id = i.message
                JOIN endpoints AS author ON author.id = m.sender
-               WHERE i.delivery = ? AND author.kind = 'agent'""",
+               WHERE i.delivery = ? AND author.trust <> 'owner'""",
                 delivery["id"],
             )
             is not None
@@ -350,10 +350,9 @@ class Ledger:
 
     def managed_request_current(self, session: sqlite3.Row, item: sqlite3.Row) -> bool:
         """Check both sides of the original request against live membership."""
-        endpoint = self.store.row("SELECT scope FROM endpoints WHERE id = ?", session["endpoint"])
-        if endpoint is None:
+        principal = self.store.principal(session["endpoint"])
+        if principal is None:
             return False
-        principal = Principal(session["endpoint"], "agent", endpoint["scope"])
         try:
             message = self.store.message_row(principal, item["message"])
             recipient = self.store.access(principal, message["conversation"])
@@ -1028,10 +1027,10 @@ class Ledger:
         with self.store.condition, self.store.write():
             actor = self._human(principal)
             self.store.access(actor, conversation)
-            agent = self.store.row("SELECT kind, scope FROM endpoints WHERE id = ?", endpoint)
+            agent = self.store.row("SELECT trust, scope FROM endpoints WHERE id = ?", endpoint)
             if (
                 agent is None
-                or agent["kind"] != "agent"
+                or agent["trust"] == "owner"
                 or agent["scope"] not in (None, conversation)
                 or self.store.member(endpoint, conversation) is None
             ):
@@ -1155,14 +1154,10 @@ class Ledger:
             )
 
     def _human(self, principal: Principal) -> Principal:
-        from macpd.store.kernel import Principal
-
-        endpoint = self.store.row(
-            "SELECT kind, scope FROM endpoints WHERE id = ?", principal.endpoint_id
-        )
-        if endpoint is None or endpoint["kind"] != "human":
+        actor = self.store.principal(principal.endpoint_id)
+        if actor is None or not actor.owner:
             raise forbidden()
-        return Principal(principal.endpoint_id, endpoint["kind"], endpoint["scope"])
+        return actor
 
     def _owner(self, principal: Principal, session: sqlite3.Row) -> Principal:
         actor = self._human(principal)

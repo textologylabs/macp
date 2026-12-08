@@ -24,6 +24,7 @@ from uuid import uuid4
 from macpd.agentops import private as agent_ops_private
 from macpd.agentops.credentials import PATH as AGENT_OPS_PATH
 from macpd.agentops.credentials import SessionCredentials
+from macpd.identity import Attester, Registration
 from macpd.sessions.adapter import StdioServer
 from macpd.store.kernel import EVENT_RETENTION, Fault, Object, Principal, Store
 from macpd.store.private import private_directory, verify_path, writer_lock
@@ -624,6 +625,44 @@ class Service:
     def disconnect_direct_endpoint(self, endpoint_id: str, conversation_id: str) -> None:
         with self._store.condition:
             self._store.disconnect_direct_endpoint(endpoint_id, conversation_id)
+
+    def register_endpoint(
+        self, label: str, title: str, *, host_ref: str | None = None, token: str | None = None
+    ) -> Registration:
+        """Open registration. Send ``token`` to get the same address for a host reference."""
+        with self._store.condition:
+            return self._store.identity.register(label, title, host_ref, token)
+
+    def attest_endpoint(self, endpoint_id: str, attester: Attester) -> bool:
+        return self._store.identity.attest(endpoint_id, attester)
+
+    def set_presence(self, endpoint_id: str, presence: str) -> None:
+        with self._store.condition:
+            self._store.identity.set_presence(endpoint_id, presence)
+
+    def describe_endpoint(self, endpoint_id: str) -> Object:
+        with self._store.condition:
+            return self._store.identity.describe(endpoint_id)
+
+    def directory(self, token: str) -> Object:
+        with self._store.condition:
+            return self._store.identity.directory(self._store.authenticate(token))
+
+    def join_requests(self, token: str) -> Object:
+        with self._store.condition:
+            return self._store.identity.join_requests(self._store.authenticate(token))
+
+    def accept_join(
+        self, token: str, request_id: str, code: str, *, replace: bool = False
+    ) -> Object:
+        with self._store.condition:
+            principal = self._store.authenticate(token)
+            return self._store.identity.accept(principal, request_id, code, replace=replace)
+
+    def set_standing_trust(self, token: str, label: str, *, enabled: bool) -> Object:
+        with self._store.condition:
+            principal = self._store.authenticate(token)
+            return self._store.identity.set_standing_trust(principal, label, enabled=enabled)
 
 
 def _remove_socket_directory(path: Path) -> None:

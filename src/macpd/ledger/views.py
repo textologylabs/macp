@@ -65,7 +65,7 @@ def _owner_session(store: Store, principal: Principal, session_id: str) -> Row:
     row = store.row(
         "SELECT * FROM sessions WHERE id = ? AND owner = ?", session_id, principal.endpoint_id
     )
-    if principal.kind != "human" or row is None:
+    if not principal.owner or row is None:
         raise missing()
     store.access(principal, row["conversation"])
     return row
@@ -283,7 +283,7 @@ def _session_view(store: Store, principal: Principal, row: Row) -> Object:
 
 
 def sessions(store: Store, principal: Principal) -> Object:
-    if principal.kind != "human":
+    if not principal.owner:
         return dict(sessions=[])
     rows = store.rows(
         "SELECT * FROM sessions WHERE owner = ? ORDER BY created, id", principal.endpoint_id
@@ -432,7 +432,7 @@ def _rule(value: Object) -> Object:
 
 
 def permission_requests(store: Store, principal: Principal) -> Object:
-    if principal.kind != "human":
+    if not principal.owner:
         return dict(requests=[])
     rows = store.rows(
         """SELECT p.*, t.conversation, s.conversation AS session_conversation

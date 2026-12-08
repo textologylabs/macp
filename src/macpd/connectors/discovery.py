@@ -214,7 +214,7 @@ def listing(store: Store, principal: Principal) -> Object:
 
 
 def acknowledge(store: Store, principal: Principal, connector_id: str) -> Object:
-    if principal.kind != "human" or principal.scope is not None:
+    if not principal.owner or principal.scope is not None:
         raise forbidden()
     if not any(connector["id"] == connector_id for connector in discover()):
         raise missing()

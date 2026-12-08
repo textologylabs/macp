@@ -26,18 +26,19 @@ from .wire import encode, identifier
 class EndpointSeed:
     endpoint_id: str
     consumer_id: str
-    kind: Literal["human", "agent"]
+    trust: Literal["owner", "member", "guest"]
     addressed_only: bool = False
     guided: bool = True
     scope: str | None = None
+    label: str | None = None  # Free text. Defaults to the endpoint ID.
 
 
 @dataclass(frozen=True)
 class WorkspaceSeed:
-    human: EndpointSeed = EndpointSeed("human", "human-desktop", "human")
+    human: EndpointSeed = EndpointSeed("human", "human-desktop", "owner")
     agents: tuple[EndpointSeed, ...] = (
-        EndpointSeed("agent-claude", "claude-adapter", "agent", addressed_only=True),
-        EndpointSeed("agent-kiro", "kiro-adapter", "agent", addressed_only=True),
+        EndpointSeed("agent-claude", "claude-adapter", "member", addressed_only=True),
+        EndpointSeed("agent-kiro", "kiro-adapter", "member", addressed_only=True),
     )
     room_id: str = "sample-room"
     topic_id: str = "general"
@@ -146,6 +147,11 @@ def connect(home: Path, *, initialize: bool = False) -> sqlite3.Connection:
             and database.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
         ):
             raise IncompatibleStoreError("This workspace uses an unsupported storage schema.")
+        if version >= 1 and "trust" not in {
+            row["name"] for row in database.execute("PRAGMA table_info(endpoints)")
+        }:
+            # v3 starts fresh: a store from before open registration has no upgrade path.
+            raise IncompatibleStoreError("This workspace uses an unsupported storage schema.")
         if database.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
             raise OSError("WAL is unavailable for this workspace")
         database.execute("PRAGMA synchronous=FULL")
@@ -180,10 +186,13 @@ def save_credentials(home: Path, credentials: dict[str, str]) -> None:
 def _seed(database: sqlite3.Connection, seed: WorkspaceSeed, tokens: dict[str, str]) -> None:
     for endpoint in (seed.human, *seed.agents):
         database.execute(
-            "INSERT INTO endpoints VALUES (?, ?, ?, ?, ?)",
+            """INSERT INTO endpoints(id, label, trust, attested_by, addressed_only, guided, scope)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
                 identifier(endpoint.endpoint_id),
-                endpoint.kind,
+                endpoint.label or endpoint.endpoint_id,
+                endpoint.trust,
+                "owner" if endpoint.trust == "member" else "",
                 endpoint.addressed_only,
                 endpoint.guided,
                 endpoint.scope,
@@ -204,7 +213,7 @@ def _seed(database: sqlite3.Connection, seed: WorkspaceSeed, tokens: dict[str, s
     for endpoint in (seed.human, *seed.agents):
         database.execute(
             "INSERT INTO membership VALUES (?, ?, 1, 1, 1, ?)",
-            (seed.room_id, endpoint.endpoint_id, endpoint.kind == "human"),
+            (seed.room_id, endpoint.endpoint_id, endpoint.trust == "owner"),
         )
         database.execute(
             "INSERT INTO room_membership_epochs(room, endpoint, epoch, joined) VALUES (?, ?, 1, 1)",
@@ -234,8 +243,8 @@ def bootstrap_workspace(path: str | Path, *, seed: WorkspaceSeed | None = None) 
         try:
             if _schema_version(database) == 0:
                 seed = seed or WorkspaceSeed()
-                if seed.human.kind != "human" or any(
-                    agent.kind != "agent" for agent in seed.agents
+                if seed.human.trust != "owner" or any(
+                    agent.trust not in ("member", "guest") for agent in seed.agents
                 ):
                     raise ValueError("Invalid endpoint roles")
                 if not 1 <= len(seed.room_name) <= 128:

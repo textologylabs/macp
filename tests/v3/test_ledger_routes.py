@@ -227,7 +227,8 @@ def test_ledger_views_check_actor_entitlement_and_redact_payloads(workspace):
         store = service._store
         with store.condition, store.write():
             store.run(
-                "UPDATE endpoints SET kind = 'human' WHERE id = ?", workspace.agents[1].endpoint_id
+                "UPDATE endpoints SET trust = 'owner', attested_by = '' WHERE id = ?",
+                workspace.agents[1].endpoint_id,
             )
         for client in (owner, recipient, peer):
             client.negotiate(_OFFER)

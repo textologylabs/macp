@@ -14,10 +14,10 @@ _CONTEXT_LIMIT = 32 * 1024
 
 
 def recipient(store: Store, endpoint: str) -> Principal:
-    row = store.row("SELECT kind, scope FROM endpoints WHERE id = ?", endpoint)
-    if row is None:
+    principal = store.principal(endpoint)
+    if principal is None:
         raise missing()
-    return Principal(endpoint, row["kind"], row["scope"])
+    return principal
 
 
 def allowed_operations(store: Store, session: Row, message: Object) -> set[str]:

@@ -12,8 +12,31 @@ CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS endpoints (
-    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('human', 'agent')),
-    addressed_only INTEGER NOT NULL, guided INTEGER NOT NULL, scope TEXT
+    id TEXT PRIMARY KEY, label TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', host_ref TEXT,
+    trust TEXT NOT NULL CHECK(trust IN ('owner', 'verified', 'member', 'guest')),
+    attested_by TEXT NOT NULL DEFAULT '', fork_of TEXT REFERENCES endpoints(id),
+    presence TEXT NOT NULL DEFAULT 'ready'
+        CHECK(presence IN ('ready', 'working', 'away', 'closed')),
+    addressed_only INTEGER NOT NULL DEFAULT 0, guided INTEGER NOT NULL DEFAULT 1, scope TEXT,
+    CHECK((trust IN ('verified', 'member')) = (attested_by <> '')),
+    CHECK(trust <> 'member' OR attested_by = 'owner'),
+    CHECK(trust <> 'verified' OR attested_by <> 'owner')
+);
+CREATE INDEX IF NOT EXISTS endpoint_host_refs ON endpoints(host_ref) WHERE host_ref IS NOT NULL;
+CREATE TABLE IF NOT EXISTS attestations (
+    serial INTEGER PRIMARY KEY, endpoint TEXT NOT NULL REFERENCES endpoints(id),
+    attester TEXT NOT NULL, evidence TEXT NOT NULL, recorded TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS join_requests (
+    id TEXT PRIMARY KEY, endpoint TEXT NOT NULL REFERENCES endpoints(id),
+    code TEXT, created TEXT NOT NULL, expires TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending'
+        CHECK(state IN ('pending', 'accepted', 'expired', 'superseded')),
+    settled TEXT, CHECK((state = 'pending') = (code IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_joins ON join_requests(endpoint) WHERE state = 'pending';
+CREATE TABLE IF NOT EXISTS standing_trust (
+    label TEXT PRIMARY KEY, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS credential_grants (
     endpoint TEXT PRIMARY KEY REFERENCES endpoints(id),

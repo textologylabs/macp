@@ -55,8 +55,8 @@ def _old_store(home, version):
             db.executescript(HOLD_SCHEMA)
         db.executescript(
             """
-            INSERT INTO endpoints VALUES ('human', 'human', 0, 1, NULL),
-                                         ('agent', 'agent', 1, 1, NULL);
+            INSERT INTO endpoints(id, label, trust, attested_by, addressed_only)
+                VALUES ('human', 'human', 'owner', '', 0), ('agent', 'agent', 'member', 'owner', 1);
             INSERT INTO conversations(id, kind, name, coordinator)
                 VALUES ('room', 'room', 'Review', 'human');
             INSERT INTO membership VALUES ('room', 'human', 1, 1, 1, 1),

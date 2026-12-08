@@ -223,7 +223,7 @@ def _apply(
     if via != expected:
         raise OperationError("wrong_operation")
     session = store.row(
-        """SELECT s.*, e.scope FROM sessions AS s JOIN endpoints AS e ON e.id = s.endpoint
+        """SELECT s.*, e.trust, e.scope FROM sessions AS s JOIN endpoints AS e ON e.id = s.endpoint
            WHERE s.id = ?""",
         session_id,
     )
@@ -267,7 +267,7 @@ def _apply(
     ):
         raise OperationError("wrong_operation")
 
-    principal = Principal(session["endpoint"], "agent", session["scope"])
+    principal = Principal(session["endpoint"], session["trust"], session["scope"])
     item, request, topic = _request(store, delivery_id, principal)
     if receipt is not None:
         if receipt["input_digest"] != digest:
