@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import socket
 import sqlite3
@@ -15,7 +16,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from macpd.agentops import OperationError, private
+from macpd.agentops import OperationError, mcp, private
 from macpd.agentops.credentials import PATH, SOCKET_ENV, TOKEN_ENV
 from macpd.agentops.mcp import _UnixConnection
 from macpd.api import bootstrap_workspace, start_service
@@ -419,3 +420,240 @@ def test_zip_only_service_runs_the_mcp_child_from_its_exact_archive(prefix):
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     assert result.stdout == "archive\n"
+
+
+# The child above runs with only its two credentials in the environment, so coverage
+# cannot follow it. The tests below drive the same server in-process.
+
+_UNREACHABLE = "/nonexistent/macp-agent-ops.sock"
+_INITIALIZE = _rpc(0, "initialize", {"protocolVersion": "2025-06-18"})
+_INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+
+def _serve(*messages, path=_UNREACHABLE, token="synthetic-agent-token"):
+    lines = (
+        message if isinstance(message, bytes) else json.dumps(message).encode("utf-8")
+        for message in messages
+    )
+    writer = io.BytesIO()
+    mcp._run(io.BytesIO(b"".join(line + b"\n" for line in lines)), writer, mcp._Server(path, token))
+    return [json.loads(line) for line in writer.getvalue().splitlines()]
+
+
+def test_tools_wait_for_the_full_initialize_handshake():
+    early_ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    replies = _serve(
+        _rpc(1, "ping"),
+        _rpc(2, "tools/list"),
+        early_ready,
+        _rpc(3, "tools/list"),
+        _rpc(4, "initialize", {"protocolVersion": "1999-01-01"}),
+        _rpc(5, "tools/list"),
+        _rpc(6, "initialize", {"protocolVersion": "2025-06-18"}),
+        _INITIALIZED,
+        _rpc(7, "tools/list"),
+        _rpc(8, "resources/list"),
+    )
+    assert [reply["id"] for reply in replies] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert replies[0]["result"] == {}
+    # A notification before initialize does not make the server ready.
+    assert [replies[i]["error"]["code"] for i in (1, 2, 4)] == [-32000, -32000, -32000]
+    # An unknown protocol version falls back to the newest supported one.
+    assert replies[3]["result"] == {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "macp", "version": "1"},
+    }
+    assert replies[5]["error"] == {"code": -32602, "message": "Invalid params"}
+    assert [tool["name"] for tool in replies[6]["result"]["tools"]] == ["start_guide"]
+    assert replies[7]["error"] == {"code": -32601, "message": "Method not found"}
+
+
+def test_initialize_without_a_protocol_version_leaves_the_server_uninitialized():
+    replies = _serve(_rpc(1, "initialize", {"protocolVersion": 20250618}), _INITIALIZE)
+    assert replies[0]["error"]["code"] == -32602
+    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        [_rpc(1, "ping")],
+        {"jsonrpc": "1.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 1},
+        {"jsonrpc": "2.0", "id": 1, "method": 7},
+        {"jsonrpc": "2.0", "id": True, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 1.5, "method": "ping"},
+        {"jsonrpc": "2.0", "id": None, "method": "ping"},
+        {"jsonrpc": "2.0", "id": "x" * 257, "method": "ping"},
+        {"jsonrpc": "2.0", "id": "\ud800", "method": "ping"},
+    ],
+)
+def test_invalid_envelopes_are_rejected_without_echoing_the_id(message):
+    assert _serve(message) == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+    ]
+
+
+def test_longest_string_id_and_non_object_params():
+    longest = "x" * 256
+    replies = _serve(
+        _rpc(longest, "ping"), {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": []}
+    )
+    assert replies[0] == {"jsonrpc": "2.0", "id": longest, "result": {}}
+    assert replies[1]["error"] == {"code": -32602, "message": "Invalid params"}
+
+
+def test_parse_errors_answer_once_per_line_and_keep_serving():
+    replies = _serve(
+        b'{"jsonrpc": "2.0", "id": 1, "id": 2, "method": "ping"}',
+        b'{"jsonrpc": "2.0", "id": NaN, "method": "ping"}',
+        b'{"jsonrpc": "2.0", "id": Infinity, "method": "ping"}',
+        b"\xff\xfe",
+        b"[" * 100_000,
+        _rpc(9, "ping"),
+    )
+    assert [reply.get("error", {}).get("code") for reply in replies] == [-32700] * 5 + [None]
+    assert replies[-1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
+
+
+def test_an_oversized_line_ends_the_session():
+    replies = _serve(b'"' + b"x" * (mcp._MAX_LINE + 1) + b'"', _rpc(1, "ping"))
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    ]
+
+
+@pytest.mark.parametrize("arguments", [None, [], "plan"])
+def test_tool_arguments_must_be_an_object(arguments):
+    call = _rpc(1, "tools/call", {"name": "start_guide", "arguments": arguments})
+    if arguments is None:
+        del call["params"]["arguments"]
+    [*_, reply] = _serve(_INITIALIZE, _INITIALIZED, call)
+    assert reply["error"] == {"code": -32602, "message": "Invalid params"}
+
+
+def test_unreachable_service_and_oversized_guide_fail_closed():
+    oversized = {**_GUIDE, "plan": {"text": "x" * mcp._MAX_BODY}}
+    replies = _serve(_INITIALIZE, _INITIALIZED, _tool(1), _tool(2, args=oversized))
+    _error(replies[1]["result"], "service_unavailable")
+    # The size check happens before any connection, so the unreachable socket is not reported.
+    _error(replies[2]["result"], "invalid_payload")
+
+
+def _call(descriptor, args=_GUIDE):
+    env = descriptor["env"]
+    [*_, reply] = _serve(
+        _INITIALIZE, _INITIALIZED, _tool(1, args=args), path=env[SOCKET_ENV], token=env[TOKEN_ENV]
+    )
+    return reply["result"]
+
+
+def test_in_process_calls_reach_the_real_socket_and_map_service_errors(binding, monkeypatch):
+    _, service, turns, calls = binding
+    descriptor = service.agent_ops_server("managed-a")
+    assert _call(descriptor) == mcp._tool_result("Guide staged. Give a readable reply.")
+    _error(_call(descriptor, {**_GUIDE, "plan": {"raise": True}}), "invalid_plan")
+    turns.clear()
+    _error(_call(descriptor), "request_closed")
+
+    def unavailable(*args):
+        raise sqlite3.OperationalError("synthetic storage failure")
+
+    # A service error outside the operation vocabulary is not passed to the agent.
+    monkeypatch.setattr(private, "active_delivery", unavailable)
+    _error(_call(descriptor), "service_unavailable")
+    service.revoke_agent_ops("managed-a")
+    _error(_call(descriptor), "unauthorized")
+    assert calls == [("managed-a", "delivery-a", "start_guide", _GUIDE, "mcp")]
+
+
+@pytest.fixture
+def scripted_socket():
+    """A Unix socket that answers each connection with one scripted HTTP response."""
+    with tempfile.TemporaryDirectory(
+        prefix=".mcp-", dir=Path(__file__).resolve().parents[1]
+    ) as path:
+        address = str(Path(path) / "agent-ops.sock")
+        responses = []
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(address)
+            listener.listen()
+
+            def answer():
+                while responses:
+                    connection, _ = listener.accept()
+                    # Read the whole request first: closing a Unix socket with unread
+                    # data can reset the peer before it reads the answer.
+                    with connection, connection.makefile("rb") as request:
+                        headers = dict(
+                            line.decode("ascii").rstrip("\r\n").split(": ", 1)
+                            for line in iter(request.readline, b"\r\n")
+                            if b": " in line
+                        )
+                        request.read(int(headers["Content-Length"]))
+                        connection.sendall(responses.pop(0))
+
+            def start(*raw):
+                responses.extend(raw)
+                worker = threading.Thread(target=answer, daemon=True)
+                worker.start()
+                return worker
+
+            yield address, start
+
+
+def _response(status, body):
+    return (
+        f"HTTP/1.1 {status} Scripted\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    ).encode("ascii") + body
+
+
+def test_malformed_or_oversized_service_answers_are_service_unavailable(scripted_socket):
+    address, start = scripted_socket
+    worker = start(
+        _response(200, b"x" * (mcp._MAX_BODY + 1)),
+        _response(400, b"not json"),
+        _response(400, b'["invalid_plan"]'),
+        _response(400, b'{"error": {"code": "storage_unavailable"}}'),
+        _response(400, b'{"error": {"code": "not_member"}}'),
+    )
+    calls = [_tool(index) for index in range(1, 6)]
+    replies = _serve(_INITIALIZE, _INITIALIZED, *calls, path=address)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    for reply in replies[1:5]:
+        _error(reply["result"], "service_unavailable")
+    _error(replies[5]["result"], "not_member")
+
+
+class _Stream:
+    def __init__(self, buffer):
+        self.buffer = buffer
+
+
+class _ClosedPipe(io.BytesIO):
+    def write(self, data):
+        raise BrokenPipeError
+
+
+@pytest.mark.parametrize("missing", [SOCKET_ENV, TOKEN_ENV])
+def test_main_requires_both_credentials(monkeypatch, missing):
+    monkeypatch.setenv(SOCKET_ENV, _UNREACHABLE)
+    monkeypatch.setenv(TOKEN_ENV, "synthetic-agent-token")
+    monkeypatch.delenv(missing)
+    assert mcp.main() == 1
+
+
+@pytest.mark.parametrize(("stdout", "status"), [(io.BytesIO(), 0), (_ClosedPipe(), 1)])
+def test_main_serves_stdio_and_exits_nonzero_when_the_host_hangs_up(monkeypatch, stdout, status):
+    monkeypatch.setenv(SOCKET_ENV, _UNREACHABLE)
+    monkeypatch.setenv(TOKEN_ENV, "synthetic-agent-token")
+    monkeypatch.setattr(sys, "stdin", _Stream(io.BytesIO(json.dumps(_INITIALIZE).encode() + b"\n")))
+    monkeypatch.setattr(sys, "stdout", _Stream(stdout))
+    assert mcp.main() == status
+    if status == 0:
+        assert json.loads(stdout.getvalue())["result"]["serverInfo"] == {
+            "name": "macp",
+            "version": "1",
+        }

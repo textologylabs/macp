@@ -272,3 +272,51 @@ def test_listing_environment_drops_the_chat_own_kiro_variables(monkeypatch):
     assert environment["KIRO_HOME"] == "/home/someone/.kiro"
     assert "KIRO_SESSION_ID" not in environment
     assert "KIRO_REMOTE_SESSIONS_ENDPOINT" not in environment
+
+
+_LISTED = "3d39cee5-b34f-43a6-8d34-d73dc6eb2298"
+_RECORD = {"sessionId": f"sess_{_LISTED}", "source": "v3", "executionTarget": "local"}
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        b"",
+        b"not json",
+        b"[" * 100_000,
+        json.dumps({"cwd": "/synthetic", "complete": True, "sessions": [_RECORD]}).encode(),
+        json.dumps([]).encode(),
+        json.dumps([{"cwd": "/synthetic", "complete": True, "sessions": [_RECORD]}] * 2).encode(),
+        json.dumps(["/synthetic"]).encode(),
+        json.dumps([{"cwd": "/synthetic", "complete": True, "sessions": {}}]).encode(),
+        json.dumps(
+            [{"cwd": "/synthetic", "complete": True, "sessions": [_RECORD, _RECORD]}]
+        ).encode(),
+    ],
+)
+def test_malformed_or_ambiguous_listing_matches_nothing(listing):
+    assert not kiro_session._listed_session(listing, "/synthetic", _LISTED)
+
+
+def test_listing_matches_only_one_well_formed_scope():
+    listing = [{"cwd": "/synthetic", "complete": True, "sessions": ["noise", _RECORD]}]
+    assert kiro_session._listed_session(json.dumps(listing).encode(), "/synthetic", _LISTED)
+
+
+def test_session_start_and_host_session_are_mutually_exclusive():
+    hook = io.BytesIO(json.dumps({"hook_event_name": "SessionStart"}).encode())
+    with pytest.raises(kiro_session.SessionError, match="mutually exclusive"):
+        kiro_session.calling_binding(session_start=hook, host_session=_LISTED)
+    assert hook.tell() == 0
+
+
+def test_explicit_id_needs_a_readable_workspace(monkeypatch):
+    def missing():
+        raise FileNotFoundError
+
+    monkeypatch.setattr(
+        kiro_session, "_cli_ancestor", lambda *, public_only=False: Path("/synthetic/kiro-cli")
+    )
+    monkeypatch.setattr(kiro_session.os, "getcwd", missing)
+    with pytest.raises(kiro_session.SessionError, match="workspace is unavailable"):
+        kiro_session.calling_binding(host_session=_LISTED)
