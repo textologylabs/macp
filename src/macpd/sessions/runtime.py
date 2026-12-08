@@ -1,0 +1,209 @@
+"""Own the event loop and process lifecycle for an opt-in managed service."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+import threading
+from collections.abc import Awaitable, Callable
+from concurrent.futures import CancelledError, Future
+from dataclasses import dataclass
+from math import isfinite
+from pathlib import Path
+from typing import TypeVar
+
+from macpd.ledger import Ledger
+from macpd.store.kernel import Store
+from macpd.store.wire import WireError
+
+from .adapter import Host, SessionAdapter, StdioServer
+from .host import ManagedHost
+from .limits import QUIT_GRACE
+from .manager import SessionManager
+
+T = TypeVar("T")
+_LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    """Configure the explicitly supplied driver for this managed service."""
+
+    scratch_root: Path
+    driver: Callable[[Host], SessionAdapter]
+    tick_seconds: float = 0.05
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.tick_seconds) or self.tick_seconds <= 0:
+            raise ValueError("Managed session ticks must have a positive interval.")
+
+
+class SessionRuntime:
+    def __init__(
+        self,
+        config: SessionConfig,
+        store: Store,
+        agent_ops_server: Callable[[str], StdioServer],
+        revoke_agent_ops: Callable[[str], None],
+    ) -> None:
+        self._config = config
+        self._store = store
+        self._agent_ops_server = agent_ops_server
+        self._revoke_agent_ops = revoke_agent_ops
+        self._started: Future[None] = Future()
+        self._finished: Future[None] = Future()
+        self._gate = threading.Lock()
+        self._accepting = False
+        self._startup_interrupted = threading.Event()
+        self._calls: set[asyncio.Task[object]] = set()
+        self._thread = threading.Thread(target=self._run, name="macpd-sessions")
+        self._thread.start()
+        try:
+            self._started.result()
+        except BaseException:
+            self._startup_interrupted.set()
+            if self._thread.is_alive() and hasattr(self, "_loop"):
+                try:
+                    self._loop.call_soon_threadsafe(self._interrupt_startup)
+                except RuntimeError:
+                    pass
+            self._thread.join()
+            raise
+        self._accepting = True
+
+    def _interrupt_startup(self) -> None:
+        if self._started.done():
+            self._stopping.set()
+        else:
+            self._startup_task.cancel()
+
+    def call(self, operation: Callable[[SessionManager], Awaitable[T]]) -> T:
+        """Bridge a synchronous connection thread to the manager's event loop."""
+        with self._gate:
+            if not self._accepting:
+                raise self._maintenance()
+            future = asyncio.run_coroutine_threadsafe(self._invoke(operation), self._loop)
+        try:
+            return future.result()
+        except CancelledError as error:
+            raise self._maintenance() from error
+
+    async def _invoke(self, operation: Callable[[SessionManager], Awaitable[T]]) -> T:
+        task = asyncio.current_task()
+        assert task is not None
+        self._calls.add(task)
+        try:
+            with self._store.condition:
+                if self._store.closed:
+                    raise self._maintenance()
+            return await operation(self._manager)
+        finally:
+            self._calls.discard(task)
+
+    @staticmethod
+    def _maintenance() -> WireError:
+        return WireError(503, "maintenance", "The service is stopping.")
+
+    def fence(self) -> None:
+        with self._gate:
+            self._accepting = False
+
+    def close(self) -> None:
+        self.fence()
+        if self._thread.is_alive():
+            try:
+                self._loop.call_soon_threadsafe(self._stopping.set)
+            except RuntimeError:
+                # The loop can finish between the liveness check and the call.
+                pass
+        self._thread.join()
+        self._finished.result()
+
+    def _run(self) -> None:
+        try:
+            asyncio.run(self._serve())
+        except BaseException as error:
+            if not self._started.done():
+                self._started.set_exception(error)
+            self._finished.set_exception(error)
+        else:
+            self._finished.set_result(None)
+
+    async def _serve(self) -> None:
+        self._stopping = asyncio.Event()
+        startup_task = asyncio.current_task()
+        assert startup_task is not None
+        self._startup_task = startup_task
+        self._loop = asyncio.get_running_loop()
+        if self._startup_interrupted.is_set():
+            raise asyncio.CancelledError
+        self._loop.set_exception_handler(
+            lambda _loop, _context: _LOG.warning("A managed session task failed.")
+        )
+        host = ManagedHost(
+            self._config.scratch_root, self._agent_ops_server, self._revoke_agent_ops
+        )
+        try:
+            self._manager = SessionManager(
+                Ledger(self._store), lambda _spec: self._config.driver(host), reap=host.reap_session
+            )
+            await self._manager.recover()
+            progress = asyncio.create_task(self._progress())
+            self._started.set_result(None)
+            await self._stopping.wait()
+            await self._shutdown(progress)
+        finally:
+            await host.close()
+
+    async def _progress(self) -> None:
+        while True:
+            await asyncio.sleep(self._config.tick_seconds)
+            try:
+                await self._manager.pulse()
+            except Exception:
+                # Resume from durable intake and handoff records after a failed tick.
+                _LOG.warning("A managed session tick failed and will be retried.")
+
+    async def _shutdown(self, progress: asyncio.Task[None]) -> None:
+        # Let cancelled requests clean up while app-quit is recorded. An adapter
+        # closing a partial open must not delay the active turns' grace or reaps.
+        tasks: set[asyncio.Task[object]] = {progress, *self._calls}
+        for task in tasks:
+            task.cancel()
+
+        grace = QUIT_GRACE.total_seconds()
+        grace_end = self._loop.time() + grace
+        shutdown = asyncio.create_task(self._manager.shutdown())
+        tasks.add(shutdown)
+        try:
+            while self._manager._open_turns():
+                # A quiet adapter's close can be suspended while another turn
+                # needs its grace enforced. The manager reserves each reap once.
+                await asyncio.sleep(min(self._config.tick_seconds, 0.05))
+                tasks.add(asyncio.create_task(self._manager.pulse()))
+                finished = {task for task in tasks if task.done()}
+                tasks.difference_update(finished)
+                for task in finished:
+                    error = None if task.cancelled() else task.exception()
+                    if error is not None:
+                        _LOG.warning("A managed session shutdown task failed.")
+                    if task is shutdown and isinstance(error, sqlite3.Error):
+                        shutdown = asyncio.create_task(self._manager.shutdown())
+                        tasks.add(shutdown)
+                if self._loop.time() >= grace_end + grace and self._manager._open_turns():
+                    raise TimeoutError("Managed turns did not settle during shutdown.")
+            tasks.update(self._manager._tasks)
+            if tasks:
+                finished, _ = await asyncio.wait(
+                    tasks, timeout=max(0, grace_end - self._loop.time()),
+                )
+                for task in finished:
+                    if not task.cancelled() and task.exception() is not None:
+                        _LOG.warning("A managed session shutdown task failed.")
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.wait(tasks, timeout=grace)

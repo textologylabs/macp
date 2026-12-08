@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "initial": "pending",
+  "states": {
+    "pending": {"next": ["held", "queued", "failed", "expired", "cancelled"]},
+    "held": {"next": ["pending", "failed", "expired", "cancelled"]},
+    "queued": {"next": ["delivered", "failed", "expired", "cancelled"]},
+    "delivered": {"next": ["read", "declined", "resolved", "failed", "expired", "cancelled"]},
+    "read": {"next": ["answered", "declined", "resolved", "failed", "expired", "cancelled"]},
+    "answered": {"next": [], "terminalFact": "answered"},
+    "declined": {"next": [], "terminalFact": "declined"},
+    "resolved": {"next": [], "terminalFact": "resolved"},
+    "failed": {"next": [], "terminalFact": "failed"},
+    "expired": {"next": [], "terminalFact": "expired"},
+    "cancelled": {"next": [], "terminalFact": "cancelled"}
+  },
+  "guards": {
+    "held": {"managed": ["outstanding", "slot", "blocked", "agent-budget"], "attached": ["outstanding", "blocked", "agent-budget"]},
+    "answered": {"kinds": ["request"], "requiresCommittedReply": true},
+    "declined": {"adapters": ["attached"]},
+    "resolved": {"kinds": ["pair", "approval", "decision"], "requiresCommittedDisposition": true},
+    "expiredAfterAcceptance": {"adapters": ["attached"], "requiresReleasedSlot": true}
+  },
+  "slot": {
+    "acquireOnEntry": "queued",
+    "perSessionLimit": 1,
+    "managedGlobalLimit": 3,
+    "owningStates": ["queued", "delivered", "read"],
+    "releaseOnTerminal": true,
+    "attachedStallReleasesWithoutTransition": true
+  },
+  "factOrdinals": {"delivery": 0, "firstItem": 1, "nullable": false},
+  "completedWithoutReply": {
+    "state": "failed",
+    "reason": "no-reply",
+    "retainRequestForManualRetry": true,
+    "preserveSideEffectEvidence": true
+  },
+  "interruption": {"state": "cancelled", "reason": "interrupted"},
+  "appQuit": {
+    "queuedAfterHandoff": true,
+    "preserveBeforeHandoff": ["pending", "held", "queued"],
+    "managedAfterHandoff": {"state": "failed", "reason": "app-quit"}
+  }
+}

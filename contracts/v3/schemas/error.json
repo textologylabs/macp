@@ -14,6 +14,7 @@
             "not_found",
             "stale_version",
             "idempotency_conflict",
+            "ledger_conflict",
             "incompatible_version",
             "unsupported_capability",
             "invalid_cursor",
@@ -99,6 +100,10 @@
             }
           },
           "then": {
+            "properties": {
+              "supported": {},
+              "repair": {}
+            },
             "required": [
               "supported",
               "repair"
@@ -114,6 +119,9 @@
             }
           },
           "then": {
+            "properties": {
+              "currentVersion": {}
+            },
             "required": [
               "currentVersion"
             ]
@@ -128,6 +136,9 @@
             }
           },
           "then": {
+            "properties": {
+              "retryAfterSeconds": {}
+            },
             "required": [
               "retryAfterSeconds"
             ]

@@ -1,0 +1,661 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent turn event",
+  "type": "object",
+  "properties": {
+    "deliveryId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Sequence assigned within this delivery."
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "kind": {
+      "enum": [
+        "accepted",
+        "text",
+        "activity",
+        "permission",
+        "usage",
+        "ended"
+      ]
+    },
+    "text": {
+      "type": "object"
+    },
+    "activity": {
+      "type": "object"
+    },
+    "permission": {
+      "type": "object"
+    },
+    "usage": {
+      "type": "object"
+    },
+    "ended": {
+      "type": "object"
+    },
+    "accepted": {
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "enum": [
+            "delivered",
+            "read"
+          ],
+          "default": "delivered"
+        }
+      },
+      "description": "Correlated acceptance attests delivery by default. Explicit read evidence is reserved for attached adapters."
+    }
+  },
+  "required": [
+    "deliveryId",
+    "seq",
+    "at",
+    "kind"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "text"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "activity"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "activity": {
+            "$ref": "#/$defs/activity"
+          }
+        },
+        "required": [
+          "activity"
+        ]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "permission"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "permission": {
+            "$ref": "#/$defs/permission"
+          }
+        },
+        "required": [
+          "permission"
+        ]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "usage"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "usage": {
+            "$ref": "#/$defs/usage"
+          }
+        },
+        "required": [
+          "usage"
+        ]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "ended"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "ended": {
+            "$ref": "#/$defs/ended"
+          }
+        },
+        "required": [
+          "ended"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "object",
+      "properties": {
+        "block": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "block"
+      ]
+    },
+    "activity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "started",
+            "completed",
+            "failed",
+            "denied"
+          ]
+        },
+        "origin": {
+          "enum": [
+            "external",
+            "service"
+          ]
+        },
+        "verifiedEffect": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "status",
+        "origin"
+      ],
+      "description": "The manager merges native patches by call ID before publishing tool activity. Verified effects are independent of tool status."
+    },
+    "permission": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "toolCallId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "command",
+                "edit",
+                "other"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Classify multi-target and ambiguous edits as other. They are ineligible for remembered rules and automatic approval."
+        },
+        "detail": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "cwd": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "allowed",
+            "denied",
+            "expired",
+            "cancelled"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "suggestedRule": {
+          "$ref": "#/$defs/rule"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "deliveryId",
+        "conversationId",
+        "tool",
+        "summary",
+        "action",
+        "detail",
+        "state",
+        "createdAt",
+        "expiresAt"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "other"
+                  }
+                }
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "suggestedRule": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "command"
+                  }
+                }
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "suggestedRule": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "command"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "edit"
+                  }
+                }
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "suggestedRule": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "edit"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "figures": {
+          "type": "object",
+          "properties": {
+            "inputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Null means the tool supplied no figure."
+            },
+            "outputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Null means the tool supplied no figure."
+            },
+            "cacheReadTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Null means the tool supplied no figure."
+            },
+            "cacheWriteTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Null means the tool supplied no figure."
+            },
+            "contextTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Null means the tool supplied no figure."
+            },
+            "costUsd": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Null means the tool supplied no figure."
+            }
+          },
+          "required": [
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+            "contextTokens",
+            "costUsd"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "turn",
+            "snapshot",
+            "cumulative"
+          ]
+        }
+      },
+      "required": [
+        "figures",
+        "source",
+        "scope"
+      ],
+      "description": "Raw usage attributed to this turn with native counter provenance. A stopped turn supplies no figures."
+    },
+    "ended": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "interrupted"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "stopReason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "outcome"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "not-installed",
+        "update-needed",
+        "sign-in-needed",
+        "folder-missing",
+        "folder-untrusted",
+        "native-missing",
+        "busy",
+        "launch-failed",
+        "stream-invalid",
+        "login-mismatch",
+        "model-unavailable",
+        "context-limit",
+        "budget",
+        "timeout",
+        "interrupted",
+        "not-listening",
+        "restart-watch",
+        "later-version",
+        "unsupported",
+        "app-quit",
+        "service-restart",
+        "no-reply"
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "command",
+            "edit"
+          ]
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "folder": false,
+              "command": {},
+              "cwd": {}
+            },
+            "required": [
+              "command",
+              "cwd"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "edit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "command": false,
+              "cwd": false
+            },
+            "required": [
+              "folder"
+            ]
+          }
+        }
+      ],
+      "description": "A session-scoped suggestion. Command rules match the exact command and working directory. Edit rules apply to recognised edit actions on resolved paths under the session folder. They exclude .git, .claude, .mcp.json and shell startup files. The service resolves paths and rejects uncertain or protected targets before applying a rule."
+    }
+  }
+}

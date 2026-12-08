@@ -198,7 +198,7 @@
             "steps": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/step"
+                "$ref": "#/$defs/rootStep"
               },
               "minItems": 1,
               "maxItems": 32,
@@ -252,7 +252,7 @@
             "steps": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/step"
+                "$ref": "#/$defs/rootStep"
               },
               "minItems": 1,
               "maxItems": 32,
@@ -286,29 +286,29 @@
               "steps": {
                 "type": "array",
                 "items": {
-                  "type": "object",
-                  "properties": {
-                    "stepId": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 128,
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
-                    },
-                    "text": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 32768
-                    },
-                    "anchor": {
-                      "$ref": "#/$defs/anchor"
-                    }
-                  },
-                  "required": [
-                    "stepId",
-                    "text",
-                    "anchor"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/$defs/anchoredRootStep"
+                }
+              }
+            },
+            "if": {
+              "type": "object",
+              "properties": {
+                "steps": {
+                  "type": "array",
+                  "items": {},
+                  "maxItems": 1
+                }
+              }
+            },
+            "then": {
+              "description": "A drill with children requires at least two root steps.",
+              "type": "object",
+              "properties": {
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/step"
+                  }
                 }
               }
             }
@@ -339,6 +339,137 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "rootStep": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/childStep"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "stepId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "childStep": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "description": "Contains a non-whitespace character and no NUL.",
+          "pattern": "^(?=[\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\\u0000])[^\\u0000]*(?![\\s\\S])"
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grandchildStep"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "stepId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "grandchildStep": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "description": "Contains a non-whitespace character and no NUL.",
+          "pattern": "^(?=[\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]*[^\\u0009-\\u000D\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\\u0000])[^\\u0000]*(?![\\s\\S])"
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        }
+      },
+      "required": [
+        "stepId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "anchoredRootStep": {
+      "type": "object",
+      "properties": {
+        "anchor": {},
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/anchoredChildStep"
+          }
+        }
+      },
+      "required": [
+        "anchor"
+      ]
+    },
+    "anchoredChildStep": {
+      "type": "object",
+      "properties": {
+        "anchor": {},
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/anchoredGrandchildStep"
+          }
+        }
+      },
+      "required": [
+        "anchor"
+      ]
+    },
+    "anchoredGrandchildStep": {
+      "type": "object",
+      "properties": {
+        "anchor": {}
+      },
+      "required": [
+        "anchor"
+      ]
     },
     "anchor": {
       "type": "object",

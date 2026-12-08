@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent session start",
+  "type": "object",
+  "properties": {
+    "connector": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64
+    },
+    "adapter": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "enum": [
+        "neutral",
+        "personal"
+      ]
+    },
+    "permissions": {
+      "enum": [
+        "ask",
+        "allow-edits"
+      ]
+    },
+    "brief": {
+      "type": "string"
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "dryRun": {
+      "type": "boolean"
+    },
+    "supported": false
+  },
+  "required": [
+    "connector",
+    "adapter",
+    "name",
+    "folder",
+    "profile",
+    "permissions",
+    "idempotencyKey"
+  ],
+  "description": "Start a managed agent session. The supported field is reserved for a legacy negotiation offer."
+}

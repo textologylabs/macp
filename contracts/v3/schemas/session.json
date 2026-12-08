@@ -1,0 +1,441 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 agent session",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-f]{32}(?![\\s\\S])"
+    },
+    "connector": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64
+    },
+    "adapter": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64
+    },
+    "kind": {
+      "enum": [
+        "managed",
+        "attached"
+      ]
+    },
+    "endpointId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "conversation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "nativeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1
+    },
+    "extraFolders": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "modelRequested": {
+      "type": "string",
+      "minLength": 1
+    },
+    "modelReported": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "enum": [
+        "neutral",
+        "personal",
+        "own"
+      ]
+    },
+    "permissions": {
+      "enum": [
+        "ask",
+        "allow-edits"
+      ]
+    },
+    "brief": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "pairing",
+        "ready",
+        "working",
+        "waiting-permission",
+        "away",
+        "closed",
+        "blocked",
+        "stopped",
+        "lost"
+      ]
+    },
+    "reason": {
+      "$ref": "#/$defs/reason"
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stateAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "lastActiveAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "toolVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ownerEndpointId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    },
+    "capabilities": {
+      "$ref": "#/$defs/capabilities"
+    },
+    "current": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "deliveryId",
+        "startedAt"
+      ]
+    },
+    "open": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "deliveryId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "held",
+              "queued",
+              "delivered",
+              "read",
+              "answered",
+              "declined",
+              "resolved",
+              "failed",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "heldReason": {
+            "enum": [
+              "slot",
+              "outstanding",
+              "agent-budget",
+              "blocked"
+            ]
+          },
+          "failure": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "required": [
+          "deliveryId",
+          "messageId",
+          "state"
+        ]
+      },
+      "maxItems": 10
+    },
+    "ruleCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "connector",
+    "adapter",
+    "kind",
+    "name",
+    "folder",
+    "profile",
+    "permissions",
+    "state",
+    "stateAt",
+    "createdAt",
+    "ownerEndpointId",
+    "capabilities"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "attached"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "const": "own"
+          },
+          "conversation": {}
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "enum": [
+              "neutral",
+              "personal"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "values": {
+          "$ref": "#/$defs/capabilityValues"
+        },
+        "assumed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "deliver.wake",
+              "turn.stop",
+              "turn.events",
+              "permissions.routed",
+              "profile.choice",
+              "model.choice",
+              "guide.plan",
+              "native.open",
+              "presence",
+              "evidence"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "enum": [
+                  "deliver.wake",
+                  "turn.stop",
+                  "turn.events",
+                  "permissions.routed",
+                  "profile.choice",
+                  "model.choice",
+                  "guide.plan",
+                  "native.open",
+                  "presence",
+                  "evidence"
+                ]
+              },
+              "reason": {
+                "$ref": "#/$defs/reason"
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "key",
+              "reason"
+            ]
+          }
+        }
+      },
+      "required": [
+        "v",
+        "values",
+        "assumed",
+        "failed"
+      ]
+    },
+    "capabilityValues": {
+      "type": "object",
+      "properties": {
+        "deliver.wake": {
+          "enum": [
+            "listening",
+            "idle",
+            "closed"
+          ]
+        },
+        "turn.stop": {
+          "type": "boolean"
+        },
+        "turn.events": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "text",
+              "activity"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "permissions.routed": {
+          "type": "boolean"
+        },
+        "profile.choice": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "neutral",
+              "personal"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "model.choice": {
+          "type": "boolean"
+        },
+        "guide.plan": {
+          "type": "boolean"
+        },
+        "native.open": {
+          "enum": [
+            "none",
+            "handoff",
+            "resident"
+          ]
+        },
+        "presence": {
+          "enum": [
+            "exact",
+            "inferred"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "delivered",
+              "read",
+              "usage"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "reason": {
+      "enum": [
+        "not-installed",
+        "update-needed",
+        "sign-in-needed",
+        "folder-missing",
+        "folder-untrusted",
+        "native-missing",
+        "busy",
+        "launch-failed",
+        "stream-invalid",
+        "login-mismatch",
+        "model-unavailable",
+        "context-limit",
+        "budget",
+        "timeout",
+        "interrupted",
+        "not-listening",
+        "restart-watch",
+        "later-version",
+        "unsupported",
+        "app-quit",
+        "service-restart",
+        "no-reply"
+      ]
+    }
+  }
+}

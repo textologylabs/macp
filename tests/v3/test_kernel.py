@@ -11,9 +11,11 @@ import stat
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
+from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator, FormatChecker
 
 from macpd.api import DropResponse, bootstrap_workspace, start_service
 from macpd.store.kernel import Store
@@ -223,21 +225,30 @@ def test_full_storage_rollback_and_duplicate_serialisation(workspace):
             raise sqlite3.OperationalError("database or disk is full")
 
     payload = post(workspace)
-    with start_service(workspace, fault=fault) as service:
-        human = client(service, workspace.human)
+    with start_service(workspace, fault=fault) as service, ExitStack() as connections:
+        human = connections.enter_context(closing(client(service, workspace.human)))
         human.negotiate()
         error(human.call("POST", "/v3/messages", payload), 503, "storage_unavailable")
         with sqlite3.connect(workspace.path / "messages.db") as db:
             for table in ("messages", "obligations", "inbox", "events"):
                 assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
 
-        def retry(_):
-            contender = client(service, workspace.human)
+        # Establish sessions in sequence to keep the socket accept queue out of
+        # the race. The workers then submit the same POST together.
+        contenders = []
+        for _ in range(8):
+            contender = connections.enter_context(closing(client(service, workspace.human)))
             contender.negotiate()
+            contenders.append(contender)
+
+        ready = threading.Barrier(len(contenders), timeout=5)
+
+        def retry(contender):
+            ready.wait()
             return contender.call("POST", "/v3/messages", payload)
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(retry, range(8)))
+        with ThreadPoolExecutor(max_workers=len(contenders)) as pool:
+            results = list(pool.map(retry, contenders))
         assert sorted(status for status, _ in results) == [200] * 7 + [201]
         assert all(receipt == results[0][1] for _, receipt in results)
         assert results[0][1]["topicPosition"] == 1
@@ -1034,3 +1045,63 @@ def test_native_endpoint_only_accesses_its_own_direct_and_disconnect_fences_it(w
             service.disconnect_direct_endpoint(endpoint, conversation)
             error(agent.call("GET", route), 401, "unauthorized")
             error(human.call("GET", route), 404, "not_found")
+
+
+def test_nested_guide_post_replay_and_page_projections_match_contract(workspace):
+    schemas = Path(__file__).resolve().parents[2] / "contracts" / "v3" / "schemas"
+
+    def validate(name, response):
+        schema = json.loads((schemas / f"{name}.json").read_text())
+        Draft202012Validator(schema, format_checker=FormatChecker()).validate(response)
+
+    with start_service(workspace) as service:
+        human = client(service, workspace.human)
+        guide = client(service, workspace.agents[0])
+        human.negotiate()
+        guide.negotiate()
+        uri = "/v3/messages"
+        status, request = human.call("POST", uri, post(workspace, key="nested-guide-request"))
+        assert status == 201
+        source = dict(kind="message", messageId=request["messageId"], revision=1)
+        anchor = dict(source=source, start=1, end=2, quote="🐈")
+        grandchild = dict(stepId="grandchild", text="Check the detail.", anchor=anchor)
+        child = dict(
+            stepId="child",
+            text="Review the supporting item.",
+            anchor=anchor,
+            children=[grandchild],
+        )
+        root = dict(stepId="root", text="Review the finding.", anchor=anchor, children=[child])
+        second_root = dict(stepId="second-root", text="Review the next finding.", anchor=anchor)
+        plan = dict(
+            kind="start",
+            answersMessageId=request["messageId"],
+            mode="drill",
+            guideEndpointId=workspace.agents[0].endpoint_id,
+            planId="nested-plan",
+            revision=1,
+            source=source,
+            steps=[root, second_root],
+        )
+        payload = post(workspace, key="nested-guide-start", replyTo=request["messageId"])
+        payload.update(intent="send", mentions=[], body={"text": "A nested drill", "guided": plan})
+        validate("message-post", payload)
+        status, accepted = guide.call("POST", uri, payload)
+        assert status == 201
+        validate("message-accepted", accepted)
+        assert guide.call("POST", uri, payload) == (200, accepted)
+
+        status, message = human.call("GET", f"{uri}/{accepted['messageId']}")
+        assert status == 200
+        validate("message", message)
+        assert message["body"]["guided"] == plan
+
+        status, history_page = human.call("GET", history(workspace))
+        assert status == 200
+        validate("history-page", history_page)
+        assert history_page["messages"][-1:] == [message]
+
+        status, inbox_page = human.call("GET", inbox(workspace.human))
+        assert status == 200
+        validate("inbox-page", inbox_page)
+        assert [entry["message"] for entry in inbox_page["entries"]] == [message]

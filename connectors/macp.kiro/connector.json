@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "id": "macp.kiro",
+  "name": "Kiro",
+  "publisher": "MACP project",
+  "icon": "glyph:terminal",
+  "description": "Kiro’s command-line coding agent.",
+  "adapterApi": {
+    "major": 1,
+    "minMinor": 0
+  },
+  "requires": {
+    "binary": "kiro-cli"
+  },
+  "setup": [
+    {
+      "kind": "install",
+      "url": "https://kiro.dev/docs/cli/"
+    }
+  ],
+  "notice": "Turns run in Kiro on this computer under the account signed in to it.",
+  "adapters": [
+    {
+      "id": "start",
+      "kind": "managed",
+      "driver": "kiro-acp",
+      "label": "Start a new session",
+      "declares": {}
+    }
+  ]
+}

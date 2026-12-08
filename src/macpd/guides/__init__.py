@@ -14,6 +14,14 @@ from macpd.store.wire import IDENTIFIER, MAX_BODY, MAX_INTEGER
 
 NATIVE_GUIDE_MARKER = "AGENT CROWD GUIDE 1"
 _MAX_TEXT = 32768
+_MAX_DEPTH = 3
+_MAX_SIBLINGS = 32
+_MAX_STEPS = 256
+# The client uses JavaScript String.trim() for child text.
+_CLIENT_WHITESPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
 _LINK = re.compile(r"""https?://[^\s<>"'`]+""", re.IGNORECASE)
 Object = dict[str, Any]
 
@@ -66,12 +74,15 @@ def guide_prompt(
         '"kind" ("start" or "offer"), "mode" ("walkthrough" or "drill"), "planId" (your stable '
         'ASCII identifier), "revision" (a positive integer), "fallback" (readable plain text), '
         '"source" ({"url":"exact URL from the user message"} or {"request":true} for pasted text), '
-        'and "steps" (the full ordered list, up to 32 entries). '
+        'and "steps" (the full ordered list of top-level steps). '
         "For a walkthrough request with a URL, use that URL.\n"
         'Walkthrough step example: {"stepId":"verify","text":"Open Settings and check the '
         'displayed version."}\n'
-        "A drill requires at least two findings. Every drill step is a JSON object with three "
-        'required properties: "stepId", "quote" and "text". The "quote" property must contain a '
+        'A step may include a nonempty "children" list of steps in the same format, up to '
+        "three levels including the top level, 32 siblings per list and 256 steps total. "
+        "Use a unique step ID for every step across the plan.\n"
+        "A drill requires at least two top-level findings. Every drill step is a JSON object "
+        'with three required properties: "stepId", "quote" and "text". The "quote" must contain a '
         "unique, verbatim substring of the actual pasted text or fetched source, with original "
         "whitespace. Separately, put the full finding, consequence and proposed correction "
         'in "text". A quote written inside "text" does not satisfy the required "quote" property. '
@@ -144,45 +155,100 @@ def _external_source(
     return {"kind": "external", "sourceId": source_id, "revision": digest, "locator": locator}
 
 
+def _step_nodes(steps: Any, *, minimum: int = 1) -> tuple[Object, ...]:
+    """Validate the tree shape shared by native input and wire steps."""
+    nodes: list[Object] = []
+    ids: set[str] = set()
+
+    def visit(siblings: Any, depth: int, min_siblings: int = 1) -> None:
+        if not isinstance(siblings, list) or not min_siblings <= len(siblings) <= _MAX_SIBLINGS:
+            raise ValueError("Invalid guide step count")
+        for step in siblings:
+            if not isinstance(step, dict):
+                raise ValueError("Invalid guide step")
+            step_id = _identifier(step.get("stepId"))
+            if step_id in ids:
+                raise ValueError("Duplicate guide step")
+            if len(nodes) == _MAX_STEPS:
+                raise ValueError("Too many guide steps")
+            if depth > 1:
+                text = step.get("text")
+                if (
+                    not isinstance(text, str)
+                    or len(text) > _MAX_TEXT
+                    or not text.strip(_CLIENT_WHITESPACE)
+                    or "\x00" in text
+                ):
+                    raise ValueError("Invalid guide child text")
+            ids.add(step_id)
+            nodes.append(step)
+            if "children" in step:
+                if depth == _MAX_DEPTH:
+                    raise ValueError("Guide step nesting is too deep")
+                visit(step["children"], depth + 1)
+
+    visit(steps, 1, minimum)
+    return tuple(nodes)
+
+
+def guide_steps(steps: Any, *, mode: str) -> tuple[Object, ...]:
+    """Return a bounded, structurally validated wire plan in preorder."""
+    nodes = _step_nodes(steps)
+    # Earlier wire clients may have stored a one-step drill.
+    if mode == "drill" and len(steps) == 1 and len(nodes) > 1:
+        raise ValueError("A nested drill requires two top-level steps")
+    for step in nodes:
+        text = step.get("text")
+        if (
+            not step.keys() <= {"stepId", "text", "anchor", "children"}
+            or not isinstance(text, str)
+            or not 1 <= len(text) <= _MAX_TEXT
+            or (
+                ("anchor" in step or mode == "drill") and not isinstance(step.get("anchor"), dict)
+            )
+        ):
+            raise ValueError("Invalid guide wire step")
+    return nodes
+
+
 def _step(
-    value: Any,
+    value: Object,
     mode: str,
     source: Object,
     request_text: str,
     sources: dict[str, NativeSource],
 ) -> Object:
-    if not isinstance(value, dict) or not value.keys() <= {"stepId", "text", "quote", "fragment"}:
+    if not value.keys() <= {"stepId", "text", "quote", "fragment"}:
         raise ValueError("Invalid guide step")
-    step: Object = {"stepId": _identifier(value.get("stepId")), "text": _text(value.get("text"))}
-    if "quote" not in value:
-        if mode == "drill" or "fragment" in value:
-            raise ValueError("Guide step requires a source excerpt")
-        return step
-    quote = _text(value["quote"])
-    if source["kind"] == "message":
-        start = request_text.find(quote)
-        if start < 0 or request_text.find(quote, start + 1) >= 0 or "fragment" in value:
-            raise ValueError("Guide excerpt must match a unique passage of the request")
-        anchor_source = source
-    else:
-        locator = source["locator"]
-        if "fragment" in value:
-            fragment = value["fragment"]
-            if not isinstance(fragment, str) or not re.fullmatch(
-                r"[A-Za-z0-9._:/%=-]{1,256}", fragment
-            ):
-                raise ValueError("Invalid guide source fragment")
-            locator = locator.partition("#")[0] + "#" + fragment
-            if len(locator) > 2048:
-                raise ValueError("Guide source locator is too long")
-        anchor_source = _external_source(locator, quote, sources)
-        start = 0
-    step["anchor"] = {
-        "source": anchor_source,
-        "start": start,
-        "end": start + len(quote),
-        "quote": quote,
-    }
+    step: Object = {"stepId": value["stepId"], "text": _text(value.get("text"))}
+    if "quote" in value:
+        quote = _text(value["quote"])
+        if source["kind"] == "message":
+            start = request_text.find(quote)
+            if start < 0 or request_text.find(quote, start + 1) >= 0 or "fragment" in value:
+                raise ValueError("Guide excerpt must match a unique passage of the request")
+            anchor_source = source
+        else:
+            locator = source["locator"]
+            if "fragment" in value:
+                fragment = value["fragment"]
+                if not isinstance(fragment, str) or not re.fullmatch(
+                    r"[A-Za-z0-9._:/%=-]{1,256}", fragment
+                ):
+                    raise ValueError("Invalid guide source fragment")
+                locator = locator.partition("#")[0] + "#" + fragment
+                if len(locator) > 2048:
+                    raise ValueError("Guide source locator is too long")
+            anchor_source = _external_source(locator, quote, sources)
+            start = 0
+        step["anchor"] = {
+            "source": anchor_source,
+            "start": start,
+            "end": start + len(quote),
+            "quote": quote,
+        }
+    elif mode == "drill" or "fragment" in value:
+        raise ValueError("Guide step requires a source excerpt")
     return step
 
 
@@ -215,66 +281,146 @@ def parse_native_reply(
             or set(payload) != {"fallback", "kind", "mode", "planId", "revision", "source", "steps"}
         ):
             return NativeReply({"text": fallback}, step_context=step_context)
-        kind, mode, revision = payload["kind"], payload["mode"], payload["revision"]
-        if (
-            kind not in ("start", "offer")
-            or mode not in ("drill", "walkthrough")
-            or type(revision) is not int
-            or not 1 <= revision <= MAX_INTEGER
-        ):
-            raise ValueError("Invalid guide kind, mode, or revision")
-        if kind == "start" and (
-            request["intent"] != "ask"
-            or request["destination"]["kind"] == "room"
-            and guide_endpoint_id not in request["mentions"]
-        ):
-            raise ValueError("No addressed request for this start")
-
-        references: dict[str, NativeSource] = {}
-        request_text = request["body"]["text"]
-        selector = payload["source"]
-        if (
-            isinstance(selector, dict)
-            and selector.keys() == {"request"}
-            and selector["request"] is True
-        ):
-            if mode == "walkthrough" and _LINK.search(request_text):
-                raise ValueError("A URL walkthrough must identify the original URL")
-            source: Object = {
-                "kind": "message",
-                "messageId": request["messageId"],
-                "revision": request["revision"],
-            }
-        elif isinstance(selector, dict) and selector.keys() == {"url"}:
-            source = _external_source(
-                _requested_url(selector["url"], request_text), None, references
-            )
-        else:
-            raise ValueError("Missing or unrecognised guide source")
-
-        items = payload["steps"]
-        if not isinstance(items, list) or not (2 if mode == "drill" else 1) <= len(items) <= 32:
-            raise ValueError("Invalid step count")
-        steps = [_step(value, mode, source, request_text, references) for value in items]
-        if len({step["stepId"] for step in steps}) != len(steps):
-            raise ValueError("Duplicate guide step")
-        guide: Object = {
-            "kind": kind,
-            "mode": mode,
-            "guideEndpointId": guide_endpoint_id,
-            "planId": _identifier(payload["planId"]),
-            "revision": revision,
-            "source": source,
-            "steps": steps,
-        }
-        if kind == "start":
-            guide["answersMessageId"] = request["messageId"]
-        body = {"text": fallback, "guided": guide}
-        if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_BODY - 4096:
-            raise ValueError("Guide exceeds the message limit")
-        return NativeReply(body, tuple(references.values()))
+        return validate_plan(payload, request=request, guide_endpoint_id=guide_endpoint_id)
     except (ValueError, UnicodeError, RecursionError):
         return NativeReply({"text": fallback}, step_context=step_context)
+
+
+def validate_plan(
+    payload: Object,
+    *,
+    request: Object,
+    guide_endpoint_id: str,
+    files: dict[str, tuple[str, ...]] | None = None,
+) -> NativeReply:
+    """Validate a native plan, optionally with authorised file excerpts."""
+
+    if set(payload) != {"fallback", "kind", "mode", "planId", "revision", "source", "steps"}:
+        raise ValueError("Invalid guide plan fields")
+    fallback = _text(payload["fallback"])
+    kind, mode, revision = payload["kind"], payload["mode"], payload["revision"]
+    if (
+        kind not in ("start", "offer")
+        or mode not in ("drill", "walkthrough")
+        or type(revision) is not int
+        or not 1 <= revision <= MAX_INTEGER
+    ):
+        raise ValueError("Invalid guide kind, mode, or revision")
+    if kind == "start" and (
+        request["intent"] != "ask"
+        or request["destination"]["kind"] == "room"
+        and guide_endpoint_id not in request["mentions"]
+    ):
+        raise ValueError("No addressed request for this start")
+
+    references: dict[str, NativeSource] = {}
+    request_text = request["body"]["text"]
+    selector = payload["source"]
+    if (
+        isinstance(selector, dict)
+        and selector.keys() == {"request"}
+        and selector["request"] is True
+    ):
+        if mode == "walkthrough" and _LINK.search(request_text):
+            raise ValueError("A URL walkthrough must identify the original URL")
+        source: Object = {
+            "kind": "message",
+            "messageId": request["messageId"],
+            "revision": request["revision"],
+        }
+    elif isinstance(selector, dict) and selector.keys() == {"url"}:
+        source = _external_source(
+            _requested_url(selector["url"], request_text), None, references
+        )
+    elif files is not None and _file_selector(selector) is not None:
+        path = _file_selector(selector)
+        if path is None or path not in files:
+            raise ValueError("Missing authorised guide file")
+        source = _external_source(_file_locator(path), files[path][0], references)
+    else:
+        raise ValueError("Missing or unrecognised guide source")
+
+    items = payload["steps"]
+    _step_nodes(items, minimum=2 if mode == "drill" else 1)
+    default_file = _file_selector(selector) if files is not None else None
+
+    def build_step(value: Object) -> Object:
+        fields = {name: part for name, part in value.items() if name != "children"}
+        if files is None:
+            step = _step(fields, mode, source, request_text, references)
+        else:
+            step = _file_step(fields, mode, source, request_text, references, files, default_file)
+        if "children" in value:
+            step["children"] = [build_step(child) for child in value["children"]]
+        return step
+
+    steps = [build_step(value) for value in items]
+    guide: Object = {
+        "kind": kind,
+        "mode": mode,
+        "guideEndpointId": guide_endpoint_id,
+        "planId": _identifier(payload["planId"]),
+        "revision": revision,
+        "source": source,
+        "steps": steps,
+    }
+    if kind == "start":
+        guide["answersMessageId"] = request["messageId"]
+    body = {"text": fallback, "guided": guide}
+    if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_BODY - 4096:
+        raise ValueError("Guide exceeds the message limit")
+    return NativeReply(body, tuple(references.values()))
+
+
+def _file_selector(value: Any) -> str | None:
+    if isinstance(value, dict) and value.keys() == {"file"} and isinstance(value["file"], str):
+        return value["file"]
+    return None
+
+
+def _file_locator(path: str) -> str:
+    locator = "file:" + path
+    if len(locator) > 2048 or any(ord(char) < 32 or ord(char) == 127 for char in path):
+        raise ValueError("Invalid guide file locator")
+    return locator
+
+
+def _file_step(
+    value: Any,
+    mode: str,
+    source: Object,
+    request_text: str,
+    references: dict[str, NativeSource],
+    files: dict[str, tuple[str, ...]],
+    default_file: str | None,
+) -> Object:
+    path = default_file
+    if isinstance(value, dict) and "source" in value:
+        path = _file_selector(value["source"])
+        if path is None:
+            raise ValueError("Invalid guide step file")
+        value = {name: part for name, part in value.items() if name != "source"}
+    if path is None or (isinstance(value, dict) and "quote" not in value and path == default_file):
+        return _step(value, mode, source, request_text, references)
+    if path not in files or not isinstance(value, dict) or "fragment" in value:
+        raise ValueError("Invalid guide step file")
+    quote = _text(value.get("quote"))
+    matched = [excerpt for excerpt in files[path] if quote in excerpt]
+    if len(matched) != 1:
+        raise ValueError("Guide quote must match one pinned excerpt")
+    excerpt = matched[0]
+    start = excerpt.find(quote)
+    if excerpt.find(quote, start + 1) >= 0:
+        raise ValueError("Guide quote must match a unique passage")
+    anchor_source = _external_source(_file_locator(path), excerpt, references)
+    step: Object = {
+        "stepId": _identifier(value.get("stepId")),
+        "text": _text(value.get("text")),
+    }
+    if not value.keys() <= {"stepId", "text", "quote"}:
+        raise ValueError("Invalid guide step")
+    step["anchor"] = {"source": anchor_source, "start": start, "end": start + len(quote), "quote": quote}
+    return step
 
 
 def _unique_object(fields: list[tuple[str, Any]]) -> Object:

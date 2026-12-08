@@ -1,0 +1,298 @@
+"""Deterministic JSON-lines ACP child for driver and conformance tests.
+
+The selected prompts are fixture labels. The peer never executes their text
+or any tool, opens a login store, starts MCP, or writes a native transcript.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+NATIVE_ID = "91cb4d39-ea26-4f5d-8259-ea01fdf5e7ac"
+OTHER_NATIVE_ID = "3045a89b-751d-4201-acb9-166dd2a1a40e"
+CONFIG = ".acp-fake.json"
+WIRE = ".acp-fake-wire.jsonl"
+DESCENDANT_LOCK = ".acp-fake-descendant"
+IGNORE_CANCEL = {"cancel-ignore", "no-deny-ignore", "auth-loss-ignore"}
+TWO_PERMISSIONS = {"two-permissions", "withdraw-pending", "withdraw-decided"}
+_DESCENDANT = """
+import fcntl
+import signal
+import sys
+
+with open(sys.argv[1], "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    print("locked", flush=True)
+    signal.pause()
+"""
+ALLOW = {"kind": "allow_once", "name": "Allow once", "optionId": "one-yes"}
+DENY = {"kind": "reject_once", "name": "Reject once", "optionId": "one-no"}
+ALWAYS = {"kind": "allow_always", "name": "Always allow", "optionId": "always"}
+USAGE = {
+    "inputTokens": 2, "outputTokens": 7, "totalTokens": 50,
+    "cachedReadTokens": 10, "cachedWriteTokens": 31,
+}
+LAUNCH_ENV = {
+    "HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "CLAUDE_CODE_TMPDIR",
+    "CLAUDE_CODE_EXECUTABLE", "CLAUDE_AGENT_ACP_PROTOCOL", "LC_CTYPE",
+}
+
+
+def configure(folder: Path, **settings: object) -> None:
+    (folder / CONFIG).write_text(json.dumps(settings), encoding="utf-8")
+
+
+def wire(folder: Path) -> list[dict]:
+    path = folder / WIRE
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def _settings(folder: Path) -> dict:
+    path = folder / CONFIG
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _redacted(value: object) -> object:
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key == "env" and isinstance(item, dict):
+                result[key] = sorted(item)
+            elif key == "env" and isinstance(item, list):
+                result[key] = [{"name": entry["name"], "value": "[fixture-redacted]"} for entry in item]
+            elif isinstance(item, str) and any(word in key.casefold() for word in ("token", "secret", "credential", "authorization")):
+                result[key] = "[fixture-redacted]"
+            else:
+                result[key] = _redacted(item)
+        return result
+    if isinstance(value, list):
+        return [_redacted(item) for item in value]
+    return value
+
+
+class Peer:
+    def __init__(self) -> None:
+        self.folder = Path.cwd()
+        self.settings = _settings(Path(__file__).absolute().parent) | _settings(self.folder)
+        self.native_id = self.settings.get("new_id", NATIVE_ID)
+        self.prompt_id = None
+        self.scenario = ""
+        self.requests: dict[str, dict] = {}
+        self.serial = 0
+        self.descendant = None
+
+    def record(self, item: dict) -> None:
+        with (self.folder / WIRE).open("a", encoding="utf-8") as target:
+            target.write(json.dumps({"pid": os.getpid(), **_redacted(item)}) + "\n")
+
+    def send(self, **message: object) -> None:
+        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+    def result(self, identifier: object, **data: object) -> None:
+        self.send(id=identifier, result=data)
+
+    def error(self, identifier: object, code: int, message: str) -> None:
+        self.send(id=identifier, error={"code": code, "message": message})
+
+    def update(self, update: str, *, session_id: str | None = None, **data: object) -> None:
+        self.send(method="session/update", params={
+            "sessionId": session_id or self.native_id, "update": {"sessionUpdate": update, **data},
+        })
+
+    def text(self, text: str, *, session_id: str | None = None) -> None:
+        self.update("agent_message_chunk", session_id=session_id, content={"type": "text", "text": text})
+
+    def finish(self, stop: str = "end_turn", *, usage: bool = False) -> None:
+        data = {"usage": USAGE} if usage else {}
+        self.result(self.prompt_id, stopReason=stop, **data)
+        self.prompt_id = None
+
+    def tool(self, name: str, call_id: str, options: list[dict] | None = None) -> None:
+        input_data = (
+            {"command": "mkdir fixture-only", "cwd": str(self.folder)}
+            if name == "Bash" else {"kind": "drill", "plan": "Fixture plan"}
+        )
+        tool = {
+            "name": name, "toolCallId": call_id, "kind": "execute" if name == "Bash" else "other",
+            "title": name, "status": "pending", "rawInput": input_data,
+            "_meta": {"claudeCode": {"toolName": name}},
+        }
+        if name.startswith("mcp__"):
+            tool["_meta"]["claudeCode"]["mcpServer"] = {
+                "name": name.split("__")[1], "source": "dynamic",
+            }
+        self.update("tool_call", **tool)
+        if options is not None:
+            self.serial += 1
+            request_id = f"permission-{self.serial}"
+            self.requests[request_id] = tool
+            self.send(id=request_id, method="session/request_permission", params={
+                "sessionId": self.native_id, "toolCall": tool, "options": options,
+            })
+
+    def withdraw_permission(self, request_id: str) -> None:
+        self.send(method="$/cancel_request", params={"requestId": request_id})
+
+    def permission_reply(self, message: dict) -> None:
+        tool = self.requests.pop(message["id"], None)
+        if tool is None or self.prompt_id is None:
+            return
+        outcome = message.get("result", {}).get("outcome", {})
+        if self.scenario == "withdraw-decided" and tool["toolCallId"] == "tool-1":
+            self.withdraw_permission(message["id"])
+        status = "completed" if outcome.get("optionId") == ALLOW["optionId"] else "failed"
+        self.update("tool_call_update", toolCallId=tool["toolCallId"], status=status)
+        if self.requests or self.scenario in {"no-deny", "no-deny-ignore"}:
+            return
+        self.text("AFTER")
+        self.finish()
+
+    def hold_descendant(self) -> None:
+        self.descendant = subprocess.Popen(
+            [sys.executable, "-B", "-c", _DESCENDANT, str(self.folder / DESCENDANT_LOCK)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        )
+        assert self.descendant.stdout is not None
+        if self.descendant.stdout.readline() != b"locked\n":
+            raise RuntimeError("The fake ACP child could not start its group-reap fixture")
+        self.descendant.stdout.close()
+
+    def prompt(self, request_id: object, params: dict) -> None:
+        self.prompt_id = request_id
+        self.scenario = self.settings.get("scenario", params["prompt"][0]["text"])
+        self.update("available_commands_update", availableCommands=[])
+        if self.scenario in {"no-deny-ignore", "auth-loss-ignore"}:
+            self.hold_descendant()
+        if self.scenario == "stream":
+            self.text("BE")
+            self.text("FORE")
+            self.tool("Bash", "outside")
+            self.update("tool_call_update", toolCallId="outside", status="completed")
+            self.text("AF")
+            self.tool("mcp__macp__start_guide", "service")
+            self.update("tool_call_update", toolCallId="service", status="completed")
+            self.text("TER")
+            for used, cost in [(36, 0.125), (50, 0.25)]:
+                self.update("usage_update", used=used, size=1000, cost={"amount": cost, "currency": "USD"})
+            self.finish(usage=True)
+        elif self.scenario in TWO_PERMISSIONS | {"permit", "no-deny", "no-deny-ignore", "guide", "lookalike"}:
+            name = {
+                "guide": "mcp__macp__start_guide",
+                "lookalike": "mcp__macp-lookalike__start_guide",
+            }.get(self.scenario, "Bash")
+            can_deny = self.scenario not in {"no-deny", "no-deny-ignore"}
+            options = [ALWAYS, DENY, ALLOW] if can_deny else [ALLOW, ALWAYS]
+            self.tool(name, "tool-1", options)
+            if self.scenario in TWO_PERMISSIONS:
+                self.tool(name, "tool-2", options)
+            if self.scenario == "withdraw-pending":
+                first_id = next(iter(self.requests))
+                self.withdraw_permission(first_id)
+                self.requests.pop(first_id)
+                self.update("tool_call_update", toolCallId="tool-1", status="failed")
+        elif self.scenario in {"cancel-after", "cancel-ignore", "held"}:
+            self.text("partial")
+            self.update("usage_update", used=8, size=1000, cost={"amount": 0.125, "currency": "USD"})
+        elif self.scenario == "cancel-before":
+            pass
+        elif self.scenario == "stray":
+            self.text("MUST NOT APPEAR", session_id=OTHER_NATIVE_ID)
+            self.text("READY")
+            self.finish()
+        elif self.scenario == "malformed":
+            print("{bad-json", flush=True)
+        elif self.scenario == "lone-surrogate":
+            self.text(chr(0xD800))
+        elif self.scenario == "oversized":
+            self.text("x" * (2**22))
+        elif self.scenario == "exit":
+            raise SystemExit(17)
+        elif self.scenario == "prompt-auth":
+            self.error(request_id, -32000, "Authentication required")
+            self.prompt_id = None
+        elif self.scenario in {"prompt-auth-notify", "auth-loss-ignore"}:
+            self.send(method="auth/status_update", params={"state": "unauthenticated", "accounts": []})
+        elif self.scenario == "unknown-update":
+            self.update("future_annotation", value="ignore this")
+            self.text("READY")
+            self.finish()
+        elif self.scenario == "changed-mode":
+            self.update("current_mode_update", currentModeId="acceptEdits")
+            self.text("MUST NOT APPEAR")
+            self.finish()
+        else:
+            self.text("READY")
+            self.finish()
+
+    @staticmethod
+    def mode(mode: str) -> dict:
+        return {"modes": {"currentModeId": mode, "availableModes": [
+            {"id": name, "name": name, "description": ""}
+            for name in ("default", "acceptEdits", "plan")
+        ]}}
+
+    def dispatch(self, message: dict) -> None:
+        method, identifier, params = message.get("method"), message.get("id"), message.get("params", {})
+        if method == "initialize":
+            self.result(
+                identifier, protocolVersion=1, agentInfo={"name": "fixture", "version": "0.109.0"},
+                authMethods=[], agentCapabilities={"loadSession": True, "sessionCapabilities": {"list": {}}},
+            )
+        elif method == "auth/status":
+            auth = self.settings.get("auth", "account")
+            if auth == "required":
+                self.result(identifier, state="unauthenticated", accounts=[])
+            else:
+                self.result(identifier, state="authenticated", accounts=[{
+                    "active": True, "_meta": {"claudeCode": {"kind": auth, "plan": "max"}},
+                }])
+        elif method in {"session/new", "session/load"}:
+            if method == "session/load":
+                if self.settings.get("missing"):
+                    self.error(identifier, -32002, "Session not found")
+                    return
+                self.native_id = params["sessionId"]
+                if self.settings.get("replay"):
+                    self.update("user_message_chunk", content={"type": "text", "text": "replayed user"})
+                    self.text("replayed assistant")
+            mode = self.settings.get("mode", "default")
+            if not self.settings.get("ignore_mode_request") and {"configId": "mode", "value": "default"} in params.get("configOptions", []):
+                mode = "default"
+            reported_id = self.settings.get("load_id", self.native_id) if method == "session/load" else self.native_id
+            self.result(identifier, sessionId=reported_id, **self.mode(mode))
+        elif method in {"session/set_mode", "session/set_config_option"}:
+            mode = self.settings.get("forced_mode", "default")
+            self.update("current_mode_update", currentModeId=mode)
+            self.result(identifier, currentModeId=mode, **self.mode(mode))
+        elif method == "session/prompt":
+            self.prompt(identifier, params)
+        elif method == "session/cancel":
+            if identifier is not None:
+                self.result(identifier)
+            if self.prompt_id is not None and self.scenario not in IGNORE_CANCEL:
+                self.finish("cancelled")
+        elif method is None:
+            self.permission_reply(message)
+        elif identifier is not None:
+            self.error(identifier, -32601, "Method not found")
+
+    def run(self) -> None:
+        self.record({"launch": {
+            "argv": sys.argv, "cwd": str(self.folder),
+            "environment_keys": sorted(LAUNCH_ENV.intersection(os.environ)),
+            "unexpected_environment_count": len(set(os.environ) - LAUNCH_ENV),
+            "credential_present": any("TOKEN" in key or "API_KEY" in key for key in os.environ),
+        }})
+        for line in sys.stdin:
+            message = json.loads(line)
+            self.record({"input": message})
+            self.dispatch(message)
+
+
+if __name__ == "__main__":
+    Peer().run()

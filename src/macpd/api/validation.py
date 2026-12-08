@@ -11,6 +11,27 @@ from typing import Any
 
 from macpd.store.wire import MAX_INTEGER, invalid
 
+# The wire guide specifies these three shapes in prose.
+_INLINE_SCHEMAS: dict[str, dict[str, Any]] = {
+    "empty": {"type": "object", "additionalProperties": False},
+    "session-action": {
+        "type": "object",
+        "properties": {"action": {"enum": ["stop-turn", "remove", "check"]}},
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+    "session-patch": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "permissions": {"enum": ["ask", "allow-edits"]},
+            "model": {"type": "string", "minLength": 1},
+        },
+        "minProperties": 1,
+        "additionalProperties": False,
+    },
+}
+
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
@@ -44,6 +65,8 @@ def _invalid_constant(value: str) -> Any:
 
 @lru_cache(maxsize=8)
 def _schema(name: str) -> dict[str, Any]:
+    if name in _INLINE_SCHEMAS:
+        return _INLINE_SCHEMAS[name]
     parsed: dict[str, Any] = json.loads(files(__package__).joinpath(f"{name}.json").read_bytes())
     return parsed
 
@@ -66,12 +89,16 @@ def body(name: str, raw: bytes) -> dict[str, Any]:
     return value
 
 
-def _valid(root: dict[str, Any], schema: dict[str, Any], value: Any) -> bool:
+def _valid(root: dict[str, Any], schema: dict[str, Any] | bool, value: Any) -> bool:
+    if isinstance(schema, bool):
+        return schema
     if "$ref" in schema:
         return _valid(root, root["$defs"][schema["$ref"].split("/")[-1]], value)
     if "const" in schema and (type(value) is not type(schema["const"]) or value != schema["const"]):
         return False
     if "enum" in schema and value not in schema["enum"]:
+        return False
+    if "not" in schema and _valid(root, schema["not"], value):
         return False
     if "oneOf" in schema and sum(_valid(root, item, value) for item in schema["oneOf"]) != 1:
         return False
@@ -92,6 +119,8 @@ def _valid(root: dict[str, Any], schema: dict[str, Any], value: Any) -> bool:
                 return False
             if "pattern" in schema and not re.search(schema["pattern"], value):
                 return False
+        case "boolean":
+            return type(value) is bool
         case "integer":
             return type(value) is int and schema["minimum"] <= value <= schema["maximum"]
         case "array":

@@ -1,0 +1,23 @@
+{
+  "description": "Every case fits the message and message-post JSON Schemas. The verdict additionally checks the plan-wide step count and step ID uniqueness.",
+  "cases": [
+    {
+      "name": "guide-256-total-steps",
+      "childCounts": [31, 31, 31, 31, 31, 31, 31, 31],
+      "repeatChildIdAcrossBranches": false,
+      "valid": true
+    },
+    {
+      "name": "guide-257-total-steps",
+      "childCounts": [32, 31, 31, 31, 31, 31, 31, 31],
+      "repeatChildIdAcrossBranches": false,
+      "valid": false
+    },
+    {
+      "name": "guide-duplicate-step-id-across-branches",
+      "childCounts": [1, 1],
+      "repeatChildIdAcrossBranches": true,
+      "valid": false
+    }
+  ]
+}
