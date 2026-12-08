@@ -731,16 +731,16 @@
     }
   },
   {
-    "name": "process-session-check-with-params",
+    "name": "process-session-check-with-array-params",
     "schema": "process/session-check-request",
     "valid": false,
     "value": {
       "jsonrpc": "2.0",
       "id": 10,
       "method": "session/check",
-      "params": {
-        "folder": "/workspace/demo"
-      }
+      "params": [
+        "/workspace/demo"
+      ]
     }
   },
   {
@@ -1056,15 +1056,13 @@
     }
   },
   {
-    "name": "process-session-deliver-answer-with-result",
+    "name": "process-session-deliver-answer-with-null-result",
     "schema": "process/session-deliver-response",
     "valid": false,
     "value": {
       "jsonrpc": "2.0",
       "id": 12,
-      "result": {
-        "settled": true
-      }
+      "result": null
     }
   },
   {

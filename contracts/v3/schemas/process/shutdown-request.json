@@ -14,8 +14,7 @@
       "const": "shutdown"
     },
     "params": {
-      "type": "object",
-      "maxProperties": 0
+      "type": "object"
     }
   },
   "required": [

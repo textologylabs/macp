@@ -11,8 +11,7 @@
       "$ref": "#/$defs/requestId"
     },
     "result": {
-      "type": "object",
-      "maxProperties": 0
+      "type": "object"
     }
   },
   "required": [

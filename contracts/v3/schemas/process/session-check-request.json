@@ -14,8 +14,7 @@
       "const": "session/check"
     },
     "params": {
-      "type": "object",
-      "maxProperties": 0
+      "type": "object"
     }
   },
   "required": [
