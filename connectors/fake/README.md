@@ -1,0 +1,26 @@
+# Fake connector
+
+`fake_connector.py` is a test-only program for the MACP v3 provider and connector process protocol (`contracts/v3/README.md`, section "Provider and connector process protocol"). It reads one JSON-RPC 2.0 message per line on standard input and writes one per line on standard output. It uses the Python standard library only and is not packaged.
+
+The tests in `tests/v3/test_process_host.py` start it through the service's process host. Shared helpers are in `tests/conformance/connectors.py`.
+
+## Arguments
+
+Arguments never carry tokens.
+
+| Argument | Meaning |
+| --- | --- |
+| `--interfaces a,b` | Interfaces reported by `initialize` (default `session`). |
+| `--capabilities name=major.minor,...` | Capabilities reported by `initialize`. |
+| `--protocol major.minor` | Protocol version reported by `initialize` (default `1.0`). |
+| `--connector-id`, `--connector-settings <json>` | What `provider/connector` answers. |
+| `--hang-initialize` | Never answer `initialize`. |
+| `--exit-initialize` | Exit with status 3 on `initialize`. |
+| `--trace` | Append every received and sent message to `trace.jsonl` in the working directory, with the token replaced. |
+
+## Methods
+
+- `initialize`, `shutdown` (answers, then exits 0), and `provider/connector` when `provider` is among the interfaces.
+- Every `session/*` verb when `session` is among the interfaces. `session/check` answers the JSON in `<control>/check.json` if it exists, where `<control>` is `connector.settings.control` from `initialize`. `session/recover` writes `<control>/recovered-<session id>`.
+- Test controls: `fake/emit` (send one `session/event` before its answer), `fake/configure` (`deliverError`, `recoverError`, `ignoreStop`, `hang`), `fake/misbehave` (`crash`, `garbage`, `oversize`, `stderr`) and `fake/state` (recorded calls plus `argv`, `environ`, `cwd` and `pid`).
+- Anything else answers `-32601`.
