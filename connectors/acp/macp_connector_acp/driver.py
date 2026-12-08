@@ -33,6 +33,9 @@ _SETUP_TIMEOUT = 30
 _CANCEL_TIMEOUT = 15
 _MAX_PERMISSIONS = 64
 _MAX_NATIVE_ID = 512
+_MAX_MODES = 64
+_MAX_MODE_TEXT = 128
+_MAX_MODE_DESCRIPTION = 1024
 _ACCESS = {"execute": os.X_OK, "read": os.R_OK}
 
 
@@ -65,6 +68,13 @@ class AcpError(AdapterError):
 
 
 Fail = Callable[[ReasonCode], AcpError]
+
+
+@dataclass(frozen=True)
+class Mode:
+    id: str
+    name: str
+    description: str | None
 
 
 @dataclass
@@ -169,6 +179,27 @@ def _verify_config(
             raise fail("model-unavailable")
 
 
+def _text(value: object, limit: int) -> str | None:
+    return value if isinstance(value, str) and 1 <= len(value) <= limit else None
+
+
+def _modes(reply: Object) -> tuple[tuple[Mode, ...], str | None]:
+    """Read the agent's modes from a session/new or session/load reply. Never raises."""
+    modes = _mapping(reply.get("modes"))
+    available = modes.get("availableModes")
+    listed: list[Mode] = []
+    for entry in available if isinstance(available, list) else []:
+        item = _mapping(entry)
+        mode_id = _text(item.get("id"), _MAX_MODE_TEXT)
+        name = _text(item.get("name"), _MAX_MODE_TEXT)
+        if mode_id is None or name is None:
+            continue
+        listed.append(Mode(mode_id, name, _text(item.get("description"), _MAX_MODE_DESCRIPTION)))
+        if len(listed) == _MAX_MODES:
+            break
+    return tuple(listed), _text(modes.get("currentModeId"), _MAX_MODE_TEXT)
+
+
 @dataclass
 class _Permission:
     tool_call_id: str | None
@@ -190,6 +221,12 @@ class _Connection:
         self.closing = False
         self.auth_failure: ReasonCode | None = None
         self.cancel_expired = False
+        self.modes: tuple[Mode, ...] = ()
+        self.current_mode: str | None = None
+        # The mode the owner chose. Changes away from it end the connection.
+        self.expected_mode = settings.initial_mode
+        self.pending_mode: str | None = None
+        self.mode_lock = asyncio.Lock()
 
     async def failed(self) -> None:
         if not self.closing and not self.auth_failure:
@@ -263,23 +300,42 @@ class _Connection:
             return
         update = _mapping(params.get("update"))
         update_type = update.get("sessionUpdate")
-        mode = self.settings.initial_mode
-        if (
-            mode is not None
-            and update_type == "current_mode_update"
-            and update.get("currentModeId") != mode
-        ):
-            raise StreamError("Unexpected ACP permission mode.")
-        if mode is not None and update_type == "config_option_update":
+        if update_type == "current_mode_update":
+            self._mode_changed(update.get("currentModeId"))
+        if update_type == "config_option_update":
             options = update.get("configOptions")
-            if isinstance(options, list) and any(
-                _mapping(option).get("id") == "mode"
-                and _mapping(option).get("currentValue") != mode
-                for option in options
-            ):
-                raise StreamError("Unexpected ACP permission mode.")
+            for option in options if isinstance(options, list) else []:
+                if _mapping(option).get("id") == "mode":
+                    self._mode_changed(_mapping(option).get("currentValue"))
         if self.turn is not None and self.auth_failure is None:
             await self.turn.events.update(params)
+
+    def _mode_changed(self, value: object) -> None:
+        expected, pending = self.expected_mode, self.pending_mode
+        if expected is not None and value != expected and (pending is None or value != pending):
+            raise StreamError("Unexpected ACP permission mode.")
+        if (mode := _text(value, _MAX_MODE_TEXT)) is not None:
+            self.current_mode = mode
+
+    async def set_mode(self, mode_id: str) -> str:
+        async with self.mode_lock:
+            if mode_id not in {mode.id for mode in self.modes}:
+                raise self.fail("unsupported")
+            if self.rpc.dead or self.closing:
+                raise self.fail("stream-invalid")
+            self.pending_mode = mode_id
+            try:
+                await self.request(
+                    "session/set_mode", {"sessionId": self.native_id, "modeId": mode_id}
+                )
+            except RpcError:
+                raise self.fail("unsupported") from None
+            finally:
+                self.pending_mode = None
+            self.current_mode = mode_id
+            if self.expected_mode is not None:
+                self.expected_mode = mode_id
+            return mode_id
 
     async def _permission(self, params: Object, request_id: RpcId) -> None:
         turn = self.turn
@@ -691,6 +747,7 @@ class AcpDriver:
             ):
                 raise self._fail("stream-invalid")
             _verify_config(reply, spec["model"], self.settings.initial_mode, self._fail)
+            connection.modes, connection.current_mode = _modes(reply)
             await connection.authorize()
             connection.native_id = identifier
             return connection
@@ -775,6 +832,21 @@ class AcpDriver:
         finally:
             self._preparing.pop(sid)
             preparation.settled.set()
+
+    def _connection(self, session_id: str) -> _Connection:
+        connection = self._sessions.get(session_id)
+        if connection is None:
+            raise self._fail("native-missing")
+        return connection
+
+    async def modes(self, session_id: str) -> tuple[tuple[Mode, ...], str | None]:
+        """The session's modes and its current mode, as last reported by the agent."""
+        connection = self._connection(session_id)
+        return connection.modes, connection.current_mode
+
+    async def set_mode(self, session_id: str, mode_id: str) -> str:
+        """Switch the session to one of its listed modes and return the current mode."""
+        return await self._connection(session_id).set_mode(mode_id)
 
     async def interrupt(self, session: Session, delivery_id: str) -> bool:
         sid = session["spec"]["id"]

@@ -446,6 +446,16 @@ class AcpConnectorAdapter:
         )
         return {"native_id": result["nativeId"], "state": result["state"]}
 
+    async def modes(self, session):
+        result = await self._request("capability/modes/list", {"sessionId": session["spec"]["id"]})
+        return result["modes"], result["current"]
+
+    async def set_mode(self, session, mode_id):
+        result = await self._request(
+            "capability/modes/set", {"sessionId": session["spec"]["id"], "modeId": mode_id}
+        )
+        return result["current"]
+
     async def close(self, session, *, forget=False):
         if self.process.exited:
             # The connector already reaped its ACP children when it stopped.

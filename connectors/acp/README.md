@@ -22,7 +22,7 @@ The settings are one JSON object with camelCase members. Unknown members are ign
 | `toolMeta` | `{key, serverSource}` | Optional. `key` is the `_meta` member on tool frames that holds `toolName`, `mcpServer`, `parentToolUseId`, `subagentId` and `agentId`. `serverSource` is the `mcpServer.source` value that marks a server supplied in `session/new`. |
 | `sessionMeta` | object | Sent unchanged as `_meta` on `session/new` and `session/load`. Omitted when absent. |
 | `configOptions` | list of `{configId, value}` | Strings sent as `configOptions` on `session/new` and `session/load`. When a session requests a model, the connector appends `{configId: "model", value: <model>}`. |
-| `initialMode` | string | Optional mode that `session/new` and `session/load` must report, and that later mode updates must keep. Without it the mode is not checked. |
+| `initialMode` | string | Optional mode that `session/new` and `session/load` must report, and that later mode updates must keep unless the owner switches mode (see Modes). Without it the mode is not checked. |
 | `nativeIdPattern` | regular expression | Must match the whole ACP session id. Without it any string of 1-512 characters without control characters is accepted. |
 | `serviceTool` | string | The exact tool name under which the agent reports the service's `start_guide` MCP tool. Without it no tool is treated as the service's. |
 | `actions` | object of tool name to rule | How permission requests are classified. `{action: "command", command, cwd}` names the input fields holding the command and its absolute working directory. `{action: "edit", path, strings, flags}` names the field holding the absolute path, the required string fields and the optional boolean fields. A request that does not match its rule exactly, or names a tool without a rule, is classified `other`, which is never eligible for remembered rules or automatic allowance. |
@@ -97,10 +97,19 @@ The connector answers these methods:
 
 | Method | Answer |
 |---|---|
-| `initialize` | `interfaces` `["session"]`, no capabilities, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings`. |
+| `initialize` | `interfaces` `["session"]`, `capabilities` `{"modes": {"major": 1, "minor": 0}}`, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings`. |
 | `session/check`, `open`, `deliver`, `interrupt`, `recover`, `close` | The Sessions interface verbs. `session/deliver` answers once the prompt is handed over; its turn events follow as `session/event` notifications. |
 | `session/settle_permission` | Settles a permission event once. |
+| `capability/modes/list`, `capability/modes/set` | The Modes capability; see Modes. |
 | `shutdown` | Closes every ACP session, reaps the agent processes, answers `{}` and exits with status 0. End of input does the same without an answer. |
+
+### Modes
+
+The agent reports its modes in the `modes` object of its `session/new` and `session/load` replies: `availableModes` lists them and `currentModeId` names the current one. The connector keeps up to 64 entries whose `id` and `name` are strings of 1-128 characters, with a `description` of 1-1024 characters when one is given; it skips other entries. An agent that sends no `modes` object has no modes and no current mode. The connector then follows `current_mode_update` notifications and `config_option_update` notifications for the `mode` option.
+
+`capability/modes/list` `{sessionId}` answers `{modes: [{id, name, description?}], current}`, where `current` is null when the agent has not named a mode. `capability/modes/set` `{sessionId, modeId}` sends ACP `session/set_mode` for the session and answers `{current}` once the agent accepts. A mode that is not listed gets `unsupported` and sends no ACP request. An error reply from the agent also gives `unsupported`. A session without an open agent connection gets `native-missing`.
+
+With `initialMode` set, any mode change the owner did not request ends the connection, and the turn in progress fails with `stream-invalid`. A successful `capability/modes/set` makes the new mode the one later updates must keep. Each new agent connection, for example after `session/recover` or a reconnect before a delivery, starts again from `initialMode`. Without `initialMode`, changes the agent makes by itself are accepted and reported as the current mode.
 
 Errors use these codes:
 

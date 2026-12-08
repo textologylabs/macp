@@ -34,6 +34,7 @@ from .wire import (
 
 _LOG = logging.getLogger(__name__)
 _PROTOCOL = {"major": 1, "minor": 0}
+_CAPABILITIES = {"modes": {"major": 1, "minor": 0}}
 _PROGRAM = {"name": "macp-acp-connector", "version": __version__}
 
 Write = Callable[[bytes], Awaitable[None]]
@@ -211,6 +212,8 @@ class Server:
             "session/recover": self._recover,
             "session/close": self._close,
             "session/settle_permission": self._settle,
+            "capability/modes/list": self._modes_list,
+            "capability/modes/set": self._modes_set,
         }
 
     def _initialize(self, params: Object) -> Object:
@@ -240,7 +243,7 @@ class Server:
         return {
             "protocol": dict(_PROTOCOL),
             "interfaces": ["session"],
-            "capabilities": {},
+            "capabilities": {name: dict(version) for name, version in _CAPABILITIES.items()},
             "program": dict(_PROGRAM),
         }
 
@@ -317,6 +320,27 @@ class Server:
             raise _invalid("Unknown permission request")
         await settle(decision)
         return {}
+
+    async def _modes_list(self, params: Object, sink: _Sink | None) -> Object:
+        with _params():
+            session_id = params["sessionId"]
+            if not isinstance(session_id, str):
+                raise TypeError
+        modes, current = await self.driver.modes(session_id)
+        listed: list[Object] = []
+        for mode in modes:
+            item: Object = {"id": mode.id, "name": mode.name}
+            if mode.description is not None:
+                item["description"] = mode.description
+            listed.append(item)
+        return {"modes": listed, "current": current}
+
+    async def _modes_set(self, params: Object, sink: _Sink | None) -> Object:
+        with _params():
+            session_id, mode_id = params["sessionId"], params["modeId"]
+            if not isinstance(session_id, str) or not isinstance(mode_id, str):
+                raise TypeError
+        return {"current": await self.driver.set_mode(session_id, mode_id)}
 
     def _hold(self, session_id: str, event: AdapterEvent) -> None:
         if event["kind"] == "permission":

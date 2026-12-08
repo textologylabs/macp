@@ -21,11 +21,11 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [x] 2.6 Point the session manager at a connector client through the host, mapping to the existing `SessionAdapter` types; run the existing session tests against the fake connector.
   - _Requirements: 3.2, 3.3, 3.4, 4.1–4.7, 5.1–5.4, 11.1–11.3, 12.2_
 
-- [ ] 3. Generic ACP connector with Modes (plan R3)
-  - [ ] 3.1 Move the ACP driver (`acp.py`, `_acp_events.py`, `_acp_rpc.py`) into `connectors/acp` behind the protocol; it takes its launch command from `initialize`.
-  - [ ] 3.2 Move the ACP tests and conformance scenarios with it and make them pass through the host.
-  - [ ] 3.3 Add Modes: list, current mode, `session/set_mode`.
-  - [ ] 3.4 Remove the in-process driver registry.
+- [x] 3. Generic ACP connector with Modes (plan R3)
+  - [x] 3.1 Move the ACP driver (`acp.py`, `_acp_events.py`, `_acp_rpc.py`) into `connectors/acp` behind the protocol; it takes its launch command from `initialize`.
+  - [x] 3.2 Move the ACP tests and conformance scenarios with it and make them pass through the host.
+  - [x] 3.3 Add Modes: list, current mode, `session/set_mode`.
+  - [x] 3.4 Remove the in-process driver registry.
   - _Requirements: 5.2, 5.3, 6.1–6.4, 7.3_
 
 - [x] 4. Provider manifests and registry (plan R4)

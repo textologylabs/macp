@@ -267,6 +267,10 @@ class Peer:
             self.update("future_annotation", value="ignore this")
             self.text("READY")
             self.finish()
+        elif self.scenario == "switch-mode":
+            self.update("current_mode_update", currentModeId="plan")
+            self.text("READY")
+            self.finish()
         elif self.scenario == "changed-mode":
             self.update("current_mode_update", currentModeId="acceptEdits")
             self.text("MUST NOT APPEAR")
@@ -338,9 +342,11 @@ class Peer:
                 if method == "session/load"
                 else self.native_id
             )
-            self.result(identifier, sessionId=reported_id, **self.mode(mode))
+            modes = {} if self.settings.get("no_modes") else self.mode(mode)
+            self.result(identifier, sessionId=reported_id, **modes)
         elif method in {"session/set_mode", "session/set_config_option"}:
-            mode = self.settings.get("forced_mode", "default")
+            requested = params.get("modeId") if method == "session/set_mode" else "default"
+            mode = self.settings.get("forced_mode", requested)
             self.update("current_mode_update", currentModeId=mode)
             self.result(identifier, currentModeId=mode, **self.mode(mode))
         elif method == "session/prompt":
