@@ -13,7 +13,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from acp_fake import DESCENDANT_LOCK, NATIVE_ID, OTHER_NATIVE_ID, configure, wire
+from acp_fake import (
+    DESCENDANT_LOCK,
+    NATIVE_ID,
+    OTHER_NATIVE_ID,
+    STARTUP_ENV,
+    configure,
+    wire,
+)
 from claude_settings import claude_settings
 
 from macp_connector_acp import _acp_rpc
@@ -310,8 +317,8 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
             assert len(launches) == 2
             for invocation, item in zip(native_launches, launches, strict=True):
                 assert item["launch"]["argv"] == [str(fixture.entry)]
-                # Python startup may set LC_CTYPE while coercing the C locale.
-                assert set(item["launch"]["environment_keys"]) - {"LC_CTYPE"} == set(invocation[-1])
+                # The child interpreter may add STARTUP_ENV keys to its own environment.
+                assert set(item["launch"]["environment_keys"]) - STARTUP_ENV == set(invocation[-1])
                 assert item["launch"]["credential_present"] is False
                 assert item["launch"]["unexpected_environment_count"] == 0
             assert (

@@ -40,6 +40,11 @@ USAGE = {
     "cachedReadTokens": 10,
     "cachedWriteTokens": 31,
 }
+# Keys the child interpreter adds to its own environment after exec: PEP 538
+# locale coercion sets LC_CTYPE, and on macOS an interpreter that links
+# CoreFoundation (python.org framework builds, Homebrew) sets
+# __CF_USER_TEXT_ENCODING. Neither comes from the launcher.
+STARTUP_ENV = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
 LAUNCH_ENV = {
     "HOME",
     "USER",
@@ -49,8 +54,7 @@ LAUNCH_ENV = {
     "CLAUDE_CODE_TMPDIR",
     "CLAUDE_CODE_EXECUTABLE",
     "CLAUDE_AGENT_ACP_PROTOCOL",
-    "LC_CTYPE",
-}
+} | STARTUP_ENV
 
 
 def configure(folder: Path, **settings: object) -> None:

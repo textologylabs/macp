@@ -160,9 +160,12 @@ async def test_start_applies_least_privilege_and_keeps_the_token_private(tmp_pat
         assert program.interfaces == {"session"}
         assert state["pid"] == program.pid
         assert Path(state["cwd"]).resolve() == scratch.resolve()
-        # The child interpreter's own locale coercion (PEP 538) may add LC_CTYPE after exec.
+        # The child interpreter may add keys to its own environment after exec: LC_CTYPE
+        # from locale coercion (PEP 538), and __CF_USER_TEXT_ENCODING on macOS when the
+        # interpreter links CoreFoundation (python.org framework builds, Homebrew).
         environ = dict(state["environ"])
         environ.pop("LC_CTYPE", None)
+        environ.pop("__CF_USER_TEXT_ENCODING", None)
         assert set(environ) == _ENVIRONMENT
         assert environ == minimal_environment(scratch)
         token = program._token
