@@ -54,9 +54,9 @@ Work on `main` (owner decision, 6 December 2026: no integration branch). After e
   - [x] 7.3 Add the neutrality test: no core import of provider or connector packages, no agent tool names in the core.
   - _Requirements: 1.1–1.3, 12.1_
 
-- [ ] 8. Live acceptance (plan R7)
-  - [ ] 8.1 Run the live five-prompt test against a real Claude Code agent through the host and the ACP connector.
-  - [ ] 8.2 Run a live Kiro turn over ACP.
-  - [ ] 8.3 Probe a Codex ACP adapter and record the result.
-  - [ ] 8.4 Record the results in `docs/development/` and tell the owner what landed.
+- [x] 8. Live acceptance (plan R7)
+  - [x] 8.1 Run the live five-prompt test against a real Claude Code agent through the host and the ACP connector.
+  - [x] 8.2 Run a live Kiro turn over ACP.
+  - [x] 8.3 Probe a Codex ACP adapter and record the result.
+  - [x] 8.4 Record the results in `docs/development/` and tell the owner what landed.
   - _Requirements: 6.4, 12.3_
