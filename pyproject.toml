@@ -78,7 +78,7 @@ files = ["src", "connectors/acp"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
-markers = ["live: opt-in tests using an installed external adapter and paid Claude subscription"]
+markers = ["live: opt-in tests using an installed agent tool and its signed-in account"]
 
 [tool.coverage.run]
 source = ["macp", "macpd", "macp_connector_acp"]

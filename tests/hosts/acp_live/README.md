@@ -1,24 +1,28 @@
-# Claude ACP live tests
+# ACP live tests
+These tests run real agents through the production session path: the managed Service and session manager, the provider registry, the process host, and the generic ACP connector as its own program (`python -m macp_connector_acp`). The connector starts the agent. They require Darwin and an existing login in each agent tool. The launcher uses the existing accounts. It does not sign in, install dependencies or accept an API key as a substitute for a subscription: the launcher and the process host pass only an allowlisted environment, so no API key variable reaches the connector or the agent.
 
-These tests use the real managed Service, session manager, Host, Claude ACP driver and bundled private Agent Ops server. They require Darwin, a compatible Node executable, Claude Code newer than 2.1.323, the pinned local adapter installation and an existing Claude subscription login. The launcher uses the existing account. It does not sign in, install dependencies or accept an API key as a substitute for the subscription.
+| Provider | Cases | Requires |
+| --- | --- | --- |
+| Claude Code | `full`, `guide`, `deny`, `cancel`, `allow`, `recover`, `timeout` | Node 22, Claude Code newer than 2.1.323 signed in to a paid Claude subscription, and the pinned `@agentclientprotocol/claude-agent-acp` adapter installed here. |
+| Kiro | `kiro` | `kiro-cli` with the `acp` command, signed in. |
+| Codex | `codex` | Node 22, a Codex login, and the pinned `@zed-industries/codex-acp` adapter installed here. |
 
-Collection does not start Claude or require an installation. The ordinary suite skips every live test.
-
+Collection does not start an agent or require an installation. The ordinary suite skips every live test.
 ```sh
 uv run --extra dev pytest -q -m live --collect-only tests/hosts/acp_live
 ```
-
-Install the adapter and its locked dependencies from the worktree before an authorized live run. This writes the installation and npm cache under `tests/hosts/acp_live/`.
-
+Install both adapters and their locked dependencies from the worktree before an authorized live run. This writes the installation and npm cache under `tests/hosts/acp_live/`.
 ```sh
 npm ci --prefix tests/hosts/acp_live --ignore-scripts --no-audit --no-fund --cache tests/hosts/acp_live/.npm-cache
 ```
-
-Run the suite through `run.py` so its process tree inherits the Darwin write fence. Supply absolute executable paths from your installation. The budget is the required maximum for a case. A failed step stops the case and can leave some of that budget unused.
-
+## Running a case
+Run each case through `run.py` so its process tree inherits the Darwin write fence. Supply absolute executable paths from your installation. Each case takes exactly the tools its provider needs.
 ```sh
 python3 tests/hosts/acp_live/run.py full --budget 5 --node /absolute/node --claude /absolute/claude
+python3 tests/hosts/acp_live/run.py kiro --budget 1 --kiro /absolute/kiro-cli
+python3 tests/hosts/acp_live/run.py codex --budget 1 --node /absolute/node
 ```
+The other Claude cases take the same `--node` and `--claude` arguments as `full`, for example `run.py deny --budget 1 --no-persist`. The budget is the required maximum for a case. A failed step stops the case and can leave some of that budget unused.
 
 | Case | Budget | Checks |
 | --- | ---: | --- |
@@ -29,21 +33,66 @@ python3 tests/hosts/acp_live/run.py full --budget 5 --node /absolute/node --clau
 | `allow` | 1 | Owner approval selects the native once option, the matched Bash tool completes and the directory appears. |
 | `recover` | 2 | Seeds a fresh session with a random code, then restarts and requests only the code without putting it in the second prompt. |
 | `timeout` | 1 | Runs the 155-second atomic-file soak with Node’s test runner and observes native refusal, timeout, backgrounding or completion under the Bash defaults. This case is independently selected and omitted by `full`. |
+| `kiro` | 1 | Opens a Kiro session, runs one turn that must answer `READY`, then checks Modes: lists the modes the connector reports, switches to another listed mode, confirms it is current and switches back. If Kiro reports no modes, the evidence records Modes as not available and the case still passes. |
+| `codex` | 1 | Probes the Codex adapter. If the session opens, it runs one `READY` turn. Otherwise it records how far the adapter got. The outcome is the result: the case fails only when the harness itself fails. |
 
-For example, `run.py deny --budget 1 --no-persist` takes the same `--node` and `--claude` arguments as the full example. Individual nonrecovery runs are ephemeral. The full and recovery cases require persistence, and `--no-persist` is rejected for those cases. The recovery check requires an actual `session/load` on a new process group and the same native session ID. It also checks the complete outgoing recovery prompt for the absence of the code.
+Individual nonrecovery Claude runs are ephemeral with `--no-persist`. The full and recovery cases require persistence, and `--no-persist` is rejected for those cases and for Kiro and Codex. The recovery check requires an actual `session/load` on a new process group and the same native session ID. The tap refuses any prompt that contains the recovery code, so the recovery prompt is checked before it reaches Claude.
+
+The post-cancel check accepts three routes. `shared` keeps the agent process and its Agent Ops binding. `reaped` replaces the agent after the core reaped the session and issued a new binding. `reconnected` replaces the agent from inside the connector, which reloads the native session with the binding it last received (the known gap in `connectors/acp/README.md`).
+
+## How a case launches
+Each case builds a provider package in its run folder from the repository manifest (`providers/claude-code`, `providers/kiro` or `providers/codex`) and serves it through `SessionConfig(connectors={"acp": ...}, providers=(package,))`, the composition the process host uses in production. The registry reads that package, and the process host starts the connector program, keyed `connector:<provider id>:acp`, with the minimal environment.
+
+The built-in manifests name bare programs (`claude-agent-acp`, `kiro-cli`, `codex-acp`) that the connector resolves on its fixed `PATH` of `/usr/bin:/bin:/usr/sbin:/sbin`, which cannot reach user installations. The harness therefore overrides only the launch in the package's connector settings. Element 0 becomes the absolute installation: `node` with the adapter entry for Claude and Codex, `kiro-cli` for Kiro. The manifest's remaining arguments stay, so Kiro still runs `kiro-cli acp`. The Claude settings also gain the installed-file members that the manifest leaves out (`requires`, `toolVersion` and `CLAUDE_CODE_EXECUTABLE`), as the connector tests add them.
+
+The overridden command starts `acp_tap.py` in front of the agent. The tap forwards every line unchanged after recording it, counts prompts against the case budget across every agent process of the run, and refuses a prompt over budget or one that carries a forbidden value. The agent stays in the tap's process group, so the connector reaps both together.
 
 ## Files written during a run
+Each case gets a private `.live-<random>/` directory at the worktree root. The launcher removes it when pytest exits.
 
-Each case gets a private `.live-<random>/` directory at the worktree root. The real Service writes its database, lock and Unix socket under `store/`. The managed Host and provider use `scratch/` for watchdog locks and process temporary files, and pytest writes its cache under `cache/`. The launcher removes the temporary run directory when pytest exits.
+| Folder | Contents |
+| --- | --- |
+| `store/` | The real Service's database, lock and Unix socket. |
+| `providers/` | The provider package with the live launch settings. |
+| `scratch/` | The process host's watchdog locks and the connector program's scratch. The connector keeps `macp-acp-sessions/` there with one private folder per session, which is the agent's `TMPDIR`. |
+| `tap/` | `frames.jsonl` with the recorded frames, the prompt counter and, for the recovery checks, the SHA-256 digest of the recovery code. |
+| `cache/` | The pytest cache. |
+
+The tap records methods, ids, permission requests, tool updates, stop reasons and error codes. It omits prompt text, agent message text, MCP server descriptors (which carry the Agent Ops credential) and account replies.
 
 | Case | Writes beneath `.live-<random>/project/` |
 | --- | --- |
 | `full` | `sample.txt` for the nested guide and `probe-shell-dir/` after the allow decision. The deny and cancel turns expect no project writes. |
 | `guide` | `sample.txt` for the nested guide. |
-| `deny`, `cancel`, `recover` | No expected project files. |
+| `deny`, `cancel`, `recover`, `kiro`, `codex` | No expected project files. |
 | `allow` | `probe-shell-dir/`, created by the approved Bash command. |
 | `timeout` | Copies `atomic-file-soak.test.cjs` into the project. If the tool runs, it creates `atomic-file-soak/`, repeatedly writes `snapshot.next` and renames it to `snapshot.json`, and reads snapshots concurrently to verify their hashes and monotonic revisions. It creates `atomic-file-soak/complete` only after 155 seconds of successful checks and a consistent final read. |
 
-Full and recovery runs may also write a native Claude transcript at `~/.claude/projects/<encoded-project-path>/<native-session-uuid>.jsonl`. The fresh bucket encodes the absolute `.live-<random>/project` path by replacing non-alphanumeric characters with hyphens. The transcript contains the recovery prompt and code and remains in that bucket after the temporary run directory is removed.
+### Writes under the home folder
+The fence grants each agent tool only its own state folders, and every write elsewhere fails. What a tool writes inside its grant is its own behaviour.
 
-The launcher reports a separate redacted results file at `tests/hosts/acp_live/.artifacts/<case>-<random-id>.jsonl`. It records fixed scenario names, Boolean checks, known native statuses and bounded measurements. Session IDs, process IDs, credentials, recovery codes, paths, raw tool output and prompt text are omitted. A native timeout finding requires a correlated native report. A missing approval card can show an early Bash failure or refusal, but leaves the default timeout unmeasured. Backgrounding and successful completion are recorded separately from timeout.
+| Provider | Granted | Expected writes |
+| --- | --- | --- |
+| Claude Code, `full` and `recover` | A new transcript bucket under `~/.claude/projects/` | A native transcript at `~/.claude/projects/<encoded-project-path>/<native-session-uuid>.jsonl`. The fresh bucket encodes the absolute `.live-<random>/project` path by replacing non-alphanumeric characters with hyphens. The transcript contains the recovery prompt and code and remains after the run directory is removed. |
+| Claude Code, other cases | Nothing | None. |
+| Kiro | `~/.kiro/sessions/` and `~/Library/Application Support/kiro-cli/` | The saved session under `~/.kiro/sessions/`, and the CLI database, which holds Kiro’s login and history and which Kiro updates when it refreshes the login. Both remain after the run. Kiro’s settings, steering and agent folders stay unwritable. |
+| Codex | `~/.codex/`, except `config.toml` and `AGENTS.md` | A rollout file under `~/.codex/sessions/<year>/<month>/<day>/`, logs, state databases, the input history and the refreshed login. All remain after the run. |
+
+Kiro and Codex also read their own user configuration, so MCP servers configured there may start during the turn. Codex runs its own tool commands under Seatbelt, which cannot nest inside the fence, so the Codex turn asks for no tools. If an agent fails on a write the fence refused, the denial appears in the unified log, for example `log show --last 15m --predicate 'sender == "Sandbox"'`.
+
+## Evidence
+The launcher reports a separate redacted results file at `tests/hosts/acp_live/.artifacts/<case>-<random-id>.jsonl`, one JSON object per line with a `step` label. It records fixed scenario names, Boolean checks, known native statuses, reason codes and bounded measurements. Session IDs, process IDs, credentials, recovery codes, mode names, paths, raw tool output and prompt text are omitted.
+
+| Step | Records |
+| --- | --- |
+| `start` | The case, provider, budget and, for Claude, whether native persistence is on. |
+| `connector` | Whether the process host launched the connector program (`hostLaunched`), whether it is a separate process (`separateProcess`) below the service (`connectorUnderService`), whether the agent started (`agentStarted`) below that connector (`agentUnderConnector`), and whether the agent's `TMPDIR` is the session folder inside the connector's scratch (`agentScratchInConnector`). |
+| `open`, `guide`, `seed`, `deny`, `allow`, `cancel`, `after-cancel`, `recover`, `timeout` | The Claude checks of each step. |
+| `kiro` | Whether the turn answered `READY`. |
+| `modes` | `available`, and when modes are listed: their count, whether the current mode is listed, and whether the switch, its confirmation and the switch back succeeded. A connector error gives its reason code. |
+| `codex-probe` | `outcome`, whether the tap started the adapter, whether `initialize` and `session/new` were answered or rejected, the number of advertised authentication methods, the `session/new` error code, the session's reason code when it did not open and the delivery failure when the turn failed. |
+| `finish` | The number of prompts sent and refused. |
+
+The `codex-probe` outcome is one of `turn-answered`, `turn-unexpected-reply`, `turn-failed`, `adapter-failed-to-start`, `adapter-stopped-before-initialize`, `initialize-rejected`, `auth-needed` and `open-failed`.
+
+A native timeout finding requires a correlated native report. A missing approval card can show an early Bash failure or refusal, but leaves the default timeout unmeasured. Backgrounding and successful completion are recorded separately from timeout.

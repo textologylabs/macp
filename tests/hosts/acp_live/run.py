@@ -1,4 +1,4 @@
-"""Launch one opt-in Claude ACP case under a Darwin filesystem write fence."""
+"""Launch one opt-in ACP live case under a Darwin filesystem write fence."""
 
 import argparse
 import ctypes
@@ -26,14 +26,41 @@ CASE_BUDGETS = {
     "allow": 1,
     "recover": 2,
     "timeout": 1,
+    "kiro": 1,
+    "codex": 1,
 }
+CASE_PROVIDERS = {case: "claude" for case in CASE_BUDGETS} | {"kiro": "kiro", "codex": "codex"}
+# The executables each provider's launch needs, as launcher options.
+PROVIDER_TOOLS = {"claude": ("node", "claude"), "kiro": ("kiro",), "codex": ("node",)}
 PERSISTENT_CASES = {"full", "recover"}
 PACKAGE = HERE / "node_modules" / "@agentclientprotocol" / "claude-agent-acp"
+CODEX_PACKAGE = HERE / "node_modules" / "@zed-industries" / "codex-acp"
+CODEX_VERSION = "0.16.0"
 TRANSCRIPT_NAME = "01234567-89ab-cdef-0123-456789abcdef.jsonl"
 
 
 def _home() -> Path:
     return Path(pwd.getpwuid(os.geteuid()).pw_dir).resolve(strict=True)
+
+
+def home_grants(provider: str) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Home folders the provider's agent tool writes its own state to, and files kept out.
+
+    Claude's transcript bucket is granted separately, per run. Kiro keeps its sessions
+    and its CLI database, including the login it refreshes, in these folders. Codex keeps
+    sessions, logs, state databases and its refreshed login in its home folder, and its
+    configuration stays read-only.
+    """
+    home = _home()
+    if provider == "kiro":
+        return (
+            home / ".kiro" / "sessions",
+            home / "Library" / "Application Support" / "kiro-cli",
+        ), ()
+    if provider == "codex":
+        codex = home / ".codex"
+        return (codex,), (codex / "config.toml", codex / "AGENTS.md")
+    return (), ()
 
 
 def _project_component(root: Path) -> str:
@@ -69,7 +96,7 @@ def _transcript_filter(bucket: Path) -> str:
     return f'(regex #"^{prefix}/{identifier}\\.jsonl$")'
 
 
-def _profile(root: Path, results: Path, bucket: Path | None) -> str:
+def _profile(root: Path, results: Path, bucket: Path | None, provider: str = "claude") -> str:
     result_filter = _literal("literal", results)
     rules = [
         "(version 1)",
@@ -80,6 +107,10 @@ def _profile(root: Path, results: Path, bucket: Path | None) -> str:
         f"(allow file-write-data {result_filter})",
         '(allow file-write-data (literal "/dev/null"))',
     ]
+    grants, kept = home_grants(provider)
+    rules.extend(f"(allow file-write* {_literal('subpath', path)})" for path in grants)
+    # Later rules take precedence, so these files stay unwritable inside a granted folder.
+    rules.extend(f"(deny file-write* {_literal('literal', path)})" for path in kept)
     if bucket is not None:
         bucket_filter = _literal("literal", bucket)
         transcript_filter = _transcript_filter(bucket)
@@ -111,7 +142,7 @@ def _check_operation():
     return operation
 
 
-def require_fence(run_root: Path, results: Path, persist: bool) -> None:
+def require_fence(run_root: Path, results: Path, persist: bool, provider: str = "claude") -> None:
     """Fail closed before the fixture creates a result, store, or vendor process."""
     if sys.platform != "darwin" or os.environ.get("MACP_ACP_LIVE_FENCED") != "1":
         raise RuntimeError("The ACP live test requires the Darwin fenced launcher")
@@ -141,10 +172,21 @@ def require_fence(run_root: Path, results: Path, persist: bool) -> None:
         home / ".claude" / "projects",
         home / "Library" / "Keychains",
         home / "Library" / "Keychains" / "login.keychain-db",
+        home / ".kiro" / "settings",
+        home / ".kiro" / "steering",
+        home / ".codex" / "config.toml",
         TREE,
         TREE / ".git",
         Path("/private/tmp"),
     ]
+    grants, kept = home_grants(provider)
+    denied_paths.extend(kept)
+    if provider != "codex":
+        denied_paths.extend([home / ".codex", home / ".codex" / "auth.json"])
+    if provider != "kiro":
+        denied_paths.append(home / ".kiro" / "sessions")
+    if any(path.is_dir() and not check("file-write-data", path) for path in grants):
+        raise RuntimeError("Darwin sandbox did not grant the agent tool its state folders")
     if persist:
         bucket = _bucket(run_root)
         if os.path.lexists(bucket):
@@ -160,7 +202,7 @@ def require_fence(run_root: Path, results: Path, persist: bool) -> None:
 
 def _executable(path: Path) -> Path:
     if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError("Node and Claude must be supplied as absolute executable files")
+        raise ValueError("Agent tools must be supplied as absolute executable files")
     return path.resolve(strict=True)
 
 
@@ -179,22 +221,47 @@ def _entry() -> Path:
     return entry
 
 
+def _codex_entry() -> Path:
+    entry = CODEX_PACKAGE / "bin" / "codex-acp.js"
+    metadata = CODEX_PACKAGE / "package.json"
+    if not entry.is_file() or entry.resolve() != entry or metadata.resolve() != metadata:
+        raise ValueError("Install the pinned Codex ACP adapter into the worktree with npm ci")
+    package = json.loads(metadata.read_text(encoding="utf-8"))
+    if (
+        package.get("name") != "@zed-industries/codex-acp"
+        or package.get("version") != CODEX_VERSION
+        or package.get("bin") != {"codex-acp": "bin/codex-acp.js"}
+    ):
+        raise ValueError("The installed Codex ACP adapter does not match the pinned package")
+    return entry
+
+
 def _parse(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASE_BUDGETS)
     parser.add_argument("--budget", required=True, type=int)
-    parser.add_argument("--node", required=True, type=Path)
-    parser.add_argument("--claude", required=True, type=Path)
+    parser.add_argument("--node", type=Path)
+    parser.add_argument("--claude", type=Path)
+    parser.add_argument("--kiro", type=Path)
     parser.add_argument("--no-persist", action="store_true")
     args = parser.parse_args(argv)
     if args.budget != CASE_BUDGETS[args.case]:
         parser.error(f"{args.case} requires --budget {CASE_BUDGETS[args.case]}")
     if args.no_persist and args.case in PERSISTENT_CASES:
         parser.error("full and recover require persistence")
+    provider = CASE_PROVIDERS[args.case]
+    if args.no_persist and provider != "claude":
+        parser.error("--no-persist applies to the Claude cases only")
+    tools = PROVIDER_TOOLS[provider]
+    for tool in ("node", "claude", "kiro"):
+        given = getattr(args, tool) is not None
+        if given != (tool in tools):
+            needed = " ".join(f"--{name}" for name in tools)
+            parser.error(f"{args.case} takes exactly {needed}")
     return args
 
 
-def _child_environment(root, results, node, entry, claude):
+def _child_environment(root, results, provider, tools):
     home = _home()
     name = pwd.getpwuid(os.geteuid()).pw_name
     return {
@@ -208,9 +275,8 @@ def _child_environment(root, results, node, entry, claude):
         "MACP_ACP_LIVE_TMP": str(root),
         "MACP_ACP_LIVE_RESULTS": str(results),
         "MACP_ACP_LIVE_FENCED": "1",
-        "MACP_ACP_LIVE_NODE": str(node),
-        "MACP_ACP_LIVE_ENTRY": str(entry),
-        "MACP_ACP_LIVE_CLAUDE": str(claude),
+        "MACP_ACP_LIVE_PROVIDER": provider,
+        **{f"MACP_ACP_LIVE_{name.upper()}": str(path) for name, path in tools.items()},
     }
 
 
@@ -219,8 +285,12 @@ def main(argv=None) -> int:
     try:
         if sys.platform != "darwin" or not SANDBOX_EXEC.is_file():
             raise ValueError("The ACP live launcher requires Darwin sandbox-exec")
-        node, claude = _executable(args.node), _executable(args.claude)
-        entry = _entry()
+        provider = CASE_PROVIDERS[args.case]
+        tools = {name: _executable(getattr(args, name)) for name in PROVIDER_TOOLS[provider]}
+        if provider == "claude":
+            tools["entry"] = _entry()
+        elif provider == "codex":
+            tools["entry"] = _codex_entry()
         python = TREE / ".venv" / "bin" / "python"
         if not python.is_file() or not os.access(python, os.X_OK):
             raise ValueError("Install the project virtual environment first")
@@ -241,7 +311,7 @@ def main(argv=None) -> int:
             command = [
                 str(SANDBOX_EXEC),
                 "-p",
-                _profile(root, results, bucket),
+                _profile(root, results, bucket, provider),
                 str(python),
                 "-B",
                 "-m",
@@ -263,7 +333,7 @@ def main(argv=None) -> int:
             status = subprocess.run(
                 command,
                 cwd=TREE,
-                env=_child_environment(root, results, node, entry, claude),
+                env=_child_environment(root, results, provider, tools),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

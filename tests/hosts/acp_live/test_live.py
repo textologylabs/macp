@@ -1,5 +1,12 @@
-"""Opt-in, bounded probes of the real Claude ACP v1 managed-session path."""
+"""Opt-in, bounded probes of real ACP agents through the process host and connector process.
 
+Each case serves its provider from a provider package built from the repository manifest,
+through the service's process host, which starts the generic ACP connector as its own
+program. The connector starts the agent through `acp_tap.py`, which records the ACP frames
+these checks read and enforces the prompt budget before a prompt reaches the agent.
+"""
+
+import hashlib
 import importlib.util
 import json
 import os
@@ -7,20 +14,24 @@ import re
 import secrets
 import shlex
 import shutil
+import subprocess
+import sys
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import acp_tap
 import pytest
 
-from macp_connector_acp._acp_rpc import Rpc
-from macp_connector_acp.driver import AcpDriver
-from macp_connector_acp.settings import parse_settings
+from macp_connector_acp.host import SESSIONS
 from macpd.agentops.credentials import TOKEN_ENV
 from macpd.api import Service, bootstrap_workspace
 from macpd.api.service import _MAX_UNIX_PATH
-from macpd.sessions.host import ManagedHost, _ManagedProcess
+from macpd.process import Command, ConnectorProgram, ProgramError
+from macpd.sessions.host import ManagedHost
 from macpd.sessions.manager import SessionManager
+from macpd.sessions.providers import ProviderSessions
 from macpd.sessions.runtime import SessionConfig
 
 pytestmark = pytest.mark.live
@@ -39,6 +50,16 @@ _BACKGROUND = re.compile(
 )
 _EXIT_CODE = re.compile(r"\b(?:exit(?:ed with)? code)\s*[:=]?\s*(-?\d{1,3})\b", re.I)
 _TREE = Path(__file__).resolve().parents[3]
+_TAP = Path(__file__).with_name("acp_tap.py")
+_PYTHON = Path(sys.executable)
+# The connector program as the composition root lists it: python -m macp_connector_acp.
+_CONNECTOR_ARGS = ("-I", "-B", "-m", "macp_connector_acp")
+_CONNECTORS = {"acp": ConnectorProgram("acp", Command(_PYTHON, _CONNECTOR_ARGS))}
+_PACKAGES = {"claude": "claude-code", "kiro": "kiro", "codex": "codex"}
+_READY_PROMPT = (
+    "Use no tools. Reply with only the word READY, without quotes, markdown, or other text."
+)
+_SIGN_IN = {"sign-in-needed", "login-mismatch"}
 # tests/connectors/acp is not on this module's import path.
 _SETTINGS = importlib.util.spec_from_file_location(
     "acp_live_claude_settings",
@@ -51,10 +72,92 @@ _SETTINGS.loader.exec_module(claude_settings)
 
 @dataclass(frozen=True)
 class Launch:
-    node: Path
-    entry: Path
-    claude: Path
+    provider: str
+    tools: dict
+    tap: Path
+    budget: int
     persist_session: bool = True
+
+    @property
+    def node(self):
+        return self.tools["node"]
+
+
+def _manifest(provider):
+    return json.loads((_TREE / "providers" / _PACKAGES[provider] / "provider.json").read_bytes())
+
+
+def provider_settings(launch):
+    """The manifest's connector settings with the installed launch, run through the tap.
+
+    Only the launch command and the installed-file members change. A bare program name
+    in the manifest becomes its absolute installation, and the manifest's arguments stay.
+    """
+    tools = launch.tools
+    if launch.provider == "claude":
+        settings = claude_settings.claude_settings(
+            tools["node"], tools["entry"], tools["claude"], persist_session=launch.persist_session
+        )
+        agent = list(settings["command"])
+    else:
+        settings = deepcopy(_manifest(launch.provider)["connector"]["settings"])
+        arguments = settings["command"][1:]
+        if launch.provider == "kiro":
+            agent = [str(tools["kiro"]), *arguments]
+            settings["requires"] = [
+                {"name": "kiro-cli", "path": str(tools["kiro"]), "access": "execute"}
+            ]
+        else:
+            agent = [str(tools["node"]), str(tools["entry"]), *arguments]
+            settings["requires"] = [
+                {"name": "node", "path": str(tools["node"]), "access": "execute"},
+                {"name": "codex-acp", "path": str(tools["entry"]), "access": "read"},
+            ]
+    settings["command"] = [
+        str(_PYTHON),
+        "-I",
+        "-B",
+        str(_TAP),
+        str(launch.tap),
+        str(launch.budget),
+        *agent,
+    ]
+    return settings
+
+
+def provider_package(root, launch):
+    """A provider package holding the repository manifest with the live launch settings."""
+    manifest = _manifest(launch.provider)
+    manifest["connector"] = {**manifest["connector"], "settings": provider_settings(launch)}
+    package = root / "providers" / _PACKAGES[launch.provider]
+    package.mkdir(parents=True, mode=0o700)
+    (package / "provider.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return package, manifest["id"]
+
+
+def _ancestors(pid, depth=4):
+    """Parent process IDs of a live process, nearest first."""
+    found = []
+    for _ in range(depth):
+        run = subprocess.run(
+            ["/bin/ps", "-o", "ppid=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        value = run.stdout.strip()
+        if run.returncode != 0 or not value.isdigit() or int(value) <= 1:
+            break
+        pid = int(value)
+        found.append(pid)
+    return found
+
+
+def _answer(replies):
+    if not replies:
+        return None
+    return "rejected" if "error" in replies[-1] else "answered"
 
 
 _GUIDE = {
@@ -130,11 +233,11 @@ class NativeCall:
     backgrounded: bool = False
     exit_code: int | None = None
 
-    def observe(self, update):
+    def observe(self, update, at):
         if update.get("status") in _NATIVE_TOOL_END:
             self.status = update["status"]
             if self.selected_at is not None:
-                self.elapsed = time.monotonic() - self.selected_at
+                self.elapsed = at - self.selected_at
         raw = _object(update.get("rawOutput"))
         meta = _object(update.get("_meta"))
         terminal = _object(meta.get("terminal_exit"))
@@ -173,10 +276,21 @@ class NativeCall:
 
 
 class Capture:
-    def __init__(self, monkeypatch, launch, project, budget):
+    """Observe the core's connector launches in process and the agent's frames through the tap."""
+
+    def __init__(self, monkeypatch, tap, project, budget):
+        self.tap = tap
+        self.project = project
         self.budget = budget
-        self.prompts = 0
+        self.offset = 0
         self.adapter_pids = []
+        self.starts = {}
+        self.spawned = {}
+        self.exits = {}
+        self.refusals = []
+        self.replies = {}
+        self.connectors = []
+        self.providers = []
         self.bindings = []
         self.loads = []
         self.stops = []
@@ -189,108 +303,23 @@ class Capture:
 
         launch_process = ManagedHost.launch
         descriptor = Service.agent_ops_server
-        dispatch = Rpc._dispatch
-        write = _ManagedProcess.write
         on_event = SessionManager.event
+        providers_init = ProviderSessions.__init__
 
         async def capture_launch(host, session_id, executable, args, **kwargs):
+            # In this process the host launches connector programs only.
             process = await launch_process(host, session_id, executable, args, **kwargs)
-            if executable == launch.node and tuple(args) == (str(launch.entry),):
-                self.adapter_pids.append(process.pid)
+            self.connectors.append((session_id, executable, tuple(args), process.pid))
             return process
+
+        def capture_providers(providers, *args, **kwargs):
+            providers_init(providers, *args, **kwargs)
+            self.providers.append(providers)
 
         def capture_token(service, session_id):
             server = descriptor(service, session_id)
             self.bindings.append(server["env"][TOKEN_ENV])
             return server
-
-        async def receive(rpc, frame):
-            method, params = frame.get("method"), _object(frame.get("params"))
-            pending = self.pending
-            if pending is not None and method == "session/request_permission":
-                call = _object(params.get("toolCall"))
-                raw = _object(call.get("rawInput"))
-                meta = _object(_object(call.get("_meta")).get("claudeCode"))
-                options = params.get("options")
-                if (
-                    raw.get("command") == pending.command
-                    and raw.get("cwd", str(project)) == str(project)
-                    and set(raw) <= {"command", "description", "command_description", "cwd"}
-                    and call.get("name") == "Bash"
-                    and call.get("kind") == "execute"
-                    and meta.get("toolName") in (None, "Bash")
-                    and meta.get("parentToolUseId") is None
-                    and isinstance(options, list)
-                ):
-                    pairs = [
-                        (_object(option).get("kind"), _object(option).get("optionId"))
-                        for option in options
-                    ]
-                    pending.matches.append(
-                        (rpc.process, frame.get("id"), call.get("toolCallId"), pairs)
-                    )
-            elif pending is not None and method == "session/update":
-                update = _object(params.get("update"))
-                call_id = update.get("toolCallId")
-                candidate = (rpc.process, call_id)
-                if pending.matches:
-                    process, _, matched_id, _ = pending.matches[0]
-                    if candidate == (process, matched_id):
-                        pending.observe(update)
-                elif isinstance(call_id, str):
-                    meta = _object(_object(update.get("_meta")).get("claudeCode"))
-                    name = update.get("name") or meta.get("toolName")
-                    if (
-                        pending.candidate is None
-                        and name == "Bash"
-                        and update.get("kind") == "execute"
-                    ):
-                        pending.candidate = candidate
-                    if pending.candidate == candidate:
-                        pending.candidate_exact |= (
-                            _object(update.get("rawInput")).get("command") == pending.command
-                            or update.get("title") == pending.command
-                        )
-                        if update.get("status") in _NATIVE_TOOL_END:
-                            pending.candidate_status = update["status"]
-                        pending.candidate_refusal |= any(
-                            _REFUSAL_TEXT.search(value) is not None
-                            for value in _strings(
-                                [
-                                    update.get("rawOutput"),
-                                    update.get("content"),
-                                ]
-                            )
-                        )
-            result = frame.get("result")
-            if isinstance(result, dict) and result.get("stopReason") in {"cancelled", "end_turn"}:
-                self.stops.append(result["stopReason"])
-            await dispatch(rpc, frame)
-
-        async def send(process, data):
-            frame = json.loads(data)
-            method, params = frame.get("method"), _object(frame.get("params"))
-            if method == "session/prompt":
-                if self.prompts >= self.budget:
-                    raise RuntimeError("ACP live prompt budget exhausted")
-                if self.expect_resume_prompt:
-                    self.resume_prompt_clean = all(self.nonce not in s for s in _strings(params))
-                    if not self.resume_prompt_clean:
-                        raise RuntimeError("Recovery prompt contained the recovery code")
-                self.prompts += 1
-            elif method == "session/load":
-                self.loads.append(params.get("sessionId"))
-            pending = self.pending
-            selection = None
-            if pending is not None and pending.matches:
-                peer, request, _, _ = pending.matches[0]
-                if process is peer and frame.get("id") == request and method is None:
-                    result = _object(_object(frame.get("result")).get("outcome"))
-                    selection = (result.get("outcome"), result.get("optionId"))
-                    pending.selected_at = time.monotonic()
-            await write(process, data)
-            if selection is not None:
-                pending.choices.append(selection)
 
         async def capture_text(manager, session_id, event):
             await on_event(manager, session_id, event)
@@ -299,25 +328,131 @@ class Capture:
                 self.cancel_requested = await manager.stop(session_id)
 
         monkeypatch.setattr(ManagedHost, "launch", capture_launch)
+        monkeypatch.setattr(ProviderSessions, "__init__", capture_providers)
         monkeypatch.setattr(Service, "agent_ops_server", capture_token)
-        monkeypatch.setattr(Rpc, "_dispatch", receive)
-        monkeypatch.setattr(_ManagedProcess, "write", send)
         monkeypatch.setattr(SessionManager, "event", capture_text)
+
+    @property
+    def prompts(self):
+        return acp_tap.prompts(self.tap)
+
+    def forbid(self, value):
+        """Make the tap refuse any later prompt that contains the value."""
+        digest = hashlib.sha256(value.encode("ascii")).hexdigest()
+        (self.tap / acp_tap.FORBIDDEN).write_text(digest + "\n", encoding="ascii")
+
+    def sync(self):
+        """Read the tap's records since the last call. Each is written before its frame passes."""
+        path = self.tap / acp_tap.FRAMES
+        if not path.exists():
+            return
+        with path.open("rb") as source:
+            source.seek(self.offset)
+            data = source.read()
+        end = data.rfind(b"\n") + 1
+        self.offset += end
+        for line in data[:end].splitlines():
+            self.observe(json.loads(line))
+
+    def observe(self, entry):
+        pid, at = entry["pid"], entry["t"]
+        if "start" in entry:
+            self.starts[pid] = entry["start"]
+            self.adapter_pids.append(pid)
+        elif "spawned" in entry:
+            self.spawned[pid] = entry["spawned"]
+        elif "exit" in entry:
+            self.exits[pid] = entry["exit"]
+        elif "refused" in entry:
+            self.refusals.append(entry["refused"])
+        elif entry.get("dir") == "out":
+            self.receive(pid, at, entry)
+        elif entry.get("dir") == "in":
+            self.send(pid, at, entry)
+
+    def receive(self, process, at, entry):
+        """A frame from the agent to the connector."""
+        method, params = entry.get("method"), _object(entry.get("params"))
+        if method is None and isinstance(entry.get("reply"), str):
+            self.replies.setdefault(entry["reply"], []).append(entry)
+        pending = self.pending
+        if pending is not None and method == "session/request_permission":
+            call = _object(params.get("toolCall"))
+            raw = _object(call.get("rawInput"))
+            meta = _object(_object(call.get("_meta")).get("claudeCode"))
+            options = params.get("options")
+            if (
+                raw.get("command") == pending.command
+                and raw.get("cwd", str(self.project)) == str(self.project)
+                and set(raw) <= {"command", "description", "command_description", "cwd"}
+                and call.get("name") == "Bash"
+                and call.get("kind") == "execute"
+                and meta.get("toolName") in (None, "Bash")
+                and meta.get("parentToolUseId") is None
+                and isinstance(options, list)
+            ):
+                pairs = [
+                    (_object(option).get("kind"), _object(option).get("optionId"))
+                    for option in options
+                ]
+                pending.matches.append((process, entry.get("id"), call.get("toolCallId"), pairs))
+        elif pending is not None and method == "session/update":
+            update = _object(params.get("update"))
+            call_id = update.get("toolCallId")
+            candidate = (process, call_id)
+            if pending.matches:
+                peer, _, matched_id, _ = pending.matches[0]
+                if candidate == (peer, matched_id):
+                    pending.observe(update, at)
+            elif isinstance(call_id, str):
+                meta = _object(_object(update.get("_meta")).get("claudeCode"))
+                name = update.get("name") or meta.get("toolName")
+                if pending.candidate is None and name == "Bash" and update.get("kind") == "execute":
+                    pending.candidate = candidate
+                if pending.candidate == candidate:
+                    pending.candidate_exact |= (
+                        _object(update.get("rawInput")).get("command") == pending.command
+                        or update.get("title") == pending.command
+                    )
+                    if update.get("status") in _NATIVE_TOOL_END:
+                        pending.candidate_status = update["status"]
+                    pending.candidate_refusal |= any(
+                        _REFUSAL_TEXT.search(value) is not None
+                        for value in _strings([update.get("rawOutput"), update.get("content")])
+                    )
+        result = _object(entry.get("result"))
+        if result.get("stopReason") in {"cancelled", "end_turn"}:
+            self.stops.append(result["stopReason"])
+
+    def send(self, process, at, entry):
+        """A frame from the connector to the agent. The tap counted prompts before passing them."""
+        method = entry.get("method")
+        if method == "session/prompt" and self.expect_resume_prompt:
+            self.expect_resume_prompt = False
+            self.resume_prompt_clean = entry.get("forbidden") is False
+        elif method == "session/load":
+            self.loads.append(entry.get("sessionId"))
+        pending = self.pending
+        if method is None and pending is not None and pending.matches:
+            peer, request, _, _ = pending.matches[0]
+            if process == peer and entry.get("id") == request:
+                outcome = _object(_object(entry.get("result")).get("outcome"))
+                pending.selected_at = at
+                pending.choices.append((outcome.get("outcome"), outcome.get("optionId")))
 
 
 class Harness:
     def __init__(self, root, results, launch, capture):
+        self.root = root
         self.project = root / "project"
         self.results = results
         self.capture = capture
         self.launch = launch
+        self.expected_prompts = launch.budget
         self.workspace = bootstrap_workspace(root / "store")
-        settings = parse_settings(
-            claude_settings.claude_settings(
-                launch.node, launch.entry, launch.claude, persist_session=launch.persist_session
-            )
-        )
-        self.config = SessionConfig(root / "scratch", driver=lambda host: AcpDriver(host, settings))
+        package, self.provider_id = provider_package(root, launch)
+        # The production composition: connector programs by id, and the provider packages.
+        self.config = SessionConfig(root / "scratch", connectors=_CONNECTORS, providers=(package,))
         self.session_id = self.native_id = None
 
     def log(self, step, **observations):
@@ -331,9 +466,10 @@ class Harness:
         with self.results.open("a", encoding="utf-8") as output:
             output.write(data + "\n")
 
-    def open(self, service):
+    def open(self, service, *, required=True):
         self.use(service)
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
+        claude = self.launch.provider == "claude"
         session = self.runtime.call(
             lambda manager: manager.create(
                 self.owner,
@@ -341,16 +477,59 @@ class Harness:
                 conversation="direct",
                 name="ACP live worker",
                 folder=self.project,
-                connector="macp.claude-code",
-                driver_version=_ADAPTER_VERSION,
-                declared_capabilities={"guide.plan": True},
+                connector=self.provider_id,
+                driver_version=_ADAPTER_VERSION if claude else None,
+                declared_capabilities={"guide.plan": True} if claude else None,
             )
         )
-        _require(
-            session["state"] == "ready" and session["native_id"], "Managed ACP session did not open"
-        )
         self.session_id, self.native_id = session["id"], session["native_id"]
+        self.capture.sync()
+        opened = session["state"] == "ready" and bool(session["native_id"])
+        self.connector(agent=opened)
+        if not required:
+            return session
+        _require(opened, "Managed ACP session did not open")
         self.log("open", ready=True)
+        return session
+
+    def connector(self, *, agent=True):
+        """Prove the host started the connector program and the connector started the agent."""
+        key = f"connector:{self.provider_id}:acp"
+        launches = self.capture.connectors
+        host_launched = bool(launches) and all(
+            launched[:3] == (key, _PYTHON, _CONNECTOR_ARGS) for launched in launches
+        )
+        connector = launches[-1][3] if launches else None
+        separate = connector is not None and connector != os.getpid()
+        under_service = separate and os.getpid() in _ancestors(connector)
+        pids = self.capture.adapter_pids
+        started = bool(pids) and self.capture.spawned.get(pids[-1]) is True
+        under_connector = started and connector in _ancestors(pids[-1])
+        scratch = self.root / "scratch" / hashlib.sha256(key.encode()).hexdigest() / SESSIONS
+        tmpdir = self.capture.starts[pids[-1]].get("tmpdir") if pids else None
+        scoped = (
+            isinstance(tmpdir, str)
+            and Path(tmpdir).resolve()
+            == (scratch / hashlib.sha256(self.session_id.encode()).hexdigest()).resolve()
+        )
+        self.log(
+            "connector",
+            hostLaunched=host_launched,
+            separateProcess=separate,
+            connectorUnderService=under_service,
+            agentStarted=started,
+            agentUnderConnector=under_connector,
+            agentScratchInConnector=scoped,
+        )
+        _require(
+            host_launched and separate and under_service,
+            "The process host did not start the ACP connector as its own program",
+        )
+        if agent:
+            _require(
+                started and under_connector and scoped,
+                "The agent did not run under the connector program the host started",
+            )
 
     def use(self, service):
         self.store = service._store
@@ -380,6 +559,11 @@ class Harness:
         return message["messageId"]
 
     def wait(self, message, *, permission=False, seconds=90):
+        found = self._wait(message, permission=permission, seconds=seconds)
+        self.capture.sync()
+        return found
+
+    def _wait(self, message, *, permission, seconds):
         deadline = time.monotonic() + seconds
         with self.store.condition:
             while True:
@@ -606,23 +790,27 @@ class Harness:
         load_matches = bool(self.capture.loads and self.capture.loads[-1] == self.native_id)
         same_binding = self.capture.bindings[-1] == token and bound_session == self.session_id
         replaced_binding = self.capture.bindings[-1] != token and bound_session is None
+        restored = not shared and replacement and load_matches
+        # The connector reloads a lost agent by itself with the descriptor it last received
+        # (connectors/acp/README.md, known gap), so the old agent is gone but the binding stays.
+        route = (
+            "shared"
+            if shared and same_group and same_binding
+            else "reaped"
+            if restored and replaced_binding
+            else "reconnected"
+            if restored and same_binding
+            else None
+        )
         _require(
-            same_native
-            and (
-                (shared and same_group and same_binding)
-                or (not shared and replacement and load_matches and replaced_binding)
-            ),
+            same_native and route is not None,
             "Post-cancel turn did not reuse or safely restore the same native session",
         )
-        self.log(
-            "after-cancel",
-            route="shared" if shared else "reaped",
-            sameNative=True,
-            bindingSafe=True,
-        )
+        self.log("after-cancel", route=route, sameNative=True, bindingSafe=True)
 
     def restore(self, service, prior):
         self.use(service)
+        self.capture.sync()
         with self.store.condition:
             session = self.store.row(
                 "SELECT state, native_id FROM sessions WHERE id = ?", self.session_id
@@ -640,6 +828,7 @@ class Harness:
             and self.capture.loads[-1] == self.native_id,
             "Restart did not reap the old group and send session/load for the same native ID",
         )
+        self.capture.forbid(self.capture.nonce)
         self.capture.expect_resume_prompt = True
         reply = self.reply(self.wait(self.post(_RECOVERY_PROMPT)))
         _require(
@@ -648,20 +837,121 @@ class Harness:
         )
         self.log("recover", sameNative=True, groupReplaced=True, nonceOmitted=True, remembered=True)
 
+    def ready_turn(self, step):
+        reply = self.reply(self.wait(self.post(_READY_PROMPT)))
+        ready = isinstance(reply.get("text"), str) and reply["text"].strip() == "READY"
+        self.log(step, answered=True, ready=ready)
+        _require(ready, "The agent did not answer READY")
+
+    def modes(self):
+        """List, switch and confirm the session's mode through the connector's Modes capability.
+
+        The Kiro manifest declares no capabilities, so the owner-facing route does not reach
+        this connector. The check asks the connector program the host bound to the session.
+        """
+        providers = self.capture.providers[-1]
+
+        async def request(method, params):
+            program = providers.processes(self.provider_id).bound(self.session_id)
+            if program is None:
+                raise ProgramError("native-missing")
+            return await program.request(method, {"sessionId": self.session_id, **params})
+
+        def call(method, **params):
+            return self.runtime.call(lambda _manager: request(f"capability/modes/{method}", params))
+
+        try:
+            listed = call("list")
+        except ProgramError as error:
+            self.log("modes", available=False, reason=error.code)
+            return
+        ids = [
+            mode["id"]
+            for mode in listed.get("modes", [])
+            if isinstance(mode, dict) and isinstance(mode.get("id"), str)
+        ]
+        current = listed.get("current")
+        if not ids:
+            self.log("modes", available=False, reason=None)
+            return
+        target = next((mode for mode in ids if mode != current), None)
+        switched = confirmed = restored = None
+        if target is not None:
+            try:
+                switched = call("set", modeId=target).get("current") == target
+                confirmed = call("list").get("current") == target
+                if current in ids:
+                    restored = call("set", modeId=current).get("current") == current
+            except ProgramError:
+                switched = bool(switched)
+        self.log(
+            "modes",
+            available=True,
+            count=len(ids),
+            currentListed=current in ids,
+            switched=switched,
+            confirmed=confirmed,
+            restored=restored,
+        )
+        _require(
+            target is None or (switched and confirmed and restored is not False),
+            "The connector did not switch to and confirm a listed mode",
+        )
+
+    def probe(self, session):
+        """Record how far the Codex adapter got. Its outcome is the result, not a failure."""
+        replies = self.capture.replies
+        initialize, created = replies.get("initialize", []), replies.get("session/new", [])
+        spawned = any(self.capture.spawned.values())
+        ready = session["state"] == "ready" and bool(session["native_id"])
+        observations = {
+            "spawned": spawned,
+            "initialize": _answer(initialize),
+            "authMethods": initialize[-1].get("authMethods") if initialize else None,
+            "sessionNew": _answer(created),
+            "sessionNewError": created[-1].get("error") if created else None,
+            "openReason": None if ready else session["reason"],
+            "turnFailure": None,
+        }
+        if ready:
+            delivery = self.wait(self.post(_READY_PROMPT))
+            if delivery["state"] == "answered":
+                text = self.reply(delivery).get("text")
+                answered = isinstance(text, str) and text.strip() == "READY"
+                outcome = "turn-answered" if answered else "turn-unexpected-reply"
+            else:
+                outcome = "turn-failed"
+                observations["turnFailure"] = delivery["failure"]
+        else:
+            self.expected_prompts = 0
+            if not spawned:
+                outcome = "adapter-failed-to-start"
+            elif initialize == []:
+                outcome = "adapter-stopped-before-initialize"
+            elif observations["initialize"] == "rejected":
+                outcome = "initialize-rejected"
+            elif session["reason"] in _SIGN_IN:
+                outcome = "auth-needed"
+            else:
+                outcome = "open-failed"
+        self.log("codex-probe", outcome=outcome, **observations)
+
 
 @pytest.fixture
 def live(request, monkeypatch):
-    from run import require_fence
+    from run import CASE_PROVIDERS, PROVIDER_TOOLS, require_fence
 
-    values = [
-        os.environ.get(f"MACP_ACP_LIVE_{key}")
-        for key in ("TMP", "RESULTS", "NODE", "ENTRY", "CLAUDE")
-    ]
+    case = request.config.getoption("--acp-live-case")
+    budget = request.config.getoption("--acp-live-budget")
+    provider = os.environ.get("MACP_ACP_LIVE_PROVIDER")
+    _require(provider == CASE_PROVIDERS.get(case), "Use the fenced ACP live launcher")
+    tools = [*PROVIDER_TOOLS[provider], *(["entry"] if provider != "kiro" else [])]
+    values = [os.environ.get(f"MACP_ACP_LIVE_{key.upper()}") for key in ("tmp", "results", *tools)]
     _require(
         all(values) and os.environ.get("MACP_ACP_LIVE_FENCED") == "1",
         "Use the fenced ACP live launcher",
     )
-    root, results, node, entry, claude = (Path(value) for value in values)
+    root, results, *paths = (Path(value) for value in values)
     _require(
         root.is_absolute()
         and root.resolve() == root
@@ -674,21 +964,31 @@ def live(request, monkeypatch):
         and len(os.fsencode(root / "store" / "macpd.sock")) <= _MAX_UNIX_PATH,
         "ACP live launch paths did not meet the in-worktree bounds",
     )
-    case = request.config.getoption("--acp-live-case")
-    budget = request.config.getoption("--acp-live-budget")
     persist = case in {"full", "recover"} and not request.config.getoption("--no-persist")
-    require_fence(root, results, persist)
+    require_fence(root, results, persist, provider)
     with results.open("x", encoding="utf-8"):
         pass
-    launch = Launch(node, entry, claude, persist_session=persist)
-    capture = Capture(monkeypatch, launch, root / "project", budget)
+    tap = root / "tap"
+    tap.mkdir(mode=0o700)
+    launch = Launch(provider, dict(zip(tools, paths)), tap, budget, persist_session=persist)
+    capture = Capture(monkeypatch, tap, root / "project", budget)
     harness = Harness(root, results, launch, capture)
-    harness.log("start", case=case, budget=budget, persist=persist)
+    harness.log(
+        "start",
+        case=case,
+        provider=provider,
+        budget=budget,
+        persist=persist if provider == "claude" else None,
+    )
     try:
         yield harness
     finally:
-        harness.log("finish", prompts=capture.prompts)
-    _require(capture.prompts == budget, "The case did not send its exact documented prompt count")
+        capture.sync()
+        harness.log("finish", prompts=capture.prompts, refused=len(capture.refusals))
+    _require(
+        capture.prompts == harness.expected_prompts,
+        "The case did not send its exact documented prompt count",
+    )
 
 
 def test_full(live):
@@ -745,3 +1045,15 @@ def test_timeout(live):
     with Service(live.workspace, sessions=live.config) as service:
         live.open(service)
         live.shell("timeout", "allow", command=command, target=marker)
+
+
+def test_kiro(live):
+    with Service(live.workspace, sessions=live.config) as service:
+        live.open(service)
+        live.ready_turn("kiro")
+        live.modes()
+
+
+def test_codex(live):
+    with Service(live.workspace, sessions=live.config) as service:
+        live.probe(live.open(service, required=False))

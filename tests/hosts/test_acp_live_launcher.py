@@ -1,4 +1,4 @@
-"""Offline tests for the real-Claude launcher. No vendor process is started."""
+"""Offline tests for the ACP live launcher. No vendor process is started."""
 
 import importlib.util
 import os
@@ -12,12 +12,40 @@ launcher = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(launcher)
 
 
+def _tools(case):
+    provider = launcher.CASE_PROVIDERS[case]
+    return [
+        item for tool in launcher.PROVIDER_TOOLS[provider] for item in (f"--{tool}", f"/{tool}")
+    ]
+
+
 @pytest.mark.parametrize(("case", "budget"), launcher.CASE_BUDGETS.items())
 def test_only_documented_prompt_budget_is_accepted(case, budget):
-    command = [case, "--node", "/node", "--claude", "/claude", "--budget"]
+    command = [case, *_tools(case), "--budget"]
     assert launcher._parse(command + [str(budget)]).budget == budget
     with pytest.raises(SystemExit, match="2"):
         launcher._parse(command + [str(budget + 1)])
+
+
+@pytest.mark.parametrize(
+    ("case", "tools"),
+    [
+        ("guide", ["--node", "/node"]),
+        ("guide", ["--node", "/node", "--claude", "/claude", "--kiro", "/kiro"]),
+        ("kiro", ["--node", "/node", "--kiro", "/kiro"]),
+        ("kiro", []),
+        ("codex", ["--node", "/node", "--claude", "/claude"]),
+    ],
+)
+def test_each_case_takes_exactly_its_provider_tools(case, tools):
+    with pytest.raises(SystemExit, match="2"):
+        launcher._parse([case, "--budget", "1", *tools])
+
+
+@pytest.mark.parametrize("case", ["kiro", "codex"])
+def test_persistence_flag_is_claude_only(case):
+    with pytest.raises(SystemExit, match="2"):
+        launcher._parse([case, "--budget", "1", *_tools(case), "--no-persist"])
 
 
 @pytest.mark.parametrize("case", ["full", "recover"])
@@ -46,10 +74,11 @@ def test_child_environment_is_constructed_from_an_allowlist(monkeypatch, tmp_pat
         "CLAUDE_CONFIG_DIR",
     ):
         monkeypatch.setenv(name, "untrusted")
-    env = launcher._child_environment(
-        tmp_path, tmp_path / "result.jsonl", "/node", "/entry", "/claude"
-    )
+    tools = {"node": "/node", "entry": "/entry", "claude": "/claude"}
+    env = launcher._child_environment(tmp_path, tmp_path / "result.jsonl", "claude", tools)
     assert "untrusted" not in env.values()
+    assert env["MACP_ACP_LIVE_PROVIDER"] == "claude"
+    assert env["MACP_ACP_LIVE_ENTRY"] == "/entry"
     assert env["TMPDIR"] == env["MACP_ACP_LIVE_TMP"] == str(tmp_path)
     assert env["MACP_ACP_LIVE_FENCED"] == "1"
 
@@ -93,6 +122,58 @@ def test_fence_verifies_os_permissions(layout, monkeypatch, persist):
     monkeypatch.setattr(launcher, "_check_operation", lambda: lambda *_: True)
     with pytest.raises(RuntimeError, match="allows writes outside"):
         launcher.require_fence(root, results, persist)
+
+
+@pytest.mark.parametrize("provider", ["kiro", "codex"])
+def test_fence_requires_the_agent_tool_state_grants(layout, monkeypatch, provider):
+    root, results = layout
+    grants, kept = launcher.home_grants(provider)
+    for path in grants:
+        path.mkdir(parents=True)
+    calls = []
+
+    def check(operation, path):
+        calls.append((operation, path))
+        return path == root / "project" or (path in grants and operation == "file-write-data")
+
+    monkeypatch.setattr(launcher, "_check_operation", lambda: check)
+    launcher.require_fence(root, results, False, provider)
+    other = launcher._home() / (".kiro/sessions" if provider == "codex" else ".codex")
+    assert ("file-write-create", other) in calls
+    assert all(("file-write-data", path) in calls for path in kept)
+    granted = {root / "project"}
+    monkeypatch.setattr(launcher, "_check_operation", lambda: lambda _, path: path in granted)
+    with pytest.raises(RuntimeError, match="state folders"):
+        launcher.require_fence(root, results, False, provider)
+
+
+def test_profile_grants_tool_state_and_keeps_configuration(layout):
+    root, results = layout
+    profile = launcher._profile(root, results, None, "codex")
+    codex = launcher._home() / ".codex"
+    allow = f'(allow file-write* (subpath "{codex}"))'
+    deny = f'(deny file-write* (literal "{codex / "config.toml"}"))'
+    assert allow in profile and deny in profile
+    assert profile.index(allow) < profile.index(deny)
+    assert str(codex) not in launcher._profile(root, results, None, "kiro")
+    assert str(launcher._home()) not in launcher._profile(root, results, None, "claude")
+
+
+def test_codex_entry_must_match_the_pinned_package(monkeypatch, tmp_path):
+    package = tmp_path / "codex-acp"
+    (package / "bin").mkdir(parents=True)
+    (package / "bin" / "codex-acp.js").touch()
+    metadata = {
+        "name": "@zed-industries/codex-acp",
+        "version": launcher.CODEX_VERSION,
+        "bin": {"codex-acp": "bin/codex-acp.js"},
+    }
+    (package / "package.json").write_text(launcher.json.dumps(metadata))
+    monkeypatch.setattr(launcher, "CODEX_PACKAGE", package.resolve())
+    assert launcher._codex_entry() == package.resolve() / "bin" / "codex-acp.js"
+    (package / "package.json").write_text(launcher.json.dumps({**metadata, "version": "0.0.1"}))
+    with pytest.raises(ValueError, match="pinned package"):
+        launcher._codex_entry()
 
 
 def test_persistent_bucket_rejects_symlink_collision(layout, monkeypatch):
@@ -173,6 +254,28 @@ def test_main_dispatches_only_fenced_pytest_and_cleans_scratch(layout, monkeypat
     assert output.err == ""
 
 
+def test_main_passes_only_the_case_provider_tools(layout, monkeypatch):
+    python = launcher.TREE / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch(mode=0o700)
+    monkeypatch.setattr(launcher, "SANDBOX_EXEC", python)
+    monkeypatch.setattr(launcher, "_executable", lambda path: path)
+
+    def run(command, *, env, **options):
+        assert command[-4:] == ["--acp-live-case", "kiro", "--acp-live-budget", "1"]
+        assert str(launcher._home() / ".kiro" / "sessions") in command[2]
+        live = {name for name in env if name.startswith("MACP_ACP_LIVE_")}
+        assert live == {f"MACP_ACP_LIVE_{name}" for name in ("TMP", "RESULTS", "FENCED")} | {
+            "MACP_ACP_LIVE_PROVIDER",
+            "MACP_ACP_LIVE_KIRO",
+        }
+        assert env["MACP_ACP_LIVE_PROVIDER"] == "kiro"
+        return launcher.subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launcher.subprocess, "run", run)
+    assert launcher.main(["kiro", "--budget", "1", "--kiro", "/kiro"]) == 0
+
+
 DARWIN_PROBE = """
 import runpy
 import sys
@@ -180,10 +283,11 @@ from pathlib import Path
 
 module, root, results, home = map(Path, sys.argv[1:5])
 persist = sys.argv[5] == "True"
+provider = sys.argv[6]
 namespace = runpy.run_path(str(module))
 require_fence = namespace["require_fence"]
 require_fence.__globals__.update(TREE=root.parent, ARTIFACTS=results.parent, _home=lambda: home)
-require_fence(root, results, persist)
+require_fence(root, results, persist, provider)
 
 def denied(write):
     try:
@@ -209,22 +313,40 @@ if persist:
     denied(lambda: (bucket / "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl").symlink_to(results))
 else:
     denied(bucket.mkdir)
+grants, kept = namespace["home_grants"](provider)
+for grant in grants:
+    (grant / "state").mkdir()
+for path in kept:
+    denied(lambda: path.write_text("changed"))
+denied(lambda: (home / ".kiro" / "settings" / "x").touch())
+if provider != "codex":
+    denied(lambda: (home / ".codex" / "sessions").mkdir())
 """
 
 
 @pytest.mark.skipif(launcher.sys.platform != "darwin", reason="requires Darwin Seatbelt")
-@pytest.mark.parametrize("persist", [False, True])
-def test_darwin_fence_enforces_actual_writes(layout, persist):
+@pytest.mark.parametrize(
+    ("persist", "provider"),
+    [(False, "claude"), (True, "claude"), (False, "kiro"), (False, "codex")],
+)
+def test_darwin_fence_enforces_actual_writes(layout, persist, provider):
     if not launcher._check_operation()("file-write-data", Path("/private/tmp")):
         pytest.skip("nested Seatbelt profiles are unavailable under the outer write fence")
     root, results = layout
     home = launcher._home()
+    (home / ".kiro" / "settings").mkdir(parents=True)
+    (home / ".codex").mkdir()
+    grants, kept = launcher.home_grants(provider)
+    for path in grants:
+        path.mkdir(parents=True, exist_ok=True)
+    for path in kept:
+        path.write_text("original")
     bucket = launcher._bucket(root)
 
     command = [
         str(launcher.SANDBOX_EXEC),
         "-p",
-        launcher._profile(root, results, bucket if persist else None),
+        launcher._profile(root, results, bucket if persist else None, provider),
         launcher.sys.executable,
         "-B",
         "-c",
@@ -234,6 +356,7 @@ def test_darwin_fence_enforces_actual_writes(layout, persist):
         str(results),
         str(home),
         str(persist),
+        provider,
     ]
     run = launcher.subprocess.run(
         command,
@@ -245,3 +368,5 @@ def test_darwin_fence_enforces_actual_writes(layout, persist):
     assert run.returncode == 0, run.stderr
     assert results.read_text() == "result"
     assert bucket.exists() == persist
+    assert all((grant / "state").is_dir() for grant in grants)
+    assert all(path.read_text() == "original" for path in kept)
