@@ -46,8 +46,9 @@ def _home() -> Path:
 def home_grants(provider: str) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Home folders the provider's agent tool writes its own state to, and files kept out.
 
-    Claude's transcript bucket is granted separately, per run. Kiro keeps its sessions
-    and its CLI database, including the login it refreshes, in these folders. Codex keeps
+    Claude's transcript bucket is granted separately, per run. Kiro keeps its sessions,
+    session leases, session index and logs, and its CLI database, including the login it
+    refreshes, in these folders; session/new fails when any of them is unwritable. Codex keeps
     sessions, logs, state databases and its refreshed login in its home folder, and its
     configuration stays read-only.
     """
@@ -55,6 +56,9 @@ def home_grants(provider: str) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     if provider == "kiro":
         return (
             home / ".kiro" / "sessions",
+            home / ".kiro" / "session-leases",
+            home / ".kiro" / "session-index",
+            home / ".kiro" / "logs",
             home / "Library" / "Application Support" / "kiro-cli",
         ), ()
     if provider == "codex":

@@ -6,6 +6,7 @@ program. The connector starts the agent through `acp_tap.py`, which records the 
 these checks read and enforces the prompt budget before a prompt reaches the agent.
 """
 
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -14,7 +15,6 @@ import re
 import secrets
 import shlex
 import shutil
-import subprocess
 import sys
 import time
 from copy import deepcopy
@@ -135,21 +135,33 @@ def provider_package(root, launch):
     return package, manifest["id"]
 
 
+_PROC_PIDTBSDINFO = 3
+_BSDINFO_SIZE = 136  # sizeof(struct proc_bsdinfo)
+_BSDINFO_PPID = 16  # offsetof(struct proc_bsdinfo, pbi_ppid)
+
+
+def _parent(pid):
+    """Parent process ID through libproc, or None.
+
+    /bin/ps is setuid on Darwin, and the live fence refuses to execute setuid
+    programs, so the parent is read with proc_pidinfo instead.
+    """
+    library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    info = ctypes.create_string_buffer(_BSDINFO_SIZE)
+    size = library.proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, info, _BSDINFO_SIZE)
+    if size != _BSDINFO_SIZE:
+        return None
+    return int.from_bytes(info.raw[_BSDINFO_PPID : _BSDINFO_PPID + 4], sys.byteorder)
+
+
 def _ancestors(pid, depth=4):
     """Parent process IDs of a live process, nearest first."""
     found = []
     for _ in range(depth):
-        run = subprocess.run(
-            ["/bin/ps", "-o", "ppid=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            check=False,
-            env={"PATH": "/usr/bin:/bin"},
-        )
-        value = run.stdout.strip()
-        if run.returncode != 0 or not value.isdigit() or int(value) <= 1:
+        parent = _parent(pid)
+        if parent is None or parent <= 1:
             break
-        pid = int(value)
+        pid = parent
         found.append(pid)
     return found
 
