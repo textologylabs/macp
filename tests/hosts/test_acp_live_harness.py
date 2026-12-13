@@ -105,9 +105,16 @@ def test_kiro_case_runs_through_the_connector_program_and_switches_modes(root, m
     assert set(live.programs) == {"kiro-cli"}
 
 
-def test_claude_provider_package_opens_and_answers_through_the_connector(root, monkeypatch):
-    entry = root / "adapter.js"
+def _entry(root, name="adapter.js"):
+    """A copy of the scripted agent as an installed adapter entry: private and executable."""
+    entry = root / name
     shutil.copyfile(_FAKE, entry)
+    entry.chmod(0o700)
+    return entry
+
+
+def test_claude_provider_package_opens_and_answers_through_the_connector(root, monkeypatch):
+    entry = _entry(root)
     claude = _script(root / "claude", 'printf "2.1.400 (Claude Code)\\n"')
     tools = {"node": Path(sys.executable), "entry": entry, "claude": claude}
     live = _harness(root, monkeypatch, "claude", tools)
@@ -122,10 +129,13 @@ def test_claude_provider_package_opens_and_answers_through_the_connector(root, m
     expected["sessionMeta"]["claudeCode"]["options"]["persistSession"] = False
     assert _packaged_settings(live) == expected
     assert live.programs["claude"] == claude
+    # The connector starts the recorded interpreter with the recorded adapter entry.
+    assert set(live.programs) == {"claude", "claude-agent-acp", "node"}
+    assert live.programs["claude-agent-acp"] == entry
 
 
 def test_codex_probe_records_a_turn(root, monkeypatch):
-    tools = {"node": Path(sys.executable), "entry": _FAKE}
+    tools = {"node": Path(sys.executable), "entry": _entry(root, "codex-acp.js")}
     live = _harness(root, monkeypatch, "codex", tools)
     with Service(live.workspace, sessions=live.config) as service:
         live.probe(live.open(service, required=False))
@@ -138,12 +148,13 @@ def test_codex_probe_records_a_turn(root, monkeypatch):
     )
     assert live.expected_prompts == live.capture.prompts == 1
     assert _packaged_settings(live) == _repository_settings("codex")
-    assert set(live.programs) == {"codex-acp"}
+    assert set(live.programs) == {"codex-acp", "node"}
 
 
 def test_codex_probe_records_an_adapter_that_stops_before_initialize(root, monkeypatch):
     entry = root / "codex-acp.js"
     entry.write_text("raise SystemExit(3)\n")
+    entry.chmod(0o700)
     live = _harness(root, monkeypatch, "codex", {"node": Path(sys.executable), "entry": entry})
     with Service(live.workspace, sessions=live.config) as service:
         live.probe(live.open(service, required=False))

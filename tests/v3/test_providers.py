@@ -1,7 +1,9 @@
 """Provider manifest safety, passive registry reads and authenticated notice recording."""
 
+import grp
 import json
 import os
+import pwd
 import tempfile
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -62,11 +64,13 @@ def test_builtin_providers_are_acp_manifests_only():
         # Every program the settings start or pass on is declared, so the core records it.
         probe = settings.get("toolVersion", {})
         environments = [settings.get("environment", {}), probe.get("environment", {})]
+        values = [
+            *command[1:],
+            *probe.get("command", [])[1:],
+            *(value for environment in environments for value in environment.values()),
+        ]
         referenced = {command[0], *probe.get("command", [])[:1]} | {
-            value[len("{program:") : -1]
-            for environment in environments
-            for value in environment.values()
-            if value.startswith("{program:")
+            value[len("{program:") : -1] for value in values if value.startswith("{program:")
         }
         assert referenced <= set(registry.program_names(manifest))
     labels = {provider_id: registry.label(_fixture(provider_id)) for provider_id in _BUILTIN}
@@ -415,10 +419,19 @@ def test_detection_records_canonical_programs_only(tmp_path):
     }
 
 
+def _group(monkeypatch, *others):
+    """Make every group's members the service user plus ``others``."""
+    user = pwd.getpwuid(os.geteuid()).pw_name
+    entry = grp.struct_group(("example", "*", os.getegid(), [user, *others]))
+    monkeypatch.setattr(program_records.grp, "getgrgid", lambda gid: entry)
+    monkeypatch.setattr(program_records.pwd, "getpwall", lambda: [])
+
+
 @pytest.mark.parametrize(
     "case", ["system-link", "group-writable", "open-folder", "group-folder", "not-executable"]
 )
-def test_detection_skips_unsafe_programs(tmp_path, case):
+def test_detection_skips_unsafe_programs(tmp_path, monkeypatch, case):
+    _group(monkeypatch, "example-other-user")
     home = tmp_path.resolve()
     bin_dir = home / "bin"
     bin_dir.mkdir()
@@ -435,6 +448,114 @@ def test_detection_skips_unsafe_programs(tmp_path, case):
         assert program_records.detect_programs(_program_manifest(), (bin_dir,), home) == {}
     finally:
         bin_dir.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("relative", "not-absolute"),
+        ("link", "not-canonical"),
+        ("absent", "not-found"),
+        ("folder", "not-regular"),
+        ("not-executable", "not-executable"),
+        ("group-writable", "file-writable"),
+        ("open-folder", "folder-writable"),
+        ("shared-folder", "folder-shared-group"),
+    ],
+)
+def test_check_program_names_a_fixed_reason(tmp_path, monkeypatch, case, reason):
+    _group(monkeypatch, "example-other-user")
+    folder = tmp_path.resolve() / "private-folder"
+    program = _program(folder, "example-agent")
+    path = {
+        "relative": Path("private-folder/example-agent"),
+        "absent": folder / "absent",
+        "folder": folder,
+    }.get(case, program)
+    if case == "link":
+        path = folder / "example-link"
+        path.symlink_to(program)
+    elif case == "not-executable":
+        program.chmod(0o600)
+    elif case == "group-writable":
+        program.chmod(0o720)
+    elif case in ("open-folder", "shared-folder"):
+        folder.chmod(0o777 if case == "open-folder" else 0o770)
+    try:
+        assert program_records.check_program(path) == (None, reason)
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("others", [(), ("root",)])
+def test_a_group_writable_folder_passes_when_no_one_else_is_in_the_group(
+    tmp_path, monkeypatch, others
+):
+    # On macOS the admin group that owns Homebrew's folders also lists root.
+    _group(monkeypatch, *others)
+    folder = tmp_path.resolve() / "shared"
+    program = _program(folder, "example-agent")
+    folder.chmod(0o770)
+    identity, reason = program_records.check_program(program)
+    assert reason is None and identity is not None
+
+
+def test_a_group_member_by_primary_group_shares_the_folder(tmp_path, monkeypatch):
+    _group(monkeypatch)
+    other = pwd.struct_passwd(
+        ("example-other-user", "*", 4242, os.getegid(), "", "/nonexistent", "/bin/false")
+    )
+    monkeypatch.setattr(program_records.pwd, "getpwall", lambda: [other])
+    folder = tmp_path.resolve() / "shared"
+    program = _program(folder, "example-agent")
+    folder.chmod(0o770)
+    assert program_records.check_program(program) == (None, "folder-shared-group")
+
+
+def test_an_unknown_group_shares_the_folder(tmp_path, monkeypatch):
+    def unknown(gid):
+        raise KeyError(gid)
+
+    monkeypatch.setattr(program_records.grp, "getgrgid", unknown)
+    folder = tmp_path.resolve() / "shared"
+    program = _program(folder, "example-agent")
+    folder.chmod(0o770)
+    assert program_records.check_program(program) == (None, "folder-shared-group")
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [
+        "lib/node_modules/@example/agent-acp/dist",
+        "Cellar/example-agent/1.0/bin",
+        "Caskroom/example-agent/1.0",
+    ],
+)
+def test_detection_records_the_target_of_a_package_manager_link(tmp_path, tree):
+    prefix = tmp_path.resolve() / "prefix"
+    bin_dir = prefix / "bin"
+    bin_dir.mkdir(mode=0o700, parents=True)
+    target = _program(prefix / tree, "example-agent.js")
+    (bin_dir / "example-agent").symlink_to(os.path.relpath(target, bin_dir))
+    found = program_records.detect_programs(_program_manifest(), (bin_dir,), None)
+    assert {name: path for name, (path, _) in found.items()} == {"example-agent": target}
+
+
+@pytest.mark.parametrize(
+    "case", ["outside-prefix", "other-tree", "not-a-bin-folder", "unsafe-target"]
+)
+def test_detection_rejects_other_links(tmp_path, case):
+    base = tmp_path.resolve()
+    prefix = base / "prefix"
+    bin_dir = prefix / ("tools" if case == "not-a-bin-folder" else "bin")
+    bin_dir.mkdir(mode=0o700, parents=True)
+    tree = {
+        "outside-prefix": base / "elsewhere/lib/node_modules/agent",
+        "other-tree": prefix / "share/agent",
+    }.get(case, prefix / "lib/node_modules/agent")
+    target = _program(tree, "example-agent.js", 0o720 if case == "unsafe-target" else 0o700)
+    (bin_dir / "example-agent").symlink_to(target)
+    assert program_records.detect_programs(_program_manifest(), (bin_dir,), None) == {}
 
 
 def test_detection_tries_each_trusted_folder_in_order(tmp_path):
@@ -466,15 +587,27 @@ def test_recorded_programs_drop_changed_records(tmp_path, program_store):
     _program(folder, replaced.name)
     paths["example-agent-tool"].chmod(0o720)
     dropped = []
-    assert registry.recorded_programs(program_store, manifest, dropped=dropped.append) == {}
-    assert sorted(dropped) == sorted(names)
+    found = registry.recorded_programs(
+        program_store, manifest, dropped=lambda *entry: dropped.append(entry)
+    )
+    assert found == {}
+    assert sorted(dropped) == [
+        ("example-agent", "not-found"),
+        ("example-agent-acp", "changed"),
+        ("example-agent-tool", "file-writable"),
+    ]
     narrowed = _program_manifest()
     _program(folder, "example-agent")
     assert registry.recorded_programs(program_store, narrowed) == {}
 
 
-@pytest.mark.parametrize("case", ["relative", "undeclared", "missing"])
-def test_record_programs_rejects_invalid_entries_without_the_path(tmp_path, program_store, case):
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [("relative", "not-absolute"), ("undeclared", "undeclared"), ("missing", "not-found")],
+)
+def test_record_programs_rejects_invalid_entries_without_the_path(
+    tmp_path, program_store, case, reason
+):
     manifest = _program_manifest()
     secret = tmp_path.resolve() / "private-folder"
     valid = _program(secret, "example-agent")
@@ -484,7 +617,7 @@ def test_record_programs_rejects_invalid_entries_without_the_path(tmp_path, prog
         "missing": {"example-agent": secret / "absent"},
     }[case]
     registry.record_programs(program_store, manifest, {"example-agent": valid})
-    with pytest.raises(ValueError, match="^Invalid provider program$") as raised:
+    with pytest.raises(ValueError, match=f"^Invalid provider program: {reason}$") as raised:
         registry.record_programs(program_store, manifest, programs)
     assert "private-folder" not in str(raised.value)
     assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(valid)}

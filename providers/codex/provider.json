@@ -15,14 +15,16 @@
     "id": "acp",
     "settings": {
       "command": [
-        "codex-acp"
+        "node",
+        "{program:codex-acp}"
       ]
     }
   },
   "requires": {
     "binary": "codex",
     "programs": [
-      "codex-acp"
+      "codex-acp",
+      "node"
     ]
   },
   "capabilities": {},

@@ -118,6 +118,7 @@ class AcpSettings:
         ):
             if command and not PurePath(command[0]).is_absolute():
                 names.append(command[0])
+            names.extend(program_name(item) for item in command[1:] if is_program(item))
         environments = [self.environment]
         if self.tool_version is not None:
             environments.append(self.tool_version.environment)
@@ -139,6 +140,13 @@ def program_name(value: str) -> str:
 def _is_program_name(value: str) -> bool:
     """Whether ``value`` is a name the core can record: the manifest's program-name rule."""
     return len(value) <= _MAX_PROGRAM_NAME and _PROGRAM_NAME.fullmatch(value) is not None
+
+
+def _bad_placeholder(value: str) -> bool:
+    """Whether a value starts like ``{program:<name>}`` but is not exactly one."""
+    return is_program(value) and (
+        not value.endswith("}") or not _is_program_name(program_name(value))
+    )
 
 
 def _object(value: object, name: str) -> dict[str, Any]:
@@ -177,6 +185,10 @@ def _command(value: object, name: str) -> tuple[str, ...]:
     # A bare name only ever means a recorded program, so it follows the program-name rule.
     if not PurePath(command[0]).is_absolute() and not _is_program_name(command[0]):
         raise SettingsError(name)
+    # An argument of exactly {program:<name>} passes a recorded program, such as the script an
+    # interpreter runs.
+    if any(_bad_placeholder(item) for item in command[1:]):
+        raise SettingsError(name)
     return command
 
 
@@ -187,9 +199,7 @@ def _environment(value: object, name: str) -> dict[str, str]:
             raise SettingsError(name)
         if not isinstance(item, str) or len(item) > _MAX_TEXT or "\0" in item:
             raise SettingsError(name)
-        if is_program(item) and (
-            not item.endswith("}") or not _is_program_name(program_name(item))
-        ):
+        if _bad_placeholder(item):
             raise SettingsError(name)
         environment[key] = item
     return environment

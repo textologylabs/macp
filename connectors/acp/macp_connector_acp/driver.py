@@ -154,6 +154,11 @@ def _environment(
     return environment
 
 
+def _arguments(args: Sequence[str], programs: Mapping[str, Path]) -> list[str]:
+    """Launch arguments with each ``{program:<name>}`` replaced by its recorded path."""
+    return [str(programs[program_name(item)]) if is_program(item) else item for item in args]
+
+
 def _usable(path: Path, access: int) -> bool:
     try:
         return path.is_absolute() and path.is_file() and os.access(path, access)
@@ -616,7 +621,7 @@ class AcpDriver:
         child = await self.host.launch(
             sid,
             program,
-            probe.command[1:],
+            _arguments(probe.command[1:], self.settings.programs),
             cwd=scratch,
             env=_environment(scratch, probe.environment, self.settings.programs),
         )
@@ -665,7 +670,7 @@ class AcpDriver:
             process = await self.host.launch(
                 sid,
                 program,
-                self.settings.command[1:],
+                _arguments(self.settings.command[1:], self.settings.programs),
                 cwd=cwd if cwd is not None else scratch,
                 env=_environment(scratch, self.settings.environment, self.settings.programs),
             )

@@ -95,24 +95,26 @@ def _wrapper(folder, name, launch, agent):
 def program_wrappers(root, launch):
     """The programs to record for the provider, by the bare names its manifest declares.
 
-    The adapter or agent the connector starts is a wrapper under `root / "bin"` that runs
-    the supplied installation through the tap; the manifest's arguments follow it. Claude
-    Code's CLI, which the version check and the adapter start themselves, is recorded as
-    supplied, outside the tap.
+    The program the connector starts is a wrapper under `root / "bin"` that runs the
+    supplied installation through the tap; the manifest's arguments follow it. For Claude
+    and Codex that is the interpreter, `node`, and the harness-local adapter entry is
+    recorded as it is, so the connector starts `node <entry>` as on a real install. Kiro's
+    wrapper runs the supplied `kiro-cli`. Claude Code's CLI, which the version check and the
+    adapter start themselves, is recorded as supplied, outside the tap.
     """
     tools = launch.tools
     folder = root / "bin"
     folder.mkdir(mode=0o700)
-    if launch.provider == "claude":
-        adapter = [str(tools["node"]), str(tools["entry"])]
-        return {
-            "claude-agent-acp": _wrapper(folder, "claude-agent-acp", launch, adapter),
-            "claude": tools["claude"],
-        }
     if launch.provider == "kiro":
         return {"kiro-cli": _wrapper(folder, "kiro-cli", launch, [str(tools["kiro"])])}
-    adapter = [str(tools["node"]), str(tools["entry"])]
-    return {"codex-acp": _wrapper(folder, "codex-acp", launch, adapter)}
+    adapter = "claude-agent-acp" if launch.provider == "claude" else "codex-acp"
+    programs = {
+        "node": _wrapper(folder, "node", launch, [str(tools["node"])]),
+        adapter: tools["entry"],
+    }
+    if launch.provider == "claude":
+        programs["claude"] = tools["claude"]
+    return programs
 
 
 def provider_package(root, launch):

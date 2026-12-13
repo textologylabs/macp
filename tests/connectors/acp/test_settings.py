@@ -91,6 +91,12 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
         ({"environment": {"TOOL": "{program:" + "a" * 65 + "}"}}, "environment"),
         ({"command": ["a" * 65]}, "command"),
         ({"command": ["Example-Agent"]}, "command"),
+        ({"command": ["example-node", "{program:" + _SECRET + "/x}"]}, "command"),
+        ({"command": ["example-node", "{program:example-agent"]}, "command"),
+        (
+            {"toolVersion": {"command": ["example-node", "{program:}"], "pattern": "(.+)"}},
+            "toolVersion.command",
+        ),
         (
             {"toolVersion": {"command": ["a" * 300], "pattern": "(.+)"}},
             "toolVersion.command",
@@ -237,6 +243,42 @@ def test_recorded_programs_launch_the_agent_and_its_version_check(tmp_path):
     tool.unlink()
     check = asyncio.run(AcpDriver(None, settings).check())
     assert (check["reason"], check["missing"]) == ("not-installed", ("example-tool",))
+
+
+def test_an_interpreter_starts_the_recorded_script_it_is_given(tmp_path):
+    entry = tmp_path / "example-agent.js"
+    shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
+    entry.chmod(0o700)
+    interpreter = _script(tmp_path / "example-node", f'exec "{sys.executable}" "$@"')
+    programs = {"example-node": str(interpreter), "example-agent": str(entry)}
+    settings = parse_settings({"command": ["example-node", "{program:example-agent}"]}, programs)
+    probe = parse_settings(
+        {
+            "command": ["/absent/agent"],
+            "toolVersion": {
+                "command": ["example-node", "{program:example-tool}", "--version"],
+                "pattern": "(.+)",
+            },
+        }
+    )
+    assert settings.references() == ("example-node", "example-agent")
+    assert probe.references() == ("example-node", "example-tool")
+
+    async def exercise():
+        host = LaunchRecorder(tmp_path / "scratch")
+        try:
+            check = await AcpDriver(host, settings).check()
+        finally:
+            await host.close()
+        return check, host.launches
+
+    check, launches = asyncio.run(asyncio.wait_for(exercise(), 15))
+    assert check["state"] == "ready"
+    # The interpreter starts by its recorded path, with the script's recorded path; no PATH.
+    assert [(launch[1], launch[2]) for launch in launches] == [(interpreter, (str(entry),))]
+    entry.unlink()
+    check = asyncio.run(AcpDriver(None, settings).check())
+    assert (check["reason"], check["missing"]) == ("not-installed", ("example-agent",))
 
 
 def test_bounds_keep_check_results_and_native_ids_within_the_process_schemas():

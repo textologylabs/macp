@@ -15,7 +15,8 @@
     "id": "acp",
     "settings": {
       "command": [
-        "claude-agent-acp"
+        "node",
+        "{program:claude-agent-acp}"
       ],
       "environment": {
         "CLAUDE_CODE_TMPDIR": "{scratch}",
@@ -117,7 +118,8 @@
   "requires": {
     "binary": "claude",
     "programs": [
-      "claude-agent-acp"
+      "claude-agent-acp",
+      "node"
     ]
   },
   "capabilities": {},

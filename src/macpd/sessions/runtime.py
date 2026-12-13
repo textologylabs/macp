@@ -200,9 +200,13 @@ class SessionRuntime:
                     programs=lambda manifest: registry.recorded_programs(
                         self._store,
                         manifest,
-                        dropped=lambda name: host.log(
+                        dropped=lambda name, reason: host.log(
                             "Recorded provider program unusable",
-                            fields={"provider": manifest["id"], "program": name},
+                            fields={
+                                "provider": manifest["id"],
+                                "program": name,
+                                "reason": reason,
+                            },
                         ),
                     ),
                 )

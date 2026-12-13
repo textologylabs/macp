@@ -10,7 +10,9 @@ which detects the program again.
 
 from __future__ import annotations
 
+import grp
 import os
+import pwd
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -19,11 +21,15 @@ from typing import Any
 from macpd.store.kernel import Store
 from macpd.store.wire import utc_now
 
-from .manifests import _executable
+from .manifests import _versioned_install
 
 # Where a record came from: the owner's provider listing found it, or an explicit install gave it.
 DETECTED = "detected"
 INSTALLED = "installed"
+
+# Package-manager trees under a ``<prefix>/bin`` folder's prefix that its links may point into:
+# npm global packages, and Homebrew formulae and casks.
+_MANAGED_TREES = ("lib/node_modules", "Cellar", "Caskroom")
 
 
 def program_names(manifest: Mapping[str, Any]) -> tuple[str, ...]:
@@ -38,34 +44,85 @@ def _identity(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}"
 
 
-def _valid(path: Path, identity: str | None) -> str | None:
-    """The file identity of a program the service may start, or None.
+def _sole_member(gid: int) -> bool:
+    """Whether no account but the service user, and root, belongs to the group.
 
-    The path must be absolute and canonical (no link, no ``..``), name a regular file the
-    service user can execute, be owned by the service user or root, be writable by neither
-    group nor others, sit in a folder with the same owner and write rules, and, when
-    ``identity`` is given, still be the same file.
+    Members come from the group database: the group's member list and every account whose
+    primary group it is.
     """
     try:
-        if not path.is_absolute() or path.resolve(strict=True) != path:
-            return None
+        user = pwd.getpwuid(os.geteuid()).pw_name
+        members = set(grp.getgrgid(gid).gr_mem)
+        members.update(entry.pw_name for entry in pwd.getpwall() if entry.pw_gid == gid)
+    except (KeyError, OSError):
+        return False
+    members.discard("root")
+    return members <= {user}
+
+
+def check_program(path: Path, identity: str | None = None) -> tuple[str | None, str | None]:
+    """The file identity of a program the service may start, or the fixed reason it may not.
+
+    The path must be absolute and canonical (no link, no ``..``) and name a regular file the
+    service user can execute, owned by the service user or root and writable by neither group
+    nor others. Its folder must be owned by the service user or root and not writable by
+    others; a group-writable folder is accepted only when the service user is the group's
+    only member other than root. When ``identity`` is given, it must still be the same file.
+    Exactly one of the two results is None, and a reason never names the path.
+    """
+    if not path.is_absolute():
+        return None, "not-absolute"
+    try:
+        if path.resolve(strict=True) != path:
+            return None, "not-canonical"
         info = os.stat(path, follow_symlinks=False)
         folder = os.stat(path.parent)
     except (OSError, RuntimeError, ValueError):
-        return None
-    current = _identity(info)
+        return None, "not-found"
     owners = {0, os.geteuid()}
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid not in owners
-        or info.st_mode & 0o022
-        or folder.st_uid not in owners
-        or folder.st_mode & 0o022
-        or not os.access(path, os.X_OK)
-        or (identity is not None and identity != current)
-    ):
+    current = _identity(info)
+    if not stat.S_ISREG(info.st_mode):
+        return None, "not-regular"
+    if not os.access(path, os.X_OK):
+        return None, "not-executable"
+    if info.st_uid not in owners:
+        return None, "file-owner"
+    if info.st_mode & 0o022:
+        return None, "file-writable"
+    if folder.st_uid not in owners:
+        return None, "folder-owner"
+    if folder.st_mode & 0o002:
+        return None, "folder-writable"
+    if folder.st_mode & 0o020 and not _sole_member(folder.st_gid):
+        return None, "folder-shared-group"
+    if identity is not None and identity != current:
+        return None, "changed"
+    return current, None
+
+
+def _valid(path: Path, identity: str | None) -> str | None:
+    """The file identity of a program the service may start, or None."""
+    return check_program(path, identity)[0]
+
+
+def _installed(name: str, directory: Path, home: Path | None) -> Path | None:
+    """The canonical file that ``directory / name`` installs, or None.
+
+    Accepted: a plain file in the folder, a native installer's link to a versioned path under
+    home, or, when the folder is a ``<prefix>/bin``, a link into that prefix's npm global
+    packages or Homebrew formulae and casks. Only the target is ever recorded.
+    """
+    try:
+        root = directory.resolve(strict=True)
+        target = (root / name).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
         return None
-    return current
+    managed = root.name == "bin" and any(
+        target.is_relative_to(root.parent / tree) for tree in _MANAGED_TREES
+    )
+    if target == root / name or _versioned_install(target, home) or managed:
+        return target
+    return None
 
 
 def detect_programs(
@@ -78,7 +135,7 @@ def detect_programs(
     found: dict[str, tuple[Path, str]] = {}
     for name in program_names(manifest):
         for directory in tool_dirs:
-            path = _executable(name, (directory,), home)
+            path = _installed(name, directory, home)
             identity = None if path is None else _valid(path, None)
             if path is not None and identity is not None:
                 found[name] = (path, identity)
@@ -124,14 +181,15 @@ def record_programs(
     """Record exactly these program paths for the provider, as an explicit install does.
 
     Every entry must name a program the manifest declares and pass the same checks as a
-    detected program. On any failure nothing is recorded.
+    detected program. On any failure nothing is recorded, and the error gives the fixed
+    reason, never the path.
     """
     declared = set(program_names(manifest))
     checked: dict[str, tuple[Path, str, str]] = {}
     for name, path in programs.items():
-        identity = _valid(path, None) if name in declared else None
+        identity, reason = check_program(path) if name in declared else (None, "undeclared")
         if identity is None:
-            raise ValueError("Invalid provider program")
+            raise ValueError(f"Invalid provider program: {reason}")
         checked[name] = (path, identity, INSTALLED)
     with store.condition, store.write():
         _replace(store, manifest["id"], checked)
@@ -175,11 +233,14 @@ def refresh_programs(
 
 
 def recorded_programs(
-    store: Store, manifest: Mapping[str, Any], *, dropped: Callable[[str], None] | None = None
+    store: Store,
+    manifest: Mapping[str, Any],
+    *,
+    dropped: Callable[[str, str], None] | None = None,
 ) -> dict[str, Path]:
     """The provider's recorded programs that are still declared, unchanged and safe to start.
 
-    ``dropped`` hears the name of each record left out, never its path.
+    ``dropped`` hears the name and fixed reason of each record left out, never its path.
     """
     with store.condition:
         rows = store.rows(
@@ -190,8 +251,13 @@ def recorded_programs(
     programs: dict[str, Path] = {}
     for row in rows:
         path = Path(row["path"])
-        if row["name"] in declared and _valid(path, row["identity"]) is not None:
+        identity, reason = (
+            check_program(path, row["identity"])
+            if row["name"] in declared
+            else (None, "undeclared")
+        )
+        if identity is not None:
             programs[row["name"]] = path
         elif dropped is not None:
-            dropped(row["name"])
+            dropped(row["name"], reason or "undeclared")
     return programs
