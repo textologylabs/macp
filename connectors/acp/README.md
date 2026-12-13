@@ -10,12 +10,14 @@ The connector code names no agent tool. Everything that is specific to one agent
 
 The settings are one JSON object with camelCase members. Unknown members are ignored. A missing or empty object gives a connector with no launch command: every session operation then reports `not-installed` with the missing component `command`. A member that is present but malformed is rejected, and the error names the member without echoing its value.
 
+A bare program name in these settings resolves only through `initialize.params.programs`: the absolute paths the core recorded when it detected or installed the provider's programs, by bare name. Nothing is searched on `PATH`. A bare name with no recorded path, or whose recorded file is missing or not executable, is reported by its name in `missing` with reason `not-installed`. `programs` holds up to 16 names matching `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` (up to 64 characters), each an absolute path of 1-4096 characters; a malformed `programs` is rejected like a malformed setting.
+
 | Member | Type | Meaning |
 |---|---|---|
-| `command` | list of 1-64 strings | The agent launch command. Each element has 1-4096 characters and no NUL. Element 0 is an absolute path or a bare program name, which is resolved on the connector's `PATH`. The executable must exist and be executable. |
-| `environment` | object of name to string | Extra variables for the agent process. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and must not be `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR` or the agent-operations token and socket variables. A value of exactly `{scratch}` is replaced by the per-session scratch directory; any other value is used literally. |
-| `requires` | list of up to 31 `{name, path, access}` | Further files the launch needs, so that `missing` never names more than 32 components. `name` has 1-64 characters and is reported in `missing` when the file is unusable. `path` is absolute. `access` is `execute` or `read`. An entry whose path is the launch executable reports that executable under the entry's name; otherwise an unusable executable reports as `command`. |
-| `toolVersion` | object | Optional version probe. `command` is a list like `command` with an absolute element 0. `pattern` is a regular expression with exactly one capturing group; it must match the whole of the probe's standard output, decoded as ASCII, and the group must be a version `X.Y.Z` with 1-5 digits per part. `minimum` is an optional inclusive minimum `X.Y.Z`. `environment` follows the `environment` rules. A failed probe reports `update-needed`. Without a probe, `toolVersion` in the check result is null. |
+| `command` | list of 1-64 strings | The agent launch command. Each element has 1-4096 characters and no NUL. Element 0 is an absolute path or a bare program name, which resolves only to its recorded path. The executable must exist and be executable. An unusable absolute executable reports as `command`; an unusable bare name reports under its name. |
+| `environment` | object of name to string | Extra variables for the agent process. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and must not be `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR` or the agent-operations token and socket variables. A value of exactly `{scratch}` is replaced by the per-session scratch directory. A value of exactly `{program:<name>}` is replaced by that program's recorded path; any other value starting with `{program:` is rejected. Any other value is used literally. |
+| `requires` | list of up to 31 `{name, path, access}` | Further files the launch needs, so that `missing` never names more than 32 components: the requirements plus the launch components (each distinct bare program name the settings reference, or `command` for an absolute or empty command) may not exceed 32. `name` has 1-64 characters and is reported in `missing` when the file is unusable. `path` is absolute. `access` is `execute` or `read`. An entry whose path is the launch executable reports that executable under the entry's name; otherwise an unusable executable reports as `command`. |
+| `toolVersion` | object | Optional version probe. `command` is a list like `command`; a bare element 0 resolves only to its recorded path. `pattern` is a regular expression with exactly one capturing group; it must match the whole of the probe's standard output, decoded as ASCII, and the group must be a version `X.Y.Z` with 1-5 digits per part. `minimum` is an optional inclusive minimum `X.Y.Z`. `environment` follows the `environment` rules. A failed probe reports `update-needed`. Without a probe, `toolVersion` in the check result is null. |
 | `agentVersion` | string | Optional exact `agentInfo.version` the agent must report in its ACP `initialize` reply. |
 | `clientCapabilities` | object | Merged into the ACP `initialize` client capabilities. The connector always sends `fs.readTextFile` false, `fs.writeTextFile` false and `terminal` false, so `fs` and `terminal` are rejected here. |
 | `auth` | object | Optional account check; see below. Without it the connector sends no account request, and an ACP `-32000` error still reports `sign-in-needed`. |
@@ -47,7 +49,7 @@ The settings are one JSON object with camelCase members. Unknown members are ign
 
 ### Child environment
 
-The agent process gets only `HOME`, `USER` and `LOGNAME` from the account database, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `TMPDIR` set to a private per-session scratch directory, and the variables from `environment`. Credentials for the service's MCP server travel only in the `session/new` or `session/load` MCP server descriptor, never in arguments or the agent's environment.
+The agent process gets only `HOME`, `USER` and `LOGNAME` from the account database, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `TMPDIR` set to a private per-session scratch directory, and the variables from `environment`. That `PATH` is never searched for a configured program; the connector starts only absolute or recorded paths. Credentials for the service's MCP server travel only in the `session/new` or `session/load` MCP server descriptor, never in arguments or the agent's environment.
 
 ## Example
 
@@ -90,7 +92,7 @@ Settings for an agent called `example-agent`, installed with a separate launcher
 
 The smallest working settings are a launch command alone, for example `{"command": ["example-agent", "--acp"]}`.
 
-The built-in provider manifests under `providers/` carry their settings in `connector.settings`. The Claude Code manifest holds every setting that does not name an installed file, including the account check, the mode guard and the session options that turn off user hooks, setting sources and other MCP configuration. Members that name installed files (`requires`, `toolVersion` and the `CLAUDE_CODE_EXECUTABLE` variable) are not in the manifest yet. The tests add them for the scripted adapter.
+The built-in provider manifests under `providers/` carry their settings in `connector.settings`. Each manifest names its programs by bare name in `requires.binary` and `requires.programs`, so the core can record their paths; the settings refer to them only by those names. The Claude Code manifest also holds the account check, the mode guard, the session options that turn off user hooks, setting sources and other MCP configuration, the CLI version check and the `CLAUDE_CODE_EXECUTABLE` variable, both through the recorded `claude` program. The tests replace the launch command with absolute paths for the scripted adapter.
 
 ## Running
 
@@ -100,7 +102,7 @@ The connector answers these methods:
 
 | Method | Answer |
 |---|---|
-| `initialize` | `interfaces` `["session"]`, `capabilities` `{"modes": {"major": 1, "minor": 0}}`, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings`. |
+| `initialize` | `interfaces` `["session"]`, `capabilities` `{"modes": {"major": 1, "minor": 0}}`, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings` and `params.programs`. |
 | `session/check`, `open`, `deliver`, `interrupt`, `recover`, `close` | The Sessions interface verbs. `session/deliver` answers once the prompt is handed over; its turn events follow as `session/event` notifications. |
 | `session/settle_permission` | Settles a permission event once. |
 | `capability/modes/list`, `capability/modes/set` | The Modes capability; see Modes. |

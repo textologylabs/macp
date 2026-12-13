@@ -178,6 +178,17 @@ def test_initialize_answers_and_errors(case):
             "Invalid connector setting: command",
         )
 
+        relative = case.connector(initialize=False)
+        await relative.ensure_started()
+        with pytest.raises(ProtocolError) as caught:
+            await relative.send(
+                {**message, "params": {**params, "programs": {"test-agent": "bin/test-agent"}}}
+            )
+        assert (caught.value.code, caught.value.message) == (
+            -32602,
+            "Invalid connector setting: programs",
+        )
+
         with pytest.raises(ProtocolError) as caught:
             await process.request("initialize", params)
         assert caught.value.code == -32600

@@ -29,6 +29,7 @@ CONNECTOR_TABLES = {
     "native_turn_events",
     "wake_marks",
     "wakes",
+    "provider_programs",
 }
 
 
@@ -228,6 +229,7 @@ def test_delivery_facts_have_distinct_delivery_and_item_ordinals(tmp_path):
         ("managed_session_starts",),
         ("native_turn_events", "managed_handoffs", "managed_session_starts"),
         ("wakes", "wake_marks"),
+        ("provider_programs",),
     ],
 )
 def test_existing_version_four_installs_managed_runtime_once(tmp_path, missing):

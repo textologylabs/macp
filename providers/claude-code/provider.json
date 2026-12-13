@@ -19,7 +19,19 @@
       ],
       "environment": {
         "CLAUDE_CODE_TMPDIR": "{scratch}",
-        "CLAUDE_AGENT_ACP_PROTOCOL": "v1"
+        "CLAUDE_AGENT_ACP_PROTOCOL": "v1",
+        "CLAUDE_CODE_EXECUTABLE": "{program:claude}"
+      },
+      "toolVersion": {
+        "command": [
+          "claude",
+          "--version"
+        ],
+        "pattern": "([0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5})(?: \\(Claude Code\\))?\\s*",
+        "minimum": "2.1.324",
+        "environment": {
+          "CLAUDE_CODE_TMPDIR": "{scratch}"
+        }
       },
       "agentVersion": "0.109.0",
       "clientCapabilities": {
@@ -103,7 +115,10 @@
     }
   },
   "requires": {
-    "binary": "claude"
+    "binary": "claude",
+    "programs": [
+      "claude-agent-acp"
+    ]
   },
   "capabilities": {},
   "setup": [

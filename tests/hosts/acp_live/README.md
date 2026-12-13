@@ -43,9 +43,9 @@ The post-cancel check accepts three routes. `shared` keeps the agent process and
 ## How a case launches
 Each case builds a provider package in its run folder from the repository manifest (`providers/claude-code`, `providers/kiro` or `providers/codex`) and serves it through `SessionConfig(connectors={"acp": ...}, providers=(package,))`, the composition the process host uses in production. The registry reads that package, and the process host starts the connector program, keyed `connector:<provider id>:acp`, with the minimal environment.
 
-The built-in manifests name bare programs (`claude-agent-acp`, `kiro-cli`, `codex-acp`) that the connector resolves on its fixed `PATH` of `/usr/bin:/bin:/usr/sbin:/sbin`, which cannot reach user installations. The harness therefore overrides only the launch in the package's connector settings. Element 0 becomes the absolute installation: `node` with the adapter entry for Claude and Codex, `kiro-cli` for Kiro. The manifest's remaining arguments stay, so Kiro still runs `kiro-cli acp`. The Claude settings also gain the installed-file members that the manifest leaves out (`requires`, `toolVersion` and `CLAUDE_CODE_EXECUTABLE`), as the connector tests add them.
+The package holds the repository manifest unchanged; only a Claude run that keeps no session on disk (every case but `full` and `recover`, and those with `--no-persist`) turns off `persistSession` in its session options. The manifests name their programs by bare name (`claude-agent-acp` and `claude`, `kiro-cli`, `codex-acp`), and the connector starts only the paths the core recorded for them, never a `PATH` search. Before the first session start the harness records them through `registry.record_programs`, as an install would, with the same checks: an absolute, canonical, executable file that only its owner can write. The recorded adapter or agent is a private wrapper in the run folder's `bin/` that runs the supplied installation: `node` with the harness-local adapter entry for Claude and Codex, `kiro-cli` for Kiro. The manifest's remaining arguments follow it, so Kiro still runs `kiro-cli acp`. For Claude, the supplied `claude` CLI is recorded as it is, so the manifest's version check and `CLAUDE_CODE_EXECUTABLE` use it directly.
 
-The overridden command starts `acp_tap.py` in front of the agent. The tap forwards every line unchanged after recording it, counts prompts against the case budget across every agent process of the run, and refuses a prompt over budget or one that carries a forbidden value. The agent stays in the tap's process group, so the connector reaps both together.
+The wrapper starts `acp_tap.py` in front of the agent. The tap forwards every line unchanged after recording it, counts prompts against the case budget across every agent process of the run, and refuses a prompt over budget or one that carries a forbidden value. The agent stays in the tap's process group, so the connector reaps both together.
 
 ## Files written during a run
 Each case gets a private `.live-<random>/` directory at the worktree root. The launcher removes it when pytest exits.
@@ -53,7 +53,8 @@ Each case gets a private `.live-<random>/` directory at the worktree root. The l
 | Folder | Contents |
 | --- | --- |
 | `store/` | The real Service's database, lock and Unix socket. |
-| `providers/` | The provider package with the live launch settings. |
+| `providers/` | The provider package with the repository manifest. |
+| `bin/` | The recorded wrappers that start the supplied adapter or agent through the tap. |
 | `scratch/` | The process host's watchdog locks and the connector program's scratch. The connector keeps `macp-acp-sessions/` there with one private folder per session, which is the agent's `TMPDIR`. |
 | `tap/` | `frames.jsonl` with the recorded frames, the prompt counter and, for the recovery checks, the SHA-256 digest of the recovery code. |
 | `cache/` | The pytest cache. |

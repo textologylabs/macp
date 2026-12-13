@@ -84,6 +84,40 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
         ),
         ({"selectableModes": _SECRET}, "selectableModes"),
         ({"selectableModes": ["x" * 129]}, "selectableModes"),
+        ({"environment": {"TOOL": "{program:Fixture-Value-Never-Echoed}"}}, "environment"),
+        ({"environment": {"TOOL": "{program:" + _SECRET}}, "environment"),
+        ({"environment": {"TOOL": "{program:}"}}, "environment"),
+        (
+            {
+                "toolVersion": {
+                    "command": ["example-tool"],
+                    "pattern": "([0-9.]+)",
+                    "environment": {"TOOL": "{program:" + _SECRET + "/x}"},
+                }
+            },
+            "toolVersion.environment",
+        ),
+        (
+            {"toolVersion": {"command": ["bin/" + _SECRET], "pattern": "(.+)"}},
+            "toolVersion.command",
+        ),
+        (
+            {
+                "command": ["example-agent"],
+                "environment": {"TOOL": "{program:example-tool}"},
+                "requires": [{"name": "tool", "path": "/bin/tool", "access": "read"}] * 31,
+            },
+            "requires",
+        ),
+        (
+            {
+                "command": ["example-agent"],
+                "environment": {
+                    f"TOOL_{index}": f"{{program:tool-{index}}}" for index in range(32)
+                },
+            },
+            "environment",
+        ),
     ],
 )
 def test_parse_rejects_malformed_field_without_echoing_it(settings, name):
@@ -92,6 +126,109 @@ def test_parse_rejects_malformed_field_without_echoing_it(settings, name):
     assert error.value.field == name
     assert name in str(error.value)
     assert _SECRET not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "programs",
+    [
+        _SECRET,
+        {"example-agent": f"relative/{_SECRET}"},
+        {"example-agent": f"/{_SECRET}\0"},
+        {"example-agent": "/" + "x" * 4096},
+        {"example-agent": 7},
+        {f"bin/{_SECRET}": "/fixture/agent"},
+        {_SECRET.upper(): "/fixture/agent"},
+        {"x" * 65: "/fixture/agent"},
+        {f"tool-{index}": "/fixture/tool" for index in range(17)},
+    ],
+)
+def test_parse_rejects_malformed_programs_without_echoing_them(programs):
+    with pytest.raises(SettingsError) as error:
+        parse_settings({"command": ["example-agent"]}, programs)
+    assert error.value.field == "programs"
+    assert _SECRET not in str(error.value)
+
+
+def test_parse_reads_recorded_programs_and_bare_references():
+    programs = {"example-agent": "/fixture/agent", "example-tool": "/fixture/tool"}
+    settings = parse_settings(
+        {
+            "command": ["example-agent", "acp"],
+            "environment": {"TOOL": "{program:example-tool}", "SCRATCH": "{scratch}"},
+            "toolVersion": {
+                "command": ["example-tool", "--version"],
+                "pattern": "([0-9.]+)",
+                "environment": {"AGENT": "{program:example-agent}"},
+            },
+        },
+        programs,
+    )
+    assert settings.programs == {name: Path(path) for name, path in programs.items()}
+    assert settings.references() == ("example-agent", "example-tool")
+    assert parse_settings(None, programs).programs == settings.programs
+    assert parse_settings({"command": ["/fixture/agent"]}).references() == ()
+
+
+def _script(path, body):
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o700)
+    return path
+
+
+def test_a_bare_command_on_path_but_not_recorded_is_not_installed(tmp_path, monkeypatch):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    _script(folder / "example-agent", "exit 0")
+    monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
+    settings = parse_settings(
+        {
+            "command": ["example-agent"],
+            "toolVersion": {"command": ["example-tool"], "pattern": "(.+)"},
+        }
+    )
+    check = asyncio.run(AcpDriver(None, settings).check())
+    assert check["missing"] == ("example-agent", "example-tool")
+    assert (check["state"], check["reason"]) == ("blocked", "not-installed")
+    assert str(folder) not in check["detail"]
+
+
+def test_recorded_programs_launch_the_agent_and_its_version_check(tmp_path):
+    entry = tmp_path / "generic-agent.py"
+    shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
+    agent = _script(tmp_path / "example-agent", f'exec "{sys.executable}" "{entry}" "$@"')
+    tool = _script(tmp_path / "example-tool", "echo 1.2.3")
+    settings = parse_settings(
+        {
+            "command": ["example-agent"],
+            "environment": {"EXAMPLE_TOOL": "{program:example-tool}"},
+            "toolVersion": {
+                "command": ["example-tool", "--version"],
+                "pattern": "([0-9.]+)\\s*",
+                "minimum": "1.2.0",
+                "environment": {"EXAMPLE_AGENT": "{program:example-agent}"},
+            },
+        },
+        {"example-agent": str(agent), "example-tool": str(tool)},
+    )
+
+    async def exercise():
+        host = LaunchRecorder(tmp_path / "scratch")
+        try:
+            check = await AcpDriver(host, settings).check()
+        finally:
+            await host.close()
+        return check, host.launches
+
+    check, launches = asyncio.run(asyncio.wait_for(exercise(), 15))
+    assert (check["state"], check["tool_version"], check["missing"]) == ("ready", "1.2.3", ())
+    version, started = launches
+    assert (version[1], version[2]) == (tool, ("--version",))
+    assert version[3]["EXAMPLE_AGENT"] == str(agent)
+    assert (started[1], started[2]) == (agent, ())
+    assert started[3]["EXAMPLE_TOOL"] == str(tool)
+    tool.unlink()
+    check = asyncio.run(AcpDriver(None, settings).check())
+    assert (check["reason"], check["missing"]) == ("not-installed", ("example-tool",))
 
 
 def test_bounds_keep_check_results_and_native_ids_within_the_process_schemas():

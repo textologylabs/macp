@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from macpd.agentops.credentials import SessionCredentials
@@ -68,8 +68,12 @@ def fake_setup(
     provider_command: Command | None = None,
     connector_args: Sequence[str] = (),
     manifest: Mapping[str, object] | None = None,
+    programs: Mapping[str, Path] | Callable[[], Mapping[str, Path]] | None = None,
 ) -> ConnectorSetup:
-    """One provider served by the fake connector, controlled through `control`."""
+    """One provider served by the fake connector, controlled through `control`.
+
+    `programs` stands in for the provider's recorded programs: a mapping, or a callable read at
+    each connector start."""
     provider = ProviderSetup.from_manifest(
         fake_manifest(control=control, processScope=scope, **dict(manifest or {}))
     )
@@ -79,6 +83,7 @@ def fake_setup(
         provider,
         {"fake": fake_program(*connector_args)},
         limits if limits is not None else ProcessLimits(),
+        programs=programs if programs is None or callable(programs) else lambda: programs,
     )
 
 

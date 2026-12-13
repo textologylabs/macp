@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS wakes (
     PRIMARY KEY(endpoint, message)
 );
 CREATE INDEX IF NOT EXISTS wakes_by_state ON wakes(state, endpoint, position);
+CREATE TABLE IF NOT EXISTS provider_programs (
+    provider TEXT NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    identity TEXT NOT NULL,
+    recorded TEXT NOT NULL,
+    PRIMARY KEY(provider, name)
+);
 """
 # Mail already in an endpoint's inbox when it becomes eligible for wakes is not new mail:
 # move the endpoint's wake mark up to its inbox high-water mark.
@@ -58,6 +66,7 @@ MANAGED_RUNTIME_TABLES = (
     "native_turn_events",
     "wake_marks",
     "wakes",
+    "provider_programs",
 )
 
 CONNECTOR_SCHEMA = (

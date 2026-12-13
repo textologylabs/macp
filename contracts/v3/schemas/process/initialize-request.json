@@ -52,6 +52,19 @@
         },
         "connector": {
           "$ref": "#/$defs/connectorRef"
+        },
+        "programs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/programName"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "maxProperties": 16,
+          "description": "For a connector: absolute paths of the provider's recorded programs by name. Omitted when none are recorded."
         }
       },
       "required": [
@@ -106,6 +119,29 @@
       "required": [
         "id"
       ]
+    },
+    "programName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "ash",
+          "bash",
+          "cmd",
+          "csh",
+          "dash",
+          "fish",
+          "ksh",
+          "mksh",
+          "nu",
+          "powershell",
+          "pwsh",
+          "sh",
+          "tcsh",
+          "zsh"
+        ]
+      }
     }
   }
 }

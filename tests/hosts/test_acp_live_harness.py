@@ -67,6 +67,16 @@ def _connector_proven(evidence):
     return all(evidence["connector"].values())
 
 
+def _packaged_settings(live):
+    package = live.config.providers[0]
+    return json.loads((package / "provider.json").read_text())["connector"]["settings"]
+
+
+def _repository_settings(folder):
+    manifest = _ROOT / "providers" / folder / "provider.json"
+    return json.loads(manifest.read_text())["connector"]["settings"]
+
+
 def test_kiro_case_runs_through_the_connector_program_and_switches_modes(root, monkeypatch):
     agent = _script(root / "kiro-cli", f'exec "{sys.executable}" "{_FAKE}" "$@"')
     live = _harness(root, monkeypatch, "kiro", {"kiro": agent})
@@ -91,6 +101,8 @@ def test_kiro_case_runs_through_the_connector_program_and_switches_modes(root, m
     launched = json.loads((root / "project" / ".acp-fake-wire.jsonl").read_text().splitlines()[0])
     # The manifest's arguments stay after the installed program.
     assert launched["launch"]["argv"][1:] == ["acp"]
+    assert _packaged_settings(live) == _repository_settings("kiro")
+    assert set(live.programs) == {"kiro-cli"}
 
 
 def test_claude_provider_package_opens_and_answers_through_the_connector(root, monkeypatch):
@@ -106,6 +118,10 @@ def test_claude_provider_package_opens_and_answers_through_the_connector(root, m
     assert _connector_proven(evidence)
     assert evidence["ready"]["ready"] is True
     assert live.provider_id == "macp.claude-code"
+    expected = _repository_settings("claude-code")
+    expected["sessionMeta"]["claudeCode"]["options"]["persistSession"] = False
+    assert _packaged_settings(live) == expected
+    assert live.programs["claude"] == claude
 
 
 def test_codex_probe_records_a_turn(root, monkeypatch):
@@ -121,6 +137,8 @@ def test_codex_probe_records_a_turn(root, monkeypatch):
         "answered",
     )
     assert live.expected_prompts == live.capture.prompts == 1
+    assert _packaged_settings(live) == _repository_settings("codex")
+    assert set(live.programs) == {"codex-acp"}
 
 
 def test_codex_probe_records_an_adapter_that_stops_before_initialize(root, monkeypatch):

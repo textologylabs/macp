@@ -7,7 +7,6 @@ from copy import deepcopy
 from pathlib import Path
 
 _MANIFEST = Path(__file__).resolve().parents[3] / "providers" / "claude-code" / "provider.json"
-_VERSION = r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}"
 
 
 def manifest_settings() -> dict[str, object]:
@@ -22,10 +21,12 @@ ADAPTER_VERSION = manifest_settings()["agentVersion"]
 def claude_settings(
     node: Path, entry: Path, claude: Path, *, persist_session: bool = True
 ) -> dict[str, object]:
-    """Return the manifest settings with the installation paths of the pinned adapter and CLI.
+    """Return the manifest settings with absolute paths for the pinned adapter and CLI.
 
-    The safety settings come from the manifest. Only the members that name an
-    installed file are added here.
+    Everything else, including the CLI version check (2.1.323 rejects stdin delivery of the
+    SDK initialization fields, hence its minimum), comes from the manifest. The manifest names
+    its programs by bare name for the core's recorded paths; this replaces them with absolute
+    paths and lists them in ``requires`` so a test needs no recorded programs.
     """
     settings = deepcopy(manifest_settings())
     environment = settings["environment"]
@@ -33,6 +34,8 @@ def claude_settings(
     session_meta = settings["sessionMeta"]
     assert isinstance(session_meta, dict)
     session_meta["claudeCode"]["options"]["persistSession"] = persist_session
+    probe = settings["toolVersion"]
+    assert isinstance(probe, dict)
     return {
         **settings,
         "command": [str(node), str(entry)],
@@ -42,11 +45,5 @@ def claude_settings(
             {"name": "claude", "path": str(claude), "access": "execute"},
         ],
         "environment": {**environment, "CLAUDE_CODE_EXECUTABLE": str(claude)},
-        "toolVersion": {
-            "command": [str(claude), "--version"],
-            "pattern": f"({_VERSION})(?: \\(Claude Code\\))?\\s*",
-            # 2.1.323 rejects stdin delivery of the SDK initialization fields.
-            "minimum": "2.1.324",
-            "environment": {"CLAUDE_CODE_TMPDIR": "{scratch}"},
-        },
+        "toolVersion": {**probe, "command": [str(claude), *probe["command"][1:]]},
     }

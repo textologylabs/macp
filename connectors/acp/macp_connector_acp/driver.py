@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 import pwd
-import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -27,7 +26,15 @@ from macpd.sessions.adapter import (
 
 from ._acp_events import AcpTurn, PermissionResult
 from ._acp_rpc import Object, Rpc, RpcError, RpcId, StreamError
-from .settings import SCRATCH, VERSION, AcpSettings, AuthSettings, ToolVersion
+from .settings import (
+    SCRATCH,
+    VERSION,
+    AcpSettings,
+    AuthSettings,
+    ToolVersion,
+    is_program,
+    program_name,
+)
 
 _SETUP_TIMEOUT = 30
 _CANCEL_TIMEOUT = 15
@@ -124,7 +131,12 @@ def _rpc_reason(error: RpcError, *, load: bool = False) -> ReasonCode:
     return "launch-failed"
 
 
-def _environment(scratch: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+def _environment(
+    scratch: Path,
+    extra: Mapping[str, str] | None = None,
+    programs: Mapping[str, Path] | None = None,
+) -> dict[str, str]:
+    """The child's environment. ``{program:<name>}`` becomes that recorded program's path."""
     user = pwd.getpwuid(os.geteuid())
     environment = {
         "HOME": user.pw_dir,
@@ -134,7 +146,11 @@ def _environment(scratch: Path, extra: Mapping[str, str] | None = None) -> dict[
         "TMPDIR": str(scratch),
     }
     for name, value in (extra or {}).items():
-        environment[name] = str(scratch) if value == SCRATCH else value
+        if value == SCRATCH:
+            value = str(scratch)
+        elif is_program(value):
+            value = str((programs or {})[program_name(value)])
+        environment[name] = value
     return environment
 
 
@@ -530,24 +546,33 @@ class AcpDriver:
     def _fail(self, code: ReasonCode) -> AcpError:
         return AcpError(code, self._details[code])
 
+    def _resolve(self, name: str) -> Path | None:
+        """An absolute program as given, or a bare name's recorded path. Never searches PATH."""
+        if PurePath(name).is_absolute():
+            return Path(name)
+        return self.settings.programs.get(name)
+
     def _program(self) -> Path | None:
         if not self.settings.command:
             return None
-        name = self.settings.command[0]
-        if PurePath(name).is_absolute():
-            return Path(name)
-        found = shutil.which(name, path=os.environ.get("PATH", os.defpath))
-        return None if found is None or not Path(found).is_absolute() else Path(found)
+        return self._resolve(self.settings.command[0])
 
     def _missing(self) -> tuple[str, ...]:
         program = self._program()
         requires = self.settings.requires
         names = []
         # A requirement naming the launch executable reports it under that name.
-        if not any(Path(item.path) == program for item in requires) and (
-            program is None or not _usable(program, os.X_OK)
+        named = self.settings.command and not PurePath(self.settings.command[0]).is_absolute()
+        if (
+            not named
+            and not any(Path(item.path) == program for item in requires)
+            and (program is None or not _usable(program, os.X_OK))
         ):
             names.append("command")
+        for name in self.settings.references():
+            path = self._resolve(name)
+            if path is None or not _usable(path, os.X_OK):
+                names.append(name)
         for item in requires:
             path = Path(item.path)
             access = _ACCESS[item.access] | (os.X_OK if path == program else 0)
@@ -567,12 +592,15 @@ class AcpDriver:
         probe = self.settings.tool_version
         if probe is None:
             return None
+        program = self._resolve(probe.command[0])
+        if program is None:
+            raise self._fail("not-installed")
         try:
-            info = Path(probe.command[0]).stat()
+            info = program.stat()
             key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
             if self._validated_cli is not None and self._validated_cli[0] == key:
                 return self._validated_cli[1]
-            version = await self._probe_version(probe)
+            version = await self._probe_version(probe, program)
         except AdapterError:
             raise
         except asyncio.TimeoutError:
@@ -582,15 +610,15 @@ class AcpDriver:
         self._validated_cli = (key, version)
         return version
 
-    async def _probe_version(self, probe: ToolVersion) -> str:
+    async def _probe_version(self, probe: ToolVersion, program: Path) -> str:
         sid = f"acp-version-{uuid4()}"
         scratch = self.host.scratch(sid)
         child = await self.host.launch(
             sid,
-            Path(probe.command[0]),
+            program,
             probe.command[1:],
             cwd=scratch,
-            env=_environment(scratch, probe.environment),
+            env=_environment(scratch, probe.environment, self.settings.programs),
         )
 
         async def read_version() -> str:
@@ -639,7 +667,7 @@ class AcpDriver:
                 program,
                 self.settings.command[1:],
                 cwd=cwd if cwd is not None else scratch,
-                env=_environment(scratch, self.settings.environment),
+                env=_environment(scratch, self.settings.environment, self.settings.programs),
             )
         except AdapterError:
             raise

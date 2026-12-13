@@ -233,7 +233,9 @@ class Server:
         if major != 1 or type(major) is not int:
             raise _invalid("Unsupported protocol version")
         try:
-            settings = parse_settings(None if connector is None else connector.get("settings"))
+            settings = parse_settings(
+                None if connector is None else connector.get("settings"), params.get("programs")
+            )
         except SettingsError as error:
             raise _invalid(str(error)) from None
         # The token stays in memory. This connector makes no calls that need it yet.

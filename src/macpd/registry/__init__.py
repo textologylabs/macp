@@ -18,6 +18,7 @@ from .manifests import (
     located,
     provider,
 )
+from .programs import program_names, record_programs, recorded_programs
 from .wake import Waker
 
 __all__ = [
@@ -35,5 +36,8 @@ __all__ = [
     "listing",
     "load",
     "located",
+    "program_names",
     "provider",
+    "record_programs",
+    "recorded_programs",
 ]

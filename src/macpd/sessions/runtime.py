@@ -197,6 +197,14 @@ class SessionRuntime:
                     release=host.reap_session,
                     packages=self._config.providers,
                     limits=self._config.limits,
+                    programs=lambda manifest: registry.recorded_programs(
+                        self._store,
+                        manifest,
+                        dropped=lambda name: host.log(
+                            "Recorded provider program unusable",
+                            fields={"provider": manifest["id"], "program": name},
+                        ),
+                    ),
                 )
                 self._manager = SessionManager(
                     Ledger(self._store), providers.client, reap=providers.reap_session

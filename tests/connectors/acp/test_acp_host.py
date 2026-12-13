@@ -18,10 +18,12 @@ import pytest
 from acp_fake import NATIVE_ID
 from conformance.connectors import ManagedTestHost, fake_package
 
+from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
 from macpd.process import Command, ConnectorProgram, ProcessLimits
 from macpd.sessions.providers import ProviderSessions
 from macpd.sessions.runtime import SessionConfig
+from macpd.store.kernel import Store
 
 _ROOT = Path(__file__).resolve().parents[3]
 _PROVIDER = "example-acp"
@@ -158,6 +160,68 @@ def test_the_process_host_runs_a_session_through_the_acp_connector(tmp_path):
             await host.close()
 
     asyncio.run(asyncio.wait_for(exercise(), 30))
+
+
+def test_a_recorded_program_starts_the_agent_and_its_loss_is_not_installed(tmp_path):
+    root = tmp_path.resolve()
+    entry = root / "generic-agent.py"
+    shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
+    wrapper = root / "bin" / "example-agent"
+    wrapper.parent.mkdir()
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{entry}" "$@"\n')
+    wrapper.chmod(0o700)
+    package = fake_package(
+        root / "providers",
+        name=_PROVIDER,
+        id=_PROVIDER,
+        connector={"id": "acp", "settings": {"command": ["example-agent"]}},
+        requires={"programs": ["example-agent"]},
+    )
+    manifest = registry.inspect_manifest(package)
+    store = Store(bootstrap_workspace(root / "workspace"), None)
+    folder = root / "folder"
+    folder.mkdir()
+    spec = {
+        "id": "ses_" + "1" * 32,
+        "name": "Generic ACP",
+        "folder": folder,
+        "profile": "neutral",
+        "permissions": "ask",
+        "model": None,
+        "brief": None,
+        "conversation": None,
+    }
+
+    async def check():
+        host = ManagedTestHost(root)
+        providers = ProviderSessions(
+            host,
+            _connectors(),
+            release=host.release,
+            packages=(package,),
+            limits=ProcessLimits(**_QUICK),
+            programs=lambda found: registry.recorded_programs(store, found),
+        )
+        try:
+            client = providers.client(spec, _PROVIDER)
+            result = await client.check()
+            # The connector starts the agent itself, so an answered open shows the wrapper ran.
+            opened = await client.open(spec) if result["state"] == "ready" else None
+            return result, opened
+        finally:
+            await providers.close()
+            await host.close()
+
+    with closing(store.database):
+        registry.record_programs(store, manifest, {"example-agent": wrapper})
+        ready, opened = asyncio.run(asyncio.wait_for(check(), 30))
+        assert (ready["state"], tuple(ready["missing"])) == ("ready", ())
+        assert opened == {"native_id": NATIVE_ID, "state": "ready"}
+        wrapper.unlink()
+        blocked, opened = asyncio.run(asyncio.wait_for(check(), 30))
+    assert (blocked["state"], blocked["reason"]) == ("blocked", "not-installed")
+    assert tuple(blocked["missing"]) == ("example-agent",)
+    assert opened is None
 
 
 @pytest.fixture

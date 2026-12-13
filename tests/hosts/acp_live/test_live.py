@@ -2,13 +2,14 @@
 
 Each case serves its provider from a provider package built from the repository manifest,
 through the service's process host, which starts the generic ACP connector as its own
-program. The connector starts the agent through `acp_tap.py`, which records the ACP frames
-these checks read and enforces the prompt budget before a prompt reaches the agent.
+program. The harness records the provider's programs as an install would; the recorded
+adapter or agent is a wrapper that runs the supplied installation through `acp_tap.py`, which
+records the ACP frames these checks read and enforces the prompt budget before a prompt
+reaches the agent.
 """
 
 import ctypes
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -17,7 +18,6 @@ import shlex
 import shutil
 import sys
 import time
-from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +25,7 @@ import acp_tap
 import pytest
 
 from macp_connector_acp.host import SESSIONS
+from macpd import registry
 from macpd.agentops.credentials import TOKEN_ENV
 from macpd.api import Service, bootstrap_workspace
 from macpd.api.service import _MAX_UNIX_PATH
@@ -60,14 +61,6 @@ _READY_PROMPT = (
     "Use no tools. Reply with only the word READY, without quotes, markdown, or other text."
 )
 _SIGN_IN = {"sign-in-needed", "login-mismatch"}
-# tests/connectors/acp is not on this module's import path.
-_SETTINGS = importlib.util.spec_from_file_location(
-    "acp_live_claude_settings",
-    Path(__file__).resolve().parents[2] / "connectors" / "acp" / "claude_settings.py",
-)
-assert _SETTINGS is not None and _SETTINGS.loader is not None
-claude_settings = importlib.util.module_from_spec(_SETTINGS)
-_SETTINGS.loader.exec_module(claude_settings)
 
 
 @dataclass(frozen=True)
@@ -87,52 +80,52 @@ def _manifest(provider):
     return json.loads((_TREE / "providers" / _PACKAGES[provider] / "provider.json").read_bytes())
 
 
-def provider_settings(launch):
-    """The manifest's connector settings with the installed launch, run through the tap.
+def _wrapper(folder, name, launch, agent):
+    """A private launcher that starts `agent` through the tap, as an installed program would."""
+    command = [str(_PYTHON), "-I", "-B", str(_TAP), str(launch.tap), str(launch.budget), *agent]
+    path = folder / name
+    path.write_text(
+        f'#!/bin/sh\nexec {" ".join(shlex.quote(part) for part in command)} "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o700)
+    return path
 
-    Only the launch command and the installed-file members change. A bare program name
-    in the manifest becomes its absolute installation, and the manifest's arguments stay.
+
+def program_wrappers(root, launch):
+    """The programs to record for the provider, by the bare names its manifest declares.
+
+    The adapter or agent the connector starts is a wrapper under `root / "bin"` that runs
+    the supplied installation through the tap; the manifest's arguments follow it. Claude
+    Code's CLI, which the version check and the adapter start themselves, is recorded as
+    supplied, outside the tap.
     """
     tools = launch.tools
+    folder = root / "bin"
+    folder.mkdir(mode=0o700)
     if launch.provider == "claude":
-        settings = claude_settings.claude_settings(
-            tools["node"], tools["entry"], tools["claude"], persist_session=launch.persist_session
-        )
-        agent = list(settings["command"])
-    else:
-        settings = deepcopy(_manifest(launch.provider)["connector"]["settings"])
-        arguments = settings["command"][1:]
-        if launch.provider == "kiro":
-            agent = [str(tools["kiro"]), *arguments]
-            settings["requires"] = [
-                {"name": "kiro-cli", "path": str(tools["kiro"]), "access": "execute"}
-            ]
-        else:
-            agent = [str(tools["node"]), str(tools["entry"]), *arguments]
-            settings["requires"] = [
-                {"name": "node", "path": str(tools["node"]), "access": "execute"},
-                {"name": "codex-acp", "path": str(tools["entry"]), "access": "read"},
-            ]
-    settings["command"] = [
-        str(_PYTHON),
-        "-I",
-        "-B",
-        str(_TAP),
-        str(launch.tap),
-        str(launch.budget),
-        *agent,
-    ]
-    return settings
+        adapter = [str(tools["node"]), str(tools["entry"])]
+        return {
+            "claude-agent-acp": _wrapper(folder, "claude-agent-acp", launch, adapter),
+            "claude": tools["claude"],
+        }
+    if launch.provider == "kiro":
+        return {"kiro-cli": _wrapper(folder, "kiro-cli", launch, [str(tools["kiro"])])}
+    adapter = [str(tools["node"]), str(tools["entry"])]
+    return {"codex-acp": _wrapper(folder, "codex-acp", launch, adapter)}
 
 
 def provider_package(root, launch):
-    """A provider package holding the repository manifest with the live launch settings."""
+    """A provider package holding the repository manifest, unchanged but for a Claude run
+    that keeps no session on disk."""
     manifest = _manifest(launch.provider)
-    manifest["connector"] = {**manifest["connector"], "settings": provider_settings(launch)}
+    if launch.provider == "claude" and not launch.persist_session:
+        options = manifest["connector"]["settings"]["sessionMeta"]["claudeCode"]["options"]
+        options["persistSession"] = False
     package = root / "providers" / _PACKAGES[launch.provider]
     package.mkdir(parents=True, mode=0o700)
     (package / "provider.json").write_text(json.dumps(manifest), encoding="utf-8")
-    return package, manifest["id"]
+    return package, manifest
 
 
 _PROC_PIDTBSDINFO = 3
@@ -471,7 +464,9 @@ class Harness:
         self.launch = launch
         self.expected_prompts = launch.budget
         self.workspace = bootstrap_workspace(root / "store")
-        package, self.provider_id = provider_package(root, launch)
+        package, self.manifest = provider_package(root, launch)
+        self.provider_id = self.manifest["id"]
+        self.programs = program_wrappers(root, launch)
         # The production composition: connector programs by id, and the provider packages.
         self.config = SessionConfig(root / "scratch", connectors=_CONNECTORS, providers=(package,))
         self.session_id = self.native_id = None
@@ -489,6 +484,8 @@ class Harness:
 
     def open(self, service, *, required=True):
         self.use(service)
+        # Record the provider's programs as an install would, before the first start.
+        registry.record_programs(self.store, self.manifest, self.programs)
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
         claude = self.launch.provider == "claude"
         session = self.runtime.call(

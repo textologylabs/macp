@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any, Literal
 
 from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
@@ -16,8 +16,12 @@ _MAX_ARGUMENTS = 64
 # The process schemas cap login at 256 characters and detail at 512.
 _MAX_LOGIN = 256
 _MAX_DETAIL = 512
-# missing allows 32 names: the requirements plus, possibly, command.
+# missing allows 32 names: the requirements plus the launch components.
+_MAX_MISSING = 32
 _MAX_REQUIRES = 31
+_MAX_PROGRAMS = 16
+_PROGRAM = "{program:"
+_PROGRAM_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _MAX_MODES = 64
 _MAX_MODE_ID = 128
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -101,6 +105,34 @@ class AcpSettings:
     usage_source: str = "acp"
     label: str = "ACP"
     tool: str = "The agent tool"
+    # The provider's recorded programs by bare name, from initialize.params.programs.
+    programs: Mapping[str, Path] = field(default_factory=dict)
+
+    def references(self) -> tuple[str, ...]:
+        """The bare program names these settings start or pass on, distinct, in order."""
+        names = []
+        for command in (
+            self.command,
+            () if self.tool_version is None else self.tool_version.command,
+        ):
+            if command and not PurePath(command[0]).is_absolute():
+                names.append(command[0])
+        environments = [self.environment]
+        if self.tool_version is not None:
+            environments.append(self.tool_version.environment)
+        for environment in environments:
+            names.extend(program_name(value) for value in environment.values() if is_program(value))
+        return tuple(dict.fromkeys(names))
+
+
+def is_program(value: str) -> bool:
+    """Whether an environment value is a ``{program:<name>}`` placeholder."""
+    return value.startswith(_PROGRAM)
+
+
+def program_name(value: str) -> str:
+    """The program name in a ``{program:<name>}`` placeholder."""
+    return value[len(_PROGRAM) : -1]
 
 
 def _object(value: object, name: str) -> dict[str, Any]:
@@ -132,12 +164,12 @@ def _pattern(value: object, name: str) -> re.Pattern[str]:
         raise SettingsError(name) from None
 
 
-def _command(value: object, name: str, *, absolute: bool = False) -> tuple[str, ...]:
+def _command(value: object, name: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not 1 <= len(value) <= _MAX_ARGUMENTS:
         raise SettingsError(name)
     command = tuple(_text(item, name) for item in value)
     program = PurePath(command[0])
-    if not program.is_absolute() and (absolute or len(program.parts) != 1):
+    if not program.is_absolute() and len(program.parts) != 1:
         raise SettingsError(name)
     return command
 
@@ -148,6 +180,10 @@ def _environment(value: object, name: str) -> dict[str, str]:
         if _ENVIRONMENT_NAME.fullmatch(key) is None or key in _RESERVED_ENVIRONMENT:
             raise SettingsError(name)
         if not isinstance(item, str) or len(item) > _MAX_TEXT or "\0" in item:
+            raise SettingsError(name)
+        if is_program(item) and (
+            not item.endswith("}") or _PROGRAM_NAME.fullmatch(program_name(item)) is None
+        ):
             raise SettingsError(name)
         environment[key] = item
     return environment
@@ -183,7 +219,7 @@ def _tool_version(value: object) -> ToolVersion:
         raise SettingsError("toolVersion.pattern")
     minimum = entry.get("minimum")
     return ToolVersion(
-        _command(entry.get("command"), "toolVersion.command", absolute=True),
+        _command(entry.get("command"), "toolVersion.command"),
         pattern,
         None
         if minimum is None
@@ -265,12 +301,42 @@ def _action(value: object) -> ActionRule:
     raise SettingsError("actions")
 
 
-def parse_settings(value: object) -> AcpSettings:
-    """Validate initialize.params.connector.settings. Unknown members are ignored."""
-    if value is None:
-        return AcpSettings()
-    entry = _object(value, "settings")
+def _programs(value: object) -> dict[str, Path]:
+    entry = _object(value, "programs")
+    if len(entry) > _MAX_PROGRAMS:
+        raise SettingsError("programs")
+    programs = {}
+    for name, item in entry.items():
+        path = _text(item, "programs")
+        if len(name) > 64 or _PROGRAM_NAME.fullmatch(name) is None:
+            raise SettingsError("programs")
+        if not PurePath(path).is_absolute():
+            raise SettingsError("programs")
+        programs[name] = Path(path)
+    return programs
+
+
+def _bounded(settings: AcpSettings) -> AcpSettings:
+    """Keep ``missing`` within its 32 names: the requirements plus the launch components."""
+    components = len(settings.references())
+    if not settings.command or PurePath(settings.command[0]).is_absolute():
+        components += 1
+    if len(settings.requires) + components > _MAX_MISSING:
+        raise SettingsError("requires" if settings.requires else "environment")
+    return settings
+
+
+def parse_settings(value: object, programs: object = None) -> AcpSettings:
+    """Validate initialize.params.connector.settings and initialize.params.programs.
+
+    Unknown members are ignored. A bare program name resolves only through ``programs``.
+    """
     parsed: dict[str, Any] = {}
+    if programs is not None:
+        parsed["programs"] = _programs(programs)
+    if value is None:
+        return AcpSettings(**parsed)
+    entry = _object(value, "settings")
     if "command" in entry:
         parsed["command"] = _command(entry["command"], "command")
     if "environment" in entry:
@@ -307,4 +373,4 @@ def parse_settings(value: object) -> AcpSettings:
     for key, name in (("usageSource", "usage_source"), ("label", "label"), ("tool", "tool")):
         if key in entry:
             parsed[name] = _text(entry[key], key, 128)
-    return AcpSettings(**parsed)
+    return _bounded(AcpSettings(**parsed))

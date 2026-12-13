@@ -248,6 +248,13 @@ def listing(
     packages: tuple[Path, ...] | None = None,
     connectors: AbstractSet[str] | None = None,
 ) -> Object:
+    """List providers for display. An owner listing also records where each provider's
+    programs are installed, so a later session start never searches ``PATH``. The caller
+    holds the store condition."""
+    if principal.owner and principal.scope is None:
+        from .programs import refresh_programs
+
+        refresh_programs(store, load(packages).values(), trusted_tool_dirs(), Path.home())
     providers = discover(packages, connectors=connectors)
     acknowledged = {
         row["connector"]

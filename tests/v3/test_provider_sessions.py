@@ -69,7 +69,7 @@ async def _wait(condition, description, timeout=5):
 
 
 @asynccontextmanager
-async def _providers(tmp_path, *packages, release=None):
+async def _providers(tmp_path, *packages, release=None, programs=None):
     host = ManagedTestHost(tmp_path)
     providers = ProviderSessions(
         host,
@@ -77,6 +77,7 @@ async def _providers(tmp_path, *packages, release=None):
         release=release or host.release,
         packages=packages,
         limits=ProcessLimits(**_QUICK),
+        programs=programs,
     )
     try:
         yield host, providers
@@ -225,3 +226,26 @@ async def test_close_stops_every_providers_programs(tmp_path):
         await providers.close()
         await _wait(lambda: not any(_alive(pid) for pid in pids), "every program to exit")
         assert all(not sessions.processes.programs for sessions in providers._providers.values())
+
+
+@asynchronous
+async def test_recorded_programs_are_read_at_each_connector_start(tmp_path):
+    package = fake_package(tmp_path, control=_control(tmp_path))
+    seen = []
+
+    def programs(manifest):
+        seen.append(manifest["id"])
+        return {}
+
+    async with _providers(tmp_path, package, programs=programs) as (host, providers):
+        client = providers.client(_spec(tmp_path), "example-agent")
+        assert (await client.check())["state"] == "ready"
+        assert (await client.check())["state"] == "ready"
+        assert seen == ["example-agent"]
+        processes = providers.processes("example-agent")
+        assert processes is not None
+        for program in list(processes.programs.values()):
+            await processes.stop(program)
+        assert (await client.check())["state"] == "ready"
+        assert seen == ["example-agent", "example-agent"]
+        assert len(host.launches) == 2

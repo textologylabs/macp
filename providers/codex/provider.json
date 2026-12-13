@@ -20,7 +20,10 @@
     }
   },
   "requires": {
-    "binary": "codex"
+    "binary": "codex",
+    "programs": [
+      "codex-acp"
+    ]
   },
   "capabilities": {},
   "setup": [

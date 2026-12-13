@@ -3,7 +3,7 @@
 import json
 import os
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,8 @@ from test_kernel import Client
 from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
 from macpd.registry import discover, inspect_manifest, load, manifests
-from macpd.store.kernel import Principal
+from macpd.registry import programs as program_records
+from macpd.store.kernel import Principal, Store
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROVIDERS = _ROOT / "providers"
@@ -55,8 +56,19 @@ def test_builtin_providers_are_acp_manifests_only():
         assert manifest["id"] == provider_id
         assert "command" not in manifest
         assert manifest["connector"]["id"] == "acp"
-        command = manifest["connector"]["settings"]["command"]
+        settings = manifest["connector"]["settings"]
+        command = settings["command"]
         assert command and all(isinstance(item, str) and item for item in command)
+        # Every program the settings start or pass on is declared, so the core records it.
+        probe = settings.get("toolVersion", {})
+        environments = [settings.get("environment", {}), probe.get("environment", {})]
+        referenced = {command[0], *probe.get("command", [])[:1]} | {
+            value[len("{program:") : -1]
+            for environment in environments
+            for value in environment.values()
+            if value.startswith("{program:")
+        }
+        assert referenced <= set(registry.program_names(manifest))
     labels = {provider_id: registry.label(_fixture(provider_id)) for provider_id in _BUILTIN}
     assert labels == {
         "macp.claude-code": "claude-code",
@@ -266,6 +278,13 @@ class _NoNotices:
     def rows(self, *_args):
         return []
 
+    def run(self, *_args):
+        return None
+
+    @contextmanager
+    def write(self):
+        yield
+
 
 def test_listing_checks_the_runnable_connectors(tmp_path):
     # Without a required binary the tool counts as present, whatever this machine has.
@@ -347,3 +366,158 @@ def test_provider_routes_gate_feature_and_persist_one_notice_per_owner():
                     ]
                     is True
                 )
+
+
+def _program_manifest(**requires):
+    return {**_fixture(), "requires": {"binary": "example-agent", **requires}}
+
+
+def _program(folder, name, mode=0o700):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("#!/bin/sh\n")
+    path.chmod(mode)
+    return path
+
+
+@pytest.fixture
+def program_store(tmp_path):
+    store = Store(bootstrap_workspace(tmp_path / "workspace"), None)
+    with closing(store.database):
+        yield store
+
+
+def _rows(store):
+    with store.condition:
+        return {
+            (row["provider"], row["name"]): row["path"]
+            for row in store.rows("SELECT * FROM provider_programs")
+        }
+
+
+def test_program_names_list_the_binary_then_the_other_programs():
+    manifest = _program_manifest(programs=["example-agent-acp", "example-agent"])
+    assert registry.program_names(manifest) == ("example-agent", "example-agent-acp")
+    assert registry.program_names({**_fixture(), "requires": {}}) == ()
+
+
+def test_detection_records_canonical_programs_only(tmp_path):
+    home = tmp_path.resolve()
+    bin_dir = home / ".local/bin"
+    plain = _program(bin_dir, "example-agent")
+    target = _program(home / ".local/share/example/versions/2.0.0", "example-agent-acp")
+    (bin_dir / "example-agent-acp").symlink_to(target)
+    manifest = _program_manifest(programs=["example-agent-acp"])
+    found = program_records.detect_programs(manifest, (bin_dir,), home)
+    assert {name: path for name, (path, _) in found.items()} == {
+        "example-agent": plain,
+        "example-agent-acp": target,
+    }
+
+
+@pytest.mark.parametrize("case", ["system-link", "group-writable", "open-folder", "not-executable"])
+def test_detection_skips_unsafe_programs(tmp_path, case):
+    home = tmp_path.resolve()
+    bin_dir = home / "bin"
+    bin_dir.mkdir()
+    if case == "system-link":
+        (bin_dir / "example-agent").symlink_to("/usr/bin/true")
+    elif case == "group-writable":
+        _program(bin_dir, "example-agent", 0o720)
+    elif case == "not-executable":
+        _program(bin_dir, "example-agent", 0o600)
+    else:
+        bin_dir.chmod(0o777)
+        _program(bin_dir, "example-agent")
+    try:
+        assert program_records.detect_programs(_program_manifest(), (bin_dir,), home) == {}
+    finally:
+        bin_dir.chmod(0o700)
+
+
+def test_detection_ignores_undeclared_programs(tmp_path):
+    home = tmp_path.resolve()
+    _program(home / "bin", "example-other")
+    assert program_records.detect_programs(_program_manifest(), (home / "bin",), home) == {}
+
+
+def test_recorded_programs_drop_changed_records(tmp_path, program_store):
+    folder = tmp_path.resolve() / "install"
+    names = ("example-agent", "example-agent-acp", "example-agent-tool")
+    manifest = _program_manifest(programs=list(names[1:]))
+    paths = {name: _program(folder, name) for name in names}
+    assert registry.record_programs(program_store, manifest, paths) == paths
+    assert registry.recorded_programs(program_store, manifest) == paths
+    paths["example-agent"].unlink()
+    replaced = paths["example-agent-acp"]
+    replaced.unlink()
+    _program(folder, replaced.name)
+    paths["example-agent-tool"].chmod(0o720)
+    dropped = []
+    assert registry.recorded_programs(program_store, manifest, dropped=dropped.append) == {}
+    assert sorted(dropped) == sorted(names)
+    narrowed = _program_manifest()
+    _program(folder, "example-agent")
+    assert registry.recorded_programs(program_store, narrowed) == {}
+
+
+@pytest.mark.parametrize("case", ["relative", "undeclared", "missing"])
+def test_record_programs_rejects_invalid_entries_without_the_path(tmp_path, program_store, case):
+    manifest = _program_manifest()
+    secret = tmp_path.resolve() / "private-folder"
+    valid = _program(secret, "example-agent")
+    programs = {
+        "relative": {"example-agent": Path("private-folder/example-agent")},
+        "undeclared": {"example-agent": valid, "example-other": valid},
+        "missing": {"example-agent": secret / "absent"},
+    }[case]
+    registry.record_programs(program_store, manifest, {"example-agent": valid})
+    with pytest.raises(ValueError, match="^Invalid provider program$") as raised:
+        registry.record_programs(program_store, manifest, programs)
+    assert "private-folder" not in str(raised.value)
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(valid)}
+
+
+def test_owner_listing_records_programs_and_agent_listing_does_not(
+    tmp_path, monkeypatch, program_store
+):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    bin_dir = home / ".local/bin"
+    found = _program(bin_dir, "example-agent")
+    monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: (bin_dir,))
+    package = _package(home, "provider", _program_manifest())
+    owner = program_store.authenticate(program_store.workspace.human.token)
+    agent = program_store.authenticate(program_store.workspace.agents[0].token)
+    with program_store.condition:
+        registry.listing(program_store, agent, packages=(package,))
+    assert _rows(program_store) == {}
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(found)}
+
+
+def test_owner_listing_keeps_valid_records_and_replaces_broken_ones(
+    tmp_path, monkeypatch, program_store
+):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    bin_dir = home / ".local/bin"
+    detected = _program(bin_dir, "example-agent")
+    monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: (bin_dir,))
+    manifest = _program_manifest()
+    package = _package(home, "provider", manifest)
+    installed = _program(home / "install", "example-agent")
+    registry.record_programs(program_store, manifest, {"example-agent": installed})
+    owner = program_store.authenticate(program_store.workspace.human.token)
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(installed)}
+    installed.unlink()
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(detected)}
+    detected.unlink()
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {}

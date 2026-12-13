@@ -552,6 +552,64 @@ def _client_delivery(delivery_id):
     }
 
 
+def _initialize(trace):
+    (message,) = [
+        message
+        for message in map(json.loads, trace.read_text().splitlines())
+        if message.get("method") == "initialize"
+    ]
+    _validator("initialize-request").validate(message)
+    return message["params"]
+
+
+@asynchronous
+async def test_connector_initialize_carries_the_recorded_programs(tmp_path):
+    recorded = {
+        "example-agent-acp": tmp_path / "bin" / "example-agent-acp",
+        "example-agent": tmp_path / "bin" / "example-agent",
+    }
+    command = fake_provider_command("--trace", settings={"control": str(tmp_path / "control")})
+    async with _running(
+        tmp_path, connector_args=("--trace",), provider_command=command, programs=recorded
+    ) as run:
+        ref = await run.processes.connector_ref(_spec(_session_id(), tmp_path))
+        program = await run.processes.connector_program(ref, _session_id())
+        await run.processes.stop(program)
+        params = _initialize(run.host.scratch(_CONNECTOR) / "trace.jsonl")
+        provider = _initialize(run.host.scratch("provider:example-agent") / "trace.jsonl")
+    assert params["programs"] == {name: str(path) for name, path in sorted(recorded.items())}
+    assert list(params["programs"]) == sorted(recorded)
+    assert "programs" not in provider
+
+
+@pytest.mark.parametrize("programs", [{}, None])
+@asynchronous
+async def test_connector_initialize_omits_programs_when_none_are_recorded(tmp_path, programs):
+    async with _running(tmp_path, connector_args=("--trace",), programs=programs) as run:
+        await run.processes.stop(await run.connector())
+        params = _initialize(run.host.scratch(_CONNECTOR) / "trace.jsonl")
+    assert "programs" not in params
+
+
+@asynchronous
+async def test_failing_program_records_still_start_the_connector(tmp_path):
+    calls = []
+
+    def unavailable():
+        calls.append(True)
+        raise OSError("store closed")
+
+    async with _running(tmp_path, connector_args=("--trace",), programs=unavailable) as run:
+        program = await run.connector()
+        assert program.available
+        await run.processes.stop(program)
+        params = _initialize(run.host.scratch(_CONNECTOR) / "trace.jsonl")
+        await run.connector()
+    assert "programs" not in params
+    assert len(calls) == 2
+    assert any(log.startswith("Program records unavailable") for log in run.host.logs)
+
+
 @asynchronous
 async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
     """Session messages come from SessionClient, so its encoders are held to the schemas."""

@@ -102,28 +102,18 @@
       "type": "object",
       "properties": {
         "binary": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
-          "maxLength": 64,
-          "not": {
-            "enum": [
-              "ash",
-              "bash",
-              "cmd",
-              "csh",
-              "dash",
-              "fish",
-              "ksh",
-              "mksh",
-              "nu",
-              "powershell",
-              "pwsh",
-              "sh",
-              "tcsh",
-              "zsh"
-            ]
-          },
+          "$ref": "#/$defs/programName",
           "description": "Bare name of the agent tool's program."
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/programName"
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "description": "Bare names of the other programs the connector starts for this provider, such as an ACP adapter. The core finds each one when it detects the provider and records its absolute path; nothing is looked up on PATH at run time."
         },
         "minVersion": {
           "type": "string",
@@ -232,6 +222,29 @@
       "required": [
         "id"
       ]
+    },
+    "programName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "ash",
+          "bash",
+          "cmd",
+          "csh",
+          "dash",
+          "fish",
+          "ksh",
+          "mksh",
+          "nu",
+          "powershell",
+          "pwsh",
+          "sh",
+          "tcsh",
+          "zsh"
+        ]
+      }
     }
   }
 }

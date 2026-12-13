@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from macpd import registry
 from macpd.process import (
@@ -80,8 +81,10 @@ class ProviderSessions:
         release: Callable[[str], Awaitable[None]],
         packages: tuple[Path, ...] | None = None,
         limits: ProcessLimits,
+        programs: Callable[[Mapping[str, Any]], Mapping[str, Path]] | None = None,
     ) -> None:
         self._host = host
+        self._programs = programs
         self._connectors = dict(connectors)
         self._release = release
         self._packages = packages
@@ -112,9 +115,15 @@ class ProviderSessions:
             setup = ProviderSetup.from_manifest(*found)
         except ValueError:
             return None
+        programs = self._programs
         processes = ProcessHost(
             self._host,
-            ConnectorSetup(setup, self._connectors, self._limits),
+            ConnectorSetup(
+                setup,
+                self._connectors,
+                self._limits,
+                programs=None if programs is None else lambda: programs(setup.manifest),
+            ),
             release=self._release,
         )
         sessions = ConnectorSessions(processes, self._host)

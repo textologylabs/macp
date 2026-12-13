@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Literal, cast, get_args
 
 from macpd.sessions.adapter import AdapterError, Host, ManagedProcess, ReasonCode, SessionSpec
@@ -315,6 +316,10 @@ class ProcessHost:
         }
         if ref is not None:
             params["connector"] = ref.wire()
+        if role == "connector" and self.setup.programs is not None:
+            programs = self._recorded(key)
+            if programs:
+                params["programs"] = {name: str(path) for name, path in sorted(programs.items())}
         try:
             reply = await program.channel.request(
                 "initialize", params, self.limits.initialize_timeout
@@ -334,6 +339,14 @@ class ProcessHost:
             raise
         program.available = True
         return program
+
+    def _recorded(self, key: str) -> Mapping[str, Path]:
+        assert self.setup.programs is not None
+        try:
+            return self.setup.programs()
+        except Exception:
+            self._host.log("Program records unavailable", fields={"program": key})
+            return {}
 
     def _handshake(self, program: Program, reply: Object) -> None:
         version = _version(reply.get("protocol"))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -142,6 +142,8 @@ class ConnectorSetup:
     provider: ProviderSetup
     connectors: Mapping[str, ConnectorProgram]
     limits: ProcessLimits = field(default_factory=ProcessLimits)
+    # The provider's recorded programs by bare name, read again at each connector start.
+    programs: Callable[[], Mapping[str, Path]] | None = field(default=None, compare=False)
 
 
 def resolve_command(package: Path, block: Mapping[str, Any]) -> Command:
