@@ -66,7 +66,12 @@ def test_builtin_providers_are_acp_manifests_only():
 
 
 def test_registry_reads_the_builtin_folder():
-    assert manifests.builtin_root() == _PROVIDERS
+    # A source checkout reads the repository folder; an installed wheel reads its own copy.
+    root = manifests.builtin_root()
+    assert root is not None and root.name == "providers"
+    assert sorted(
+        path.name for path in root.iterdir() if path.is_dir() and path.name != "__pycache__"
+    ) == sorted(_BUILTIN.values())
     assert list(load()) == [_CLAUDE, "macp.codex", "macp.kiro"]
     assert registry.provider("macp.kiro") == _fixture("macp.kiro")
     assert registry.provider("macp.unknown") is None
@@ -252,7 +257,9 @@ def test_located_returns_the_manifest_and_its_package(tmp_path):
     assert registry.located("macp.codex", (claude, codex)) == (_fixture("macp.codex"), codex)
     assert registry.located("macp.unknown", (claude, codex)) is None
     assert registry.located("macp.codex", (claude, codex, again)) is None
-    assert registry.located("macp.kiro") == (_fixture("macp.kiro"), _PROVIDERS / "kiro")
+    root = manifests.builtin_root()
+    assert root is not None
+    assert registry.located("macp.kiro") == (_fixture("macp.kiro"), root / "kiro")
 
 
 class _NoNotices:

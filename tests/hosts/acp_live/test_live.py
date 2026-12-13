@@ -141,11 +141,20 @@ _BSDINFO_PPID = 16  # offsetof(struct proc_bsdinfo, pbi_ppid)
 
 
 def _parent(pid):
-    """Parent process ID through libproc, or None.
+    """Parent process ID, or None.
 
     /bin/ps is setuid on Darwin, and the live fence refuses to execute setuid
-    programs, so the parent is read with proc_pidinfo instead.
+    programs, so Darwin reads the parent with proc_pidinfo from libproc. Other
+    systems, where the offline harness tests also run, read /proc.
     """
+    if sys.platform != "darwin":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        except OSError:
+            return None
+        # The command name is in parentheses and may contain spaces.
+        fields = stat[stat.rfind(")") + 2 :].split()
+        return int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
     library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
     info = ctypes.create_string_buffer(_BSDINFO_SIZE)
     size = library.proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, info, _BSDINFO_SIZE)
