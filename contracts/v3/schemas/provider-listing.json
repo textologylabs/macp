@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 provider listing",
+  "description": "The response of GET /v3/connectors: the providers this service knows, for display. Listing runs nothing.",
+  "type": "object",
+  "properties": {
+    "connectors": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/provider"
+      }
+    }
+  },
+  "required": [
+    "connectors"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "manifestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*(?![\\s\\S])"
+    },
+    "programName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "ash",
+          "bash",
+          "cmd",
+          "csh",
+          "dash",
+          "fish",
+          "ksh",
+          "mksh",
+          "nu",
+          "powershell",
+          "pwsh",
+          "sh",
+          "tcsh",
+          "zsh"
+        ]
+      }
+    },
+    "provider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/manifestId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "icon": {
+          "type": "string",
+          "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])"
+        },
+        "requirement": {
+          "$ref": "#/$defs/requirement"
+        },
+        "notice": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "acknowledged": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "text",
+            "acknowledged"
+          ],
+          "additionalProperties": false
+        },
+        "adapters": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/adapter"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "publisher",
+        "description",
+        "icon",
+        "requirement",
+        "notice",
+        "adapters"
+      ],
+      "additionalProperties": false
+    },
+    "requirement": {
+      "description": "The provider's setup state, which clients display. ready: every program the provider needs (agent tool, adapter, interpreter) is found and recorded; its version and sign-in are checked at session start. needs-setup: the agent tool is present but MACP still needs other programs, named in missing. not-found: the agent tool itself is absent. later-version: this version of MACP cannot run the provider.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "ready",
+            "needs-setup",
+            "not-found",
+            "later-version"
+          ]
+        },
+        "missing": {
+          "description": "The programs MACP still needs, by the bare names the manifest declares. Only with needs-setup.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/programName"
+          }
+        },
+        "action": {
+          "description": "The manifest's install step. Only with needs-setup or not-found.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "install"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri",
+              "maxLength": 2048,
+              "pattern": "^https://"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "needs-setup"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "missing"
+            ],
+            "properties": {
+              "missing": {}
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "missing"
+              ],
+              "properties": {
+                "missing": {}
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "ready",
+                  "later-version"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "action"
+              ],
+              "properties": {
+                "action": {}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "adapter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "managed",
+            "attached"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "The session-start reason code, shared with session records, not a setup state: why starting a session this way would not succeed yet.",
+          "enum": [
+            "later-version",
+            "not-installed",
+            "unsupported"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "values": {
+              "type": "object"
+            },
+            "assumed": {
+              "type": "array"
+            },
+            "failed": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "v",
+            "values",
+            "assumed",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "available",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

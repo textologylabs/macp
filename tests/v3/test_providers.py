@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import tempfile
+import threading
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -101,13 +102,21 @@ def test_builtin_provider_projection_matches_contract():
         for key in ("id", "name", "publisher", "description", "icon"):
             assert entry[key] == manifest[key]
         assert entry["notice"] == {"text": manifest["notice"], "acknowledged": False}
-        assert entry["requirement"] == {"state": "not-installed", "action": manifest["setup"][0]}
+        assert entry["requirement"] == {"state": "not-found", "action": manifest["setup"][0]}
         (published,) = entry["adapters"]
         assert (published["id"], published["kind"]) == ("start", "managed")
         assert published["available"] is False
         assert published["reason"] == "not-installed"
         _schema("capabilities").validate(published["capabilities"])
         assert published["capabilities"]["values"] == {}
+    _schema("provider-listing").validate({"connectors": providers})
+
+
+def _states(entries):
+    _schema("provider-listing").validate({"connectors": entries})
+    return [
+        (entry["requirement"]["state"], entry["requirement"].get("missing")) for entry in entries
+    ]
 
 
 def test_discovery_only_checks_registered_absolute_locations(tmp_path, monkeypatch):
@@ -116,21 +125,36 @@ def test_discovery_only_checks_registered_absolute_locations(tmp_path, monkeypat
     binary.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
     binary.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert discover(tool_dirs=())[0]["requirement"]["state"] == "not-installed"
+    assert _states(discover(tool_dirs=()))[0] == ("not-found", None)
+    # The agent tool is present, but its adapter and interpreter are not.
     found = discover(tool_dirs=(tmp_path,))[0]
-    assert found["requirement"]["state"] == "unverified"
-    assert found["adapters"][0]["available"] is False
-    assert found["adapters"][0]["reason"] == "unsupported"
-    assert not marker.exists()
-    assert discover(tool_dirs=(tmp_path,), connectors=frozenset())[0]["adapters"][0]["reason"] == (
-        "later-version"
+    assert _states([found]) == [("needs-setup", ["claude-agent-acp", "node"])]
+    assert found["requirement"]["action"]["kind"] == "install"
+    assert (found["adapters"][0]["available"], found["adapters"][0]["reason"]) == (
+        False,
+        "not-installed",
     )
+    for name in ("claude-agent-acp", "node"):
+        _program(tmp_path, name)
+    ready = discover(tool_dirs=(tmp_path,))[0]
+    assert _states([ready]) == [("ready", None)]
+    assert "action" not in ready["requirement"]
+    # Being ready is a setup state; the start entry still has no version or sign-in proof.
+    assert (ready["adapters"][0]["available"], ready["adapters"][0]["reason"]) == (
+        False,
+        "unsupported",
+    )
+    assert not marker.exists()
+    later = discover(tool_dirs=(tmp_path,), connectors=frozenset())[0]
+    assert _states([later]) == [("later-version", None)]
+    assert later["adapters"][0]["reason"] == "later-version"
     assert discover(tool_dirs=(tmp_path,), connectors={"acp"})[0]["adapters"][0]["reason"] == (
         "unsupported"
     )
+    # A link the core will not record leaves the tool present but unusable.
     binary.unlink()
     binary.symlink_to("/usr/bin/true")
-    assert discover(tool_dirs=(tmp_path,))[0]["requirement"]["state"] == "not-installed"
+    assert _states(discover(tool_dirs=(tmp_path,)))[0] == ("needs-setup", ["claude"])
     with pytest.raises(ValueError, match="absolute"):
         discover(tool_dirs=(Path("."),))
 
@@ -142,14 +166,14 @@ def test_the_binary_comes_from_the_manifest(tmp_path):
     package = _package(tmp_path, "example", manifest)
     tools = tmp_path / "bin"
     tools.mkdir()
-    assert discover((package,), tool_dirs=(tools,))[0]["requirement"]["state"] == "not-installed"
+    assert _states(discover((package,), tool_dirs=(tools,))) == [("not-found", None)]
     (tools / "example-tool").write_text("fixture only")
     (tools / "example-tool").chmod(0o700)
-    assert discover((package,), tool_dirs=(tools,))[0]["requirement"]["state"] == "unverified"
+    assert _states(discover((package,), tool_dirs=(tools,))) == [("ready", None)]
     del manifest["requires"]["binary"]
     (package / "provider.json").write_text(json.dumps(manifest))
     (entry,) = discover((package,), tool_dirs=())
-    assert entry["requirement"]["state"] == "unverified"
+    assert _states([entry]) == [("ready", None)]
     assert entry["adapters"][0]["reason"] == "unsupported"
 
 
@@ -170,10 +194,12 @@ def test_dock_lookup_recognizes_native_installer_links(tmp_path, monkeypatch):
             target.write_text("fixture only")
             target.chmod(0o700)
         (bin_dir / binary).symlink_to(target)
-    assert [item["requirement"]["state"] for item in discover()] == [
-        "unverified",
-        "unverified",
-        "not-installed",
+    # The native installs are found; each still needs its adapter and interpreter, and the
+    # link to a system file is present but never recorded.
+    assert _states(discover()) == [
+        ("needs-setup", ["claude-agent-acp", "node"]),
+        ("needs-setup", ["codex-acp", "node"]),
+        ("needs-setup", ["kiro-cli"]),
     ]
 
 
@@ -279,6 +305,8 @@ def test_located_returns_the_manifest_and_its_package(tmp_path):
 
 
 class _NoNotices:
+    condition = threading.RLock()
+
     def rows(self, *_args):
         return []
 
@@ -638,8 +666,13 @@ def test_owner_listing_records_programs_and_agent_listing_does_not(
         registry.listing(program_store, agent, packages=(package,))
     assert _rows(program_store) == {}
     with program_store.condition:
-        registry.listing(program_store, owner, packages=(package,))
+        # An agent listing reads the records and never writes them.
+        listed = registry.listing(program_store, agent, packages=(package,))
+    assert _states(listed["connectors"]) == [("needs-setup", ["example-agent"])]
+    with program_store.condition:
+        listed = registry.listing(program_store, owner, packages=(package,))
     assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(found)}
+    assert _states(listed["connectors"]) == [("ready", None)]
 
 
 def test_owner_listing_keeps_valid_records_and_replaces_broken_ones(

@@ -4036,5 +4036,1132 @@
         }
       ]
     }
+  },
+  {
+    "name": "provider-listing-setup-states",
+    "schema": "provider-listing",
+    "valid": true,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-empty",
+    "schema": "provider-listing",
+    "valid": true,
+    "value": {
+      "connectors": []
+    }
+  },
+  {
+    "name": "provider-listing-old-installed-state",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-installed",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-missing-without-needs-setup",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "missing": [
+              "node"
+            ]
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-needs-setup-without-missing",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-overlong-missing-name",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-too-many-missing",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "tool-0",
+              "tool-1",
+              "tool-2",
+              "tool-3",
+              "tool-4",
+              "tool-5",
+              "tool-6",
+              "tool-7",
+              "tool-8",
+              "tool-9",
+              "tool-10",
+              "tool-11",
+              "tool-12",
+              "tool-13",
+              "tool-14",
+              "tool-15",
+              "tool-16"
+            ]
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-install-step-when-ready",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-setup-state-as-start-reason",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "needs-setup",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.absent",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "not-found",
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/install"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "example.later",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

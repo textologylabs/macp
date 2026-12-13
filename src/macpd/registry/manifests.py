@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -157,45 +158,69 @@ def _versioned_install(target: Path, home: Path | None) -> bool:
     return any(_VERSION.fullmatch(part) for part in target.relative_to(home).parts)
 
 
-def _executable(binary: str, tool_dirs: tuple[Path, ...], home: Path | None) -> Path | None:
+def _present(binary: str, tool_dirs: tuple[Path, ...]) -> bool:
+    """Whether the agent tool is on this machine at all: a file by that name in a tool folder."""
     for directory in tool_dirs:
         try:
-            root = directory.resolve(strict=True)
-            target = (root / binary).resolve(strict=True)
-            registered = target == root / binary or _versioned_install(target, home)
-            if registered and target.is_file() and os.access(target, os.X_OK):
-                return target
-        except (OSError, RuntimeError):
+            if (directory / binary).resolve(strict=True).is_file():
+                return True
+        except (OSError, RuntimeError, ValueError):
             continue
-    return None
+    return False
+
+
+def _requirement(
+    manifest: Object,
+    tool_dirs: tuple[Path, ...],
+    recorded: AbstractSet[str],
+    runnable: bool,
+) -> Object:
+    """The provider's setup state, which clients display.
+
+    ``recorded`` names the provider's programs that are found and recorded.
+    """
+    from .programs import program_names
+
+    if not runnable:
+        return {
+            "state": "later-version",
+            "detail": "This version of MACP cannot run this provider.",
+        }
+    binary = manifest["requires"].get("binary")
+    missing = [name for name in program_names(manifest) if name not in recorded]
+    requirement: Object
+    if binary is not None and binary in missing and not _present(binary, tool_dirs):
+        requirement = {"state": "not-found"}
+    elif missing:
+        requirement = {
+            "state": "needs-setup",
+            "missing": missing,
+            "detail": "The tool was found, but MACP cannot use some programs it needs yet.",
+        }
+    else:
+        return {
+            "state": "ready",
+            "detail": "Every program it needs was found. "
+            "Its version and sign-in are checked when a session starts.",
+        }
+    install = next((action for action in manifest["setup"] if action["kind"] == "install"), None)
+    if install is not None:
+        requirement["action"] = {"kind": "install", "url": install["url"]}
+    return requirement
 
 
 def _description(
     manifest: Object,
     tool_dirs: tuple[Path, ...],
-    home: Path | None,
+    recorded: AbstractSet[str],
     connectors: AbstractSet[str] | None,
 ) -> Object:
-    binary = manifest["requires"].get("binary")
-    installed = binary is None or _executable(binary, tool_dirs, home) is not None
-    requirement: Object
-    if not installed:
-        requirement = {"state": "not-installed"}
-        install = next(
-            (action for action in manifest["setup"] if action["kind"] == "install"), None
-        )
-        if install is not None:
-            requirement["action"] = {"kind": "install", "url": install["url"]}
-    else:
-        requirement = {
-            "state": "unverified",
-            "detail": "The tool was found. Its version and sign-in still need to be checked."
-            if binary is not None
-            else "Its version and sign-in still need to be checked.",
-        }
-    if connectors is not None and manifest["connector"]["id"] not in connectors:
+    runnable = connectors is None or manifest["connector"]["id"] in connectors
+    requirement = _requirement(manifest, tool_dirs, recorded, runnable)
+    # The start entry's reason is the session-start reason code, not a setup state.
+    if not runnable:
         reason = "later-version"
-    elif not installed:
+    elif requirement["state"] != "ready":
         reason = "not-installed"
     else:
         reason = "unsupported"  # Presence alone provides no version or capability proof.
@@ -223,21 +248,32 @@ def discover(
     *,
     tool_dirs: tuple[Path, ...] | None = None,
     connectors: AbstractSet[str] | None = None,
+    recorded: Callable[[Object], AbstractSet[str] | Mapping[str, object]] | None = None,
 ) -> list[Object]:
     """Describe the listed providers for display, without running anything.
 
     ``connectors`` is the set of connector ids the process host can run. A provider whose
     connector is not in it is listed as needing a later version. Without the set, the
-    connector is not checked.
+    connector is not checked. ``recorded`` gives the names of a provider's recorded
+    programs; without it, the programs detection would record count.
     """
+    from .programs import detect_programs
+
     home = None
     if tool_dirs is None:
         tool_dirs = trusted_tool_dirs()
         home = Path.home()
     if len(tool_dirs) > 16 or any(not directory.is_absolute() for directory in tool_dirs):
         raise ValueError("Expected up to 16 absolute trusted tool directories")
+    found = tool_dirs, home
     return [
-        _description(manifest, tool_dirs, home, connectors) for manifest in load(packages).values()
+        _description(
+            manifest,
+            tool_dirs,
+            set(detect_programs(manifest, *found) if recorded is None else recorded(manifest)),
+            connectors,
+        )
+        for manifest in load(packages).values()
     ]
 
 
@@ -251,11 +287,15 @@ def listing(
     """List providers for display. An owner listing also records where each provider's
     programs are installed, so a later session start never searches ``PATH``. The caller
     holds the store condition."""
-    if principal.owner and principal.scope is None:
-        from .programs import refresh_programs
+    from .programs import recorded_programs, refresh_programs
 
+    if principal.owner and principal.scope is None:
         refresh_programs(store, load(packages).values(), trusted_tool_dirs(), Path.home())
-    providers = discover(packages, connectors=connectors)
+    providers = discover(
+        packages,
+        connectors=connectors,
+        recorded=lambda manifest: recorded_programs(store, manifest),
+    )
     acknowledged = {
         row["connector"]
         for row in store.rows(
