@@ -373,7 +373,7 @@ def _program_manifest(**requires):
 
 
 def _program(folder, name, mode=0o700):
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / name
     path.write_text("#!/bin/sh\n")
     path.chmod(mode)
@@ -415,7 +415,9 @@ def test_detection_records_canonical_programs_only(tmp_path):
     }
 
 
-@pytest.mark.parametrize("case", ["system-link", "group-writable", "open-folder", "not-executable"])
+@pytest.mark.parametrize(
+    "case", ["system-link", "group-writable", "open-folder", "group-folder", "not-executable"]
+)
 def test_detection_skips_unsafe_programs(tmp_path, case):
     home = tmp_path.resolve()
     bin_dir = home / "bin"
@@ -427,12 +429,22 @@ def test_detection_skips_unsafe_programs(tmp_path, case):
     elif case == "not-executable":
         _program(bin_dir, "example-agent", 0o600)
     else:
-        bin_dir.chmod(0o777)
         _program(bin_dir, "example-agent")
+        bin_dir.chmod(0o777 if case == "open-folder" else 0o770)
     try:
         assert program_records.detect_programs(_program_manifest(), (bin_dir,), home) == {}
     finally:
         bin_dir.chmod(0o700)
+
+
+def test_detection_tries_each_trusted_folder_in_order(tmp_path):
+    home = tmp_path.resolve()
+    _program(home / "first", "example-agent", 0o720)
+    second = _program(home / "second", "example-agent")
+    _program(home / "third", "example-agent")
+    folders = (home / "absent", home / "first", home / "second", home / "third")
+    found = program_records.detect_programs(_program_manifest(), folders, home)
+    assert {name: path for name, (path, _) in found.items()} == {"example-agent": second}
 
 
 def test_detection_ignores_undeclared_programs(tmp_path):
@@ -521,3 +533,35 @@ def test_owner_listing_keeps_valid_records_and_replaces_broken_ones(
     with program_store.condition:
         registry.listing(program_store, owner, packages=(package,))
     assert _rows(program_store) == {}
+
+
+def test_owner_listing_follows_a_versioned_link_the_installer_moves(
+    tmp_path, monkeypatch, program_store
+):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(mode=0o700, parents=True)
+    versions = home / ".local/share/example/versions"
+    old = _program(versions / "1.0.0", "example-agent")
+    link = bin_dir / "example-agent"
+    link.symlink_to(old)
+    monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: (bin_dir,))
+    package = _package(home, "provider", _program_manifest())
+    owner = program_store.authenticate(program_store.workspace.human.token)
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(old)}
+    # An update links a newer version and keeps the old file, which still passes every check.
+    new = _program(versions / "2.0.0", "example-agent")
+    link.unlink()
+    link.symlink_to(new)
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(new)}
+    # Once detection no longer finds the program, its detected record goes too.
+    link.unlink()
+    with program_store.condition:
+        registry.listing(program_store, owner, packages=(package,))
+    assert _rows(program_store) == {}
+    assert old.exists() and new.exists()

@@ -22,6 +22,7 @@ _MAX_REQUIRES = 31
 _MAX_PROGRAMS = 16
 _PROGRAM = "{program:"
 _PROGRAM_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+_MAX_PROGRAM_NAME = 64
 _MAX_MODES = 64
 _MAX_MODE_ID = 128
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -135,6 +136,11 @@ def program_name(value: str) -> str:
     return value[len(_PROGRAM) : -1]
 
 
+def _is_program_name(value: str) -> bool:
+    """Whether ``value`` is a name the core can record: the manifest's program-name rule."""
+    return len(value) <= _MAX_PROGRAM_NAME and _PROGRAM_NAME.fullmatch(value) is not None
+
+
 def _object(value: object, name: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise SettingsError(name)
@@ -168,8 +174,8 @@ def _command(value: object, name: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not 1 <= len(value) <= _MAX_ARGUMENTS:
         raise SettingsError(name)
     command = tuple(_text(item, name) for item in value)
-    program = PurePath(command[0])
-    if not program.is_absolute() and len(program.parts) != 1:
+    # A bare name only ever means a recorded program, so it follows the program-name rule.
+    if not PurePath(command[0]).is_absolute() and not _is_program_name(command[0]):
         raise SettingsError(name)
     return command
 
@@ -182,7 +188,7 @@ def _environment(value: object, name: str) -> dict[str, str]:
         if not isinstance(item, str) or len(item) > _MAX_TEXT or "\0" in item:
             raise SettingsError(name)
         if is_program(item) and (
-            not item.endswith("}") or _PROGRAM_NAME.fullmatch(program_name(item)) is None
+            not item.endswith("}") or not _is_program_name(program_name(item))
         ):
             raise SettingsError(name)
         environment[key] = item
@@ -308,7 +314,7 @@ def _programs(value: object) -> dict[str, Path]:
     programs = {}
     for name, item in entry.items():
         path = _text(item, "programs")
-        if len(name) > 64 or _PROGRAM_NAME.fullmatch(name) is None:
+        if not _is_program_name(name):
             raise SettingsError("programs")
         if not PurePath(path).is_absolute():
             raise SettingsError("programs")

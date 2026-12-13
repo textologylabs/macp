@@ -167,7 +167,7 @@ def test_a_recorded_program_starts_the_agent_and_its_loss_is_not_installed(tmp_p
     entry = root / "generic-agent.py"
     shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
     wrapper = root / "bin" / "example-agent"
-    wrapper.parent.mkdir()
+    wrapper.parent.mkdir(mode=0o700)
     wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{entry}" "$@"\n')
     wrapper.chmod(0o700)
     package = fake_package(

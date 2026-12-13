@@ -2,8 +2,10 @@
 
 A manifest names its programs by bare name in ``requires``. The core finds each one in its
 trusted tool folders when the owner lists providers, or takes it from an explicit install, and
-records the canonical path and file identity. Nothing is looked up on ``PATH`` at run time: the
-connector receives only recorded paths, and each record is checked again at every use.
+records the canonical path, file identity and origin. Nothing is looked up on ``PATH`` at run
+time: the connector receives only recorded paths, and each record is checked again at every use.
+A record that fails its check at a start is left out until the owner next lists providers,
+which detects the program again.
 """
 
 from __future__ import annotations
@@ -18,6 +20,10 @@ from macpd.store.kernel import Store
 from macpd.store.wire import utc_now
 
 from .manifests import _executable
+
+# Where a record came from: the owner's provider listing found it, or an explicit install gave it.
+DETECTED = "detected"
+INSTALLED = "installed"
 
 
 def program_names(manifest: Mapping[str, Any]) -> tuple[str, ...]:
@@ -37,8 +43,8 @@ def _valid(path: Path, identity: str | None) -> str | None:
 
     The path must be absolute and canonical (no link, no ``..``), name a regular file the
     service user can execute, be owned by the service user or root, be writable by neither
-    group nor others, sit in a folder others cannot write, and, when ``identity`` is given,
-    still be the same file.
+    group nor others, sit in a folder with the same owner and write rules, and, when
+    ``identity`` is given, still be the same file.
     """
     try:
         if not path.is_absolute() or path.resolve(strict=True) != path:
@@ -48,11 +54,13 @@ def _valid(path: Path, identity: str | None) -> str | None:
     except (OSError, RuntimeError, ValueError):
         return None
     current = _identity(info)
+    owners = {0, os.geteuid()}
     if (
         not stat.S_ISREG(info.st_mode)
-        or info.st_uid not in {0, os.geteuid()}
+        or info.st_uid not in owners
         or info.st_mode & 0o022
-        or folder.st_mode & 0o002
+        or folder.st_uid not in owners
+        or folder.st_mode & 0o022
         or not os.access(path, os.X_OK)
         or (identity is not None and identity != current)
     ):
@@ -63,17 +71,22 @@ def _valid(path: Path, identity: str | None) -> str | None:
 def detect_programs(
     manifest: Mapping[str, Any], tool_dirs: tuple[Path, ...], home: Path | None
 ) -> dict[str, tuple[Path, str]]:
-    """Find the provider's programs in the trusted tool folders without running them."""
+    """Find the provider's programs in the trusted tool folders without running them.
+
+    Each name takes the first folder, in order, whose program passes every check.
+    """
     found: dict[str, tuple[Path, str]] = {}
     for name in program_names(manifest):
-        path = _executable(name, tool_dirs, home)
-        identity = None if path is None else _valid(path, None)
-        if path is not None and identity is not None:
-            found[name] = (path, identity)
+        for directory in tool_dirs:
+            path = _executable(name, (directory,), home)
+            identity = None if path is None else _valid(path, None)
+            if path is not None and identity is not None:
+                found[name] = (path, identity)
+                break
     return found
 
 
-def _replace(store: Store, provider_id: str, programs: Mapping[str, tuple[Path, str]]) -> None:
+def _replace(store: Store, provider_id: str, programs: Mapping[str, tuple[Path, str, str]]) -> None:
     """Make the provider's records exactly these. An unchanged record keeps its time.
 
     The caller holds a store write.
@@ -87,17 +100,20 @@ def _replace(store: Store, provider_id: str, programs: Mapping[str, tuple[Path, 
     )
     recorded = utc_now()
     for name in names:
-        path, identity = programs[name]
+        path, identity, origin = programs[name]
         store.run(
-            """INSERT INTO provider_programs (provider, name, path, identity, recorded)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO provider_programs (provider, name, path, identity, origin, recorded)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(provider, name) DO UPDATE SET
-                   path = excluded.path, identity = excluded.identity, recorded = excluded.recorded
-               WHERE path != excluded.path OR identity != excluded.identity""",
+                   path = excluded.path, identity = excluded.identity,
+                   origin = excluded.origin, recorded = excluded.recorded
+               WHERE path != excluded.path OR identity != excluded.identity
+                   OR origin != excluded.origin""",
             provider_id,
             name,
             str(path),
             identity,
+            origin,
             recorded,
         )
 
@@ -111,15 +127,15 @@ def record_programs(
     detected program. On any failure nothing is recorded.
     """
     declared = set(program_names(manifest))
-    checked: dict[str, tuple[Path, str]] = {}
+    checked: dict[str, tuple[Path, str, str]] = {}
     for name, path in programs.items():
         identity = _valid(path, None) if name in declared else None
         if identity is None:
             raise ValueError("Invalid provider program")
-        checked[name] = (path, identity)
+        checked[name] = (path, identity, INSTALLED)
     with store.condition, store.write():
         _replace(store, manifest["id"], checked)
-    return {name: path for name, (path, _) in checked.items()}
+    return {name: path for name, (path, _, _) in checked.items()}
 
 
 def refresh_programs(
@@ -128,25 +144,30 @@ def refresh_programs(
     tool_dirs: tuple[Path, ...],
     home: Path | None,
 ) -> None:
-    """Keep each provider's valid records and fill the rest from detection.
+    """Keep each provider's valid explicit installs and take everything else from detection.
 
-    A record that still passes its checks stays pinned, whether detection or an explicit
-    install made it. A record that no longer does, or a declared program with no record, takes
-    what detection finds now, or is removed. The caller holds the store condition.
+    An explicit install stays pinned while it passes its checks. A detected record always
+    follows what detection finds now, so a link an installer moved to a newer version replaces
+    it even when the old file remains, and a program detection no longer finds loses its
+    record. The caller holds the store condition.
     """
-    found: dict[str, dict[str, tuple[Path, str]]] = {}
+    found: dict[str, dict[str, tuple[Path, str, str]]] = {}
     for manifest in manifests:
         rows = store.rows(
-            "SELECT name, path, identity FROM provider_programs WHERE provider = ?",
+            "SELECT name, path, identity, origin FROM provider_programs WHERE provider = ?",
             manifest["id"],
         )
         kept = {
-            row["name"]: (Path(row["path"]), row["identity"])
+            row["name"]: (Path(row["path"]), row["identity"], INSTALLED)
             for row in rows
-            if row["name"] in program_names(manifest)
+            if row["origin"] == INSTALLED
+            and row["name"] in program_names(manifest)
             and _valid(Path(row["path"]), row["identity"]) is not None
         }
-        detected = detect_programs(manifest, tool_dirs, home)
+        detected = {
+            name: (path, identity, DETECTED)
+            for name, (path, identity) in detect_programs(manifest, tool_dirs, home).items()
+        }
         found[manifest["id"]] = {**detected, **kept}
     with store.write():
         for provider_id, programs in found.items():

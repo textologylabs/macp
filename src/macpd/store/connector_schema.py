@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS provider_programs (
     name TEXT NOT NULL,
     path TEXT NOT NULL,
     identity TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK(origin IN ('detected', 'installed')),
     recorded TEXT NOT NULL,
     PRIMARY KEY(provider, name)
 );

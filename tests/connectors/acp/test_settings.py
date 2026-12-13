@@ -87,6 +87,14 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
         ({"environment": {"TOOL": "{program:Fixture-Value-Never-Echoed}"}}, "environment"),
         ({"environment": {"TOOL": "{program:" + _SECRET}}, "environment"),
         ({"environment": {"TOOL": "{program:}"}}, "environment"),
+        # A bare name or placeholder name follows the 64-character program-name rule.
+        ({"environment": {"TOOL": "{program:" + "a" * 65 + "}"}}, "environment"),
+        ({"command": ["a" * 65]}, "command"),
+        ({"command": ["Example-Agent"]}, "command"),
+        (
+            {"toolVersion": {"command": ["a" * 300], "pattern": "(.+)"}},
+            "toolVersion.command",
+        ),
         (
             {
                 "toolVersion": {
