@@ -326,7 +326,29 @@
         "approves",
         "changeable",
         "runsCommandsWithoutAsking"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "approves": {
+            "not": {
+              "type": "array",
+              "items": {
+                "const": "edit"
+              }
+            }
+          }
+        },
+        "required": [
+          "approves"
+        ]
+      },
+      "then": {
+        "properties": {
+          "runsCommandsWithoutAsking": {
+            "const": true
+          }
+        }
+      }
     }
   }
 }

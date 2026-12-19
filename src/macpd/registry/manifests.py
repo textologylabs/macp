@@ -87,12 +87,9 @@ def _manifest(raw: bytes) -> Object:
             raise ValueError("Invalid provider setup step")
         if action["kind"] == "install":
             installs.add(program)
-    # Level ids are unique, and a level MACP lets run commands says so.
+    # Level ids are unique. The schema makes a level MACP lets run commands say so.
     levels = value.get("permissionLevels", ())
-    if len({level["id"] for level in levels}) != len(levels) or any(
-        {"command", "other"} & set(level["approves"]) and not level["runsCommandsWithoutAsking"]
-        for level in levels
-    ):
+    if len({level["id"] for level in levels}) != len(levels):
         raise ValueError("Invalid permission level")
     return value
 

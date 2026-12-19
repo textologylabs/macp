@@ -113,6 +113,19 @@ def test_builtin_packs_declare_their_permission_levels():
         "macp.kiro": ["ask", "trust-all"],
     }
     assert "permissionLevels" not in _fixture("macp.codex")
+    # The flag a client warns on, per level: only Ask keeps every command behind a question.
+    runs_commands = {
+        provider_id: {
+            level["id"]: level["runsCommandsWithoutAsking"]
+            for level in registry.permission_levels(_fixture(provider_id))
+        }
+        for provider_id in _BUILTIN
+    }
+    assert runs_commands == {
+        "macp.claude-code": {"ask": False, "allow-edits": True, "auto": True, "bypass": True},
+        "macp.codex": {"ask": False, "allow-edits": False},
+        "macp.kiro": {"ask": False, "trust-all": True},
+    }
     for provider_id in _BUILTIN:
         manifest = _fixture(provider_id)
         declared = {level["id"] for level in registry.permission_levels(manifest)}
@@ -320,12 +333,14 @@ def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
             "Invalid permission level",
         ),
         (
+            # The schema requires a level that approves commands to say it runs them.
             lambda manifest: manifest.update(permissionLevels=[_level("run", ["command"])]),
-            "Invalid permission level",
+            "Invalid provider manifest",
         ),
         (
+            # The schema requires a level that approves commands to say it runs them.
             lambda manifest: manifest.update(permissionLevels=[_level("any", ["other"])]),
-            "Invalid permission level",
+            "Invalid provider manifest",
         ),
         (
             lambda manifest: manifest.update(permissionLevels=[_level("Ask")]),

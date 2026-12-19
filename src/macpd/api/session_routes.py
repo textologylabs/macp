@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from macpd import registry
 from macpd.ledger import conflict, views
-from macpd.sessions.adapter import AdapterError, Session
+from macpd.sessions.adapter import AdapterError, Session, SessionAdapter
 from macpd.sessions.manager import _spec
 from macpd.store.kernel import Object, Principal, Store
 from macpd.store.wire import (
@@ -264,6 +264,14 @@ def _turn_open(manager: SessionManager, session_id: str) -> bool:
     return any(turn["session"] == session_id for turn in manager._open_turns())
 
 
+async def _restore(driver: SessionAdapter, session: Session) -> None:
+    """Best effort: return the native side to the recorded level after a change failed late."""
+    try:
+        await driver.set_permissions(session, session["spec"]["permissions"])
+    except (AdapterError, OSError, asyncio.TimeoutError):
+        pass
+
+
 async def _set_level(
     manager: SessionManager,
     actor: Principal,
@@ -272,52 +280,88 @@ async def _set_level(
     authorize: Callable[[], Principal],
     *,
     between_turns: bool,
-) -> None:
-    """Apply a permission level natively first, then record it.
+    apply: Callable[[Row], None] | None = None,
+) -> bool:
+    """Apply a permission level natively first, then record it; whether it changed the level.
 
-    A failed native change keeps the recorded level. ``between_turns`` refuses the change
-    while a turn is open.
+    The session takes no new handoff while the level changes, and the change waits for the
+    handoffs already in flight, so no delivery reaches the connector with the old level after
+    the native change. A refused change keeps the recorded level, and a change refused after
+    the native call, or one whose native outcome is unknown, asks the connector to return to
+    it. ``between_turns`` refuses the change while a turn is open. ``apply`` runs in the
+    transaction that records the level, so its writes land only with the level.
     """
     store = manager.store
     gate = manager.permission_locks.setdefault(session_id, asyncio.Lock())
+
+    def current() -> Row:
+        _confirm_actor(authorize, actor)
+        row = _owned(manager, actor, session_id)
+        if (
+            row["state"] in {"stopped", "lost"}
+            or session_id in manager._reaping
+            or session_id in manager._restarts
+        ):
+            raise conflict()
+        return row
+
+    def refuse_open_turn() -> None:
+        if between_turns and _turn_open(manager, session_id):
+            raise conflict()
+
     async with gate:
         async with manager._lock:
             with store.condition:
-                _confirm_actor(authorize, actor)
-                row = _owned(manager, actor, session_id)
-                if (
-                    row["state"] in {"stopped", "lost"}
-                    or session_id in manager._reaping
-                    or session_id in manager._restarts
-                ):
-                    raise conflict()
+                row = current()
                 if level == row["permissions"]:
-                    return
-                if between_turns and _turn_open(manager, session_id):
-                    raise conflict()
+                    return False
+                refuse_open_turn()
                 _level_change(manager, row, level)
-                driver = manager._drivers.get(session_id) if row["native_id"] else None
-                session = manager._session(row) if driver is not None else None
-        if driver is not None:
-            assert session is not None
-            changed: Session = {**session, "spec": {**session["spec"], "permissions": level}}
+                manager._level_changing.add(session_id)
+                handing = manager.handoffs_in_flight(session_id)
+        try:
+            await asyncio.gather(*(handed.wait() for handed in handing))
+            async with manager._lock:
+                with store.condition:
+                    row = current()
+                    refuse_open_turn()
+                    driver = manager._drivers.get(session_id) if row["native_id"] else None
+                    session = manager._session(row) if driver is not None else None
+            if driver is not None:
+                assert session is not None
+                changed: Session = {**session, "spec": {**session["spec"], "permissions": level}}
+                try:
+                    await driver.set_permissions(changed, level)
+                except AdapterError as error:
+                    if error.code == "unsupported":
+                        raise unsupported() from error
+                    await _restore(driver, session)
+                    raise conflict() from error
+                except (OSError, asyncio.TimeoutError) as error:
+                    await _restore(driver, session)
+                    raise conflict() from error
             try:
-                await driver.set_permissions(changed, level)
-            except AdapterError as error:
-                if error.code == "unsupported":
-                    raise unsupported() from error
-                raise conflict() from error
-            except (OSError, asyncio.TimeoutError) as error:
-                raise conflict() from error
-        async with manager._lock:
-            with store.condition, store.write():
-                _confirm_actor(authorize, actor)
-                row = _owned(manager, actor, session_id)
-                bound = manager._drivers.get(session_id) if row["native_id"] else None
-                if row["state"] in {"stopped", "lost"} or bound is not driver:
-                    raise conflict()
-                store.run("UPDATE sessions SET permissions = ? WHERE id = ?", level, session_id)
-                store.inject("ledger_before_commit")
+                async with manager._lock:
+                    with store.condition, store.write():
+                        row = current()
+                        refuse_open_turn()
+                        bound = manager._drivers.get(session_id) if row["native_id"] else None
+                        if bound is not driver:
+                            raise conflict()
+                        if apply is not None:
+                            apply(row)
+                        store.run(
+                            "UPDATE sessions SET permissions = ? WHERE id = ?", level, session_id
+                        )
+                        store.inject("ledger_before_commit")
+            except Exception:
+                if driver is not None:
+                    assert session is not None
+                    await _restore(driver, session)
+                raise
+        finally:
+            manager._level_changing.discard(session_id)
+    return True
 
 
 async def patch(
@@ -348,27 +392,44 @@ async def patch(
             raise conflict()
         return change_level
 
+    def write(row: Row) -> None:
+        store.run(
+            "UPDATE sessions SET name = ?, model_requested = ? WHERE id = ?",
+            value.get("name", row["name"]),
+            value.get("model", row["model_requested"]),
+            session_id,
+        )
+
+    def write_with_level(row: Row) -> None:
+        check(row)
+        write(row)
+
     async with manager._lock:
         with store.condition:
             _confirm_actor(authorize, actor)
             change_level = check(_owned(manager, actor, session_id))
-    # A level change goes through the same native path as the set-permissions action.
+    # A level change goes through the same native path as the set-permissions action, and
+    # the other fields are written in the transaction that records the level.
     if change_level:
         assert level is not None
-        await _set_level(manager, actor, session_id, level, authorize, between_turns=True)
+        if await _set_level(
+            manager,
+            actor,
+            session_id,
+            level,
+            authorize,
+            between_turns=True,
+            apply=write_with_level,
+        ):
+            return _view(manager, actor, session_id)
     async with manager._lock:
         with store.condition, store.write():
             _confirm_actor(authorize, actor)
             row = _owned(manager, actor, session_id)
-            # The level has been applied; another change since then wins over this one.
+            # Another level change since the check wins over this one.
             if check(row):
                 raise conflict()
-            store.run(
-                "UPDATE sessions SET name = ?, model_requested = ? WHERE id = ?",
-                value.get("name", row["name"]),
-                value.get("model", row["model_requested"]),
-                session_id,
-            )
+            write(row)
             store.inject("ledger_before_commit")
         return _view(manager, actor, session_id)
 

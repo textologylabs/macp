@@ -490,3 +490,154 @@ async def test_an_undeclared_level_approves_nothing(managed):
         managed, "bypass", tool="unknown_tool", action="other", detail={}
     )
     assert row["state"] == "pending" and settled is None
+
+
+def _fallback_levels(case):
+    from macpd import registry
+
+    case.manager._levels = lambda _provider: registry.FALLBACK_LEVELS
+
+
+def _change_level(case, session, level, authorize=None):
+    from macpd.api import session_routes
+
+    return session_routes._set_level(
+        case.manager,
+        case.owner,
+        session["id"],
+        level,
+        authorize or (lambda: case.owner),
+        between_turns=False,
+    )
+
+
+@asynchronous
+async def test_a_level_change_holds_new_handoffs_until_the_connector_applied_it(managed):
+    _fallback_levels(managed)
+    session = await managed.open()
+    driver = managed.driver
+    release = asyncio.Event()
+    asked = []
+    apply_level, deliver = driver.set_permissions, driver.deliver
+
+    async def slow(value, permissions):
+        asked.append(permissions)
+        await release.wait()
+        await apply_level(value, permissions)
+
+    seen = []
+
+    async def record(value, delivery, sink):
+        seen.append(value["spec"]["permissions"])
+        await deliver(value, delivery, sink)
+
+    driver.set_permissions, driver.deliver = slow, record
+    change = asyncio.create_task(_change_level(managed, session, "allow-edits"))
+    while not asked:
+        await asyncio.sleep(0)
+    _, delivery = await dispatch(managed, session)
+    assert seen == [] and managed.ledger.handoff_at(delivery) is None
+    release.set()
+    assert await change is True
+    await managed.manager.pump()
+    assert seen == ["allow-edits"]
+    assert driver.levels == [(session["id"], "allow-edits")]
+    assert managed.session(session)["permissions"] == "allow-edits"
+
+
+@asynchronous
+async def test_a_level_change_waits_for_a_handoff_in_flight(managed):
+    _fallback_levels(managed)
+    session = await managed.open()
+    driver = managed.driver
+    entered, release = asyncio.Event(), asyncio.Event()
+    deliver = driver.deliver
+
+    async def slow(value, delivery, sink):
+        entered.set()
+        await release.wait()
+        await deliver(value, delivery, sink)
+
+    driver.deliver = slow
+    managed.ask(session)
+    pump = asyncio.create_task(managed.manager.pump())
+    await entered.wait()
+    change = asyncio.create_task(_change_level(managed, session, "allow-edits"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert driver.levels == [] and not change.done()
+    release.set()
+    await pump
+    assert await change is True
+    assert driver.levels == [(session["id"], "allow-edits")]
+
+
+@asynchronous
+async def test_a_level_change_refused_after_the_native_call_restores_the_native_level(managed):
+    from macpd.api import session_routes
+
+    _fallback_levels(managed)
+    session = await managed.open()
+    driver = managed.driver
+    revoked = []
+    apply_level = driver.set_permissions
+
+    async def revoke(value, permissions):
+        await apply_level(value, permissions)
+        revoked.append(True)
+
+    def authorize():
+        if revoked:
+            raise WireError(401, "unauthorized", "Revoked")
+        return managed.owner
+
+    driver.set_permissions = revoke
+    with pytest.raises(WireError) as raised:
+        await session_routes.patch(
+            managed.manager,
+            authorize,
+            session["id"],
+            {"name": "Renamed", "permissions": "allow-edits"},
+        )
+    assert raised.value.status == 401
+    # Neither the name nor the level landed, and the agent is back at the recorded level.
+    row = managed.session(session)
+    assert (row["name"], row["permissions"]) == ("agent", "ask")
+    assert driver.levels == [(session["id"], "allow-edits"), (session["id"], "ask")]
+    assert session["id"] not in managed.manager._level_changing
+
+
+@asynchronous
+async def test_a_level_change_with_an_unknown_native_outcome_restores_the_native_level(managed):
+    _fallback_levels(managed)
+    session = await managed.open()
+    driver = managed.driver
+    apply_level = driver.set_permissions
+
+    async def time_out_once(value, permissions):
+        await apply_level(value, permissions)
+        if len(driver.levels) == 1:
+            raise asyncio.TimeoutError
+
+    driver.set_permissions = time_out_once
+    with pytest.raises(WireError) as raised:
+        await _change_level(managed, session, "allow-edits")
+    assert raised.value.code == "ledger_conflict"
+    assert managed.session(session)["permissions"] == "ask"
+    assert driver.levels == [(session["id"], "allow-edits"), (session["id"], "ask")]
+
+
+def test_a_provider_s_levels_are_read_once(managed):
+    from macpd import registry
+
+    reads = []
+
+    def lookup(provider_id):
+        reads.append(provider_id)
+        return registry.FALLBACK_LEVELS if provider_id == "listed" else ()
+
+    managed.manager._lookup = lookup
+    for _ in range(2):
+        assert managed.manager._levels("listed") == registry.FALLBACK_LEVELS
+        assert managed.manager._levels("missing") == ()
+    assert reads == ["listed", "missing", "missing"]

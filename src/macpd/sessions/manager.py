@@ -88,9 +88,12 @@ class SessionManager:
         levels: LevelLookup | None = None,
     ) -> None:
         self.ledger = ledger
-        self._levels: LevelLookup = levels or (
+        self._lookup: LevelLookup = levels or (
             lambda provider_id: registry.permission_levels(registry.provider(provider_id))
         )
+        # Each provider's levels as first read, so a pack edited on disk does not change what
+        # MACP approves for live sessions, and a card does not re-read every manifest.
+        self._level_cache: dict[str, tuple[Object, ...]] = {}
         self.store = ledger.store
         self.intake = Intake(ledger)
         self.handler = Handler(self.store)
@@ -110,6 +113,10 @@ class SessionManager:
         self.start_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
         # One permission level change at a time per session.
         self.permission_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        # Sessions whose level is changing take no new handoff, and a change waits for the
+        # session's handoffs in flight, so no delivery carries a level older than the change.
+        self._level_changing: set[str] = set()
+        self._handing: dict[str, set[asyncio.Event]] = {}
         self._opening: set[str] = set()
         self._launching: set[str] = set()
         self._reaping: set[str] = set()
@@ -120,6 +127,19 @@ class SessionManager:
 
     def _now(self) -> datetime:
         return timestamp(self.ledger._now())
+
+    def _levels(self, provider_id: str) -> tuple[Object, ...]:
+        """A provider's permission levels, read once; a provider offering none is read again."""
+        levels = self._level_cache.get(provider_id)
+        if levels is None:
+            levels = self._lookup(provider_id)
+            if levels:
+                self._level_cache[provider_id] = levels
+        return levels
+
+    def handoffs_in_flight(self, session_id: str) -> list[asyncio.Event]:
+        """Events set when each of the session's claimed handoffs returns from the driver."""
+        return list(self._handing.get(session_id, ()))
 
     def _new_driver(self, spec: SessionSpec, connector: str) -> SessionAdapter:
         provider = self._provider
@@ -361,12 +381,15 @@ class SessionManager:
             pending = [
                 row
                 for row in queued
-                if row["id"] not in self._launching and row["session"] not in self._reaping
+                if row["id"] not in self._launching
+                and row["session"] not in self._reaping
+                and row["session"] not in self._level_changing
             ]
             self._launching.update(row["id"] for row in pending)
         await asyncio.gather(*(self._handoff(row["id"]) for row in pending))
 
     async def _handoff(self, delivery_id: str) -> None:
+        handed: asyncio.Event | None = None
         try:
             async with self._lock:
                 if self._closing or self._recovering:
@@ -377,6 +400,7 @@ class SessionManager:
                         row["state"] != "queued"
                         or self.ledger.handoff_at(delivery_id)
                         or row["session"] in self._reaping
+                        or row["session"] in self._level_changing
                     ):
                         return
                     session_row = self.ledger._session(row["session"])
@@ -393,6 +417,8 @@ class SessionManager:
                 allowed = cast(list[str], delivery["frame"]["allowed"])
                 if not self.ledger.claim_managed_handoff(delivery_id, allowed_ops=allowed):
                     return
+                handed = asyncio.Event()
+                self._handing.setdefault(row["session"], set()).add(handed)
                 delivery["expires_at"] = self._turn_deadline(delivery_id)
                 driver = self._driver(session["spec"], session_row["connector"])
             try:
@@ -405,6 +431,12 @@ class SessionManager:
                     self._force_end(delivery_id, "launch-failed")
         finally:
             self._launching.discard(delivery_id)
+            if handed is not None:
+                handed.set()
+                waiting = self._handing[row["session"]]
+                waiting.discard(handed)
+                if not waiting:
+                    del self._handing[row["session"]]
 
     def _schedule_callback(self, card: sqlite3.Row) -> None:
         if card["state"] == "pending":
