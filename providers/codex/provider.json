@@ -1,10 +1,10 @@
 {
   "id": "macp.codex",
   "name": "Codex",
-  "publisher": "MACP project",
+  "publisher": "Textology Labs",
   "version": "1.0.0",
   "icon": "glyph:terminal",
-  "description": "OpenAI’s coding agent, run through ACP.",
+  "description": "OpenAI’s coding agent.",
   "notice": "Turns run in Codex on this computer under the account signed in to it.",
   "label": "codex",
   "providerApi": {
@@ -32,6 +32,24 @@
     {
       "kind": "install",
       "url": "https://developers.openai.com/codex/cli"
+    },
+    {
+      "kind": "install",
+      "url": "https://developers.openai.com/codex/cli",
+      "program": "codex",
+      "label": "Codex CLI"
+    },
+    {
+      "kind": "install",
+      "url": "https://github.com/agentclientprotocol/codex-acp",
+      "program": "codex-acp",
+      "label": "Codex ACP adapter"
+    },
+    {
+      "kind": "install",
+      "url": "https://nodejs.org/en/download",
+      "program": "node",
+      "label": "Node.js"
     }
   ]
 }

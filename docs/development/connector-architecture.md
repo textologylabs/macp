@@ -80,14 +80,16 @@ Providers with code, and connectors, run as separate programs and talk to the co
 
 The manifest is data. The core reads it and never executes anything in order to learn what a provider offers. It declares:
 
-- identity: `id`, `name`, `publisher`, `version`, `icon`, `description`, `notice`;
+- identity: `id`, `name`, `publisher`, `version`, `icon`, `description`, `notice`, and an optional `iconFile`, a PNG in the package root that the listing embeds as `iconImage`, with `icon` as the glyph fallback;
 - `providerApi`: the protocol versions it supports;
 - `connector`: which connector to use and its settings, such as the ACP launch command;
 - `command`: the provider's own program, if it has one;
 - `processScope`: `provider` (default, one connector process for all sessions) or `session` (one per session);
 - `requires`: what must be installed, such as the agent tool's binary;
 - `capabilities`: what it implements;
-- `setup`: install and sign-in guidance links.
+- `setup`: install and sign-in guidance links. A step may name a declared program and its display label, so the listing can show each missing program with its own install page in `requirement.steps`.
+
+The listing also names each provider's `connector` id, which clients show as the connection type. A client decides whether it can start a session from `requirement.state` (`ready`), not from `adapters[].available`. An embedding app gets the connector programs for the built-in providers from `macp_connector_acp.builtin_connectors()`, which lives with the connector because the core never names a connector module.
 
 Everything the core hard-codes today about an agent tool (binary names, driver names) moves into its manifest.
 

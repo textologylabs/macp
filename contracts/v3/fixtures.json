@@ -4048,7 +4048,9 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
           "requirement": {
             "state": "ready",
             "detail": "Every program it needs was found."
@@ -4078,6 +4080,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4085,9 +4088,23 @@
               "example-agent-acp",
               "node"
             ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "Example Agent adapter",
+                "action": {
+                  "kind": "install",
+                  "url": "https://example.com/adapter"
+                }
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
+            ],
             "action": {
               "kind": "install",
-              "url": "https://example.com/install"
+              "url": "https://example.com/adapter"
             }
           },
           "notice": {
@@ -4115,6 +4132,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4148,6 +4166,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4195,6 +4214,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4225,12 +4245,23 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
             "missing": [
               "example-agent-acp",
               "node"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "example-agent-acp"
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
             ],
             "action": {
               "kind": "install",
@@ -4262,6 +4293,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-installed",
@@ -4295,6 +4327,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4334,6 +4367,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4366,12 +4400,23 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
             "missing": [
               "example-agent-acp",
               "node"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "example-agent-acp"
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
             ],
             "action": {
               "kind": "install",
@@ -4403,6 +4448,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4436,6 +4482,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4475,6 +4522,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4505,6 +4553,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4538,6 +4587,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4571,6 +4621,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4610,6 +4661,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4640,11 +4692,18 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
             "missing": [
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "example-agent-acp"
+              }
             ]
           },
           "notice": {
@@ -4672,6 +4731,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4705,6 +4765,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4744,6 +4805,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4774,6 +4836,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4795,6 +4858,72 @@
               "tool-14",
               "tool-15",
               "tool-16"
+            ],
+            "steps": [
+              {
+                "program": "tool-0",
+                "label": "tool-0"
+              },
+              {
+                "program": "tool-1",
+                "label": "tool-1"
+              },
+              {
+                "program": "tool-2",
+                "label": "tool-2"
+              },
+              {
+                "program": "tool-3",
+                "label": "tool-3"
+              },
+              {
+                "program": "tool-4",
+                "label": "tool-4"
+              },
+              {
+                "program": "tool-5",
+                "label": "tool-5"
+              },
+              {
+                "program": "tool-6",
+                "label": "tool-6"
+              },
+              {
+                "program": "tool-7",
+                "label": "tool-7"
+              },
+              {
+                "program": "tool-8",
+                "label": "tool-8"
+              },
+              {
+                "program": "tool-9",
+                "label": "tool-9"
+              },
+              {
+                "program": "tool-10",
+                "label": "tool-10"
+              },
+              {
+                "program": "tool-11",
+                "label": "tool-11"
+              },
+              {
+                "program": "tool-12",
+                "label": "tool-12"
+              },
+              {
+                "program": "tool-13",
+                "label": "tool-13"
+              },
+              {
+                "program": "tool-14",
+                "label": "tool-14"
+              },
+              {
+                "program": "tool-15",
+                "label": "tool-15"
+              }
             ]
           },
           "notice": {
@@ -4822,6 +4951,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4855,6 +4985,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4894,6 +5025,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4927,12 +5059,23 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
             "missing": [
               "example-agent-acp",
               "node"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "example-agent-acp"
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
             ],
             "action": {
               "kind": "install",
@@ -4964,6 +5107,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4997,6 +5141,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -5036,6 +5181,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -5066,12 +5212,23 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
             "missing": [
               "example-agent-acp",
               "node"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "example-agent-acp"
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
             ],
             "action": {
               "kind": "install",
@@ -5103,6 +5260,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -5136,6 +5294,7 @@
           "name": "Example Agent",
           "publisher": "Example",
           "description": "An example agent tool.",
+          "connector": "acp",
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -5152,6 +5311,242 @@
               "label": "Start a new session",
               "available": false,
               "reason": "later-version",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-steps-when-ready",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found.",
+            "steps": [
+              {
+                "program": "node",
+                "label": "Node.js"
+              }
+            ]
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-svg-icon-image",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "icon": "glyph:example",
+          "iconImage": "data:image/svg+xml;base64,PHN2Zz4=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-without-connector",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-needs-setup-without-steps",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/adapter"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-step-sign-in-action",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp",
+              "node"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "Example Agent adapter",
+                "action": {
+                  "kind": "sign-in",
+                  "url": "https://example.com/"
+                }
+              },
+              {
+                "program": "node",
+                "label": "node"
+              }
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/adapter"
+            }
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
               "capabilities": {
                 "v": 1,
                 "values": {},

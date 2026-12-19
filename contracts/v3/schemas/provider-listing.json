@@ -64,9 +64,20 @@
           "type": "string",
           "minLength": 1
         },
+        "connector": {
+          "$ref": "#/$defs/manifestId",
+          "description": "The connector id the provider's sessions run through, such as acp. Clients show it as the connection type."
+        },
         "icon": {
           "type": "string",
-          "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])"
+          "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])",
+          "description": "A glyph, the fallback when iconImage is absent."
+        },
+        "iconImage": {
+          "type": "string",
+          "maxLength": 22000,
+          "pattern": "^data:image/png;base64,[A-Za-z0-9+/]+={0,2}(?![\\s\\S])",
+          "description": "The pack's PNG icon as a data URL, present only when the manifest's iconFile passed the core's checks."
         },
         "requirement": {
           "$ref": "#/$defs/requirement"
@@ -102,6 +113,7 @@
         "name",
         "publisher",
         "description",
+        "connector",
         "icon",
         "requirement",
         "notice",
@@ -110,7 +122,7 @@
       "additionalProperties": false
     },
     "requirement": {
-      "description": "The provider's setup state, which clients display. ready: every program the provider needs (agent tool, adapter, interpreter) is found and recorded; its version and sign-in are checked at session start. needs-setup: the agent tool is present but MACP still needs other programs, named in missing. not-found: the agent tool itself is absent. later-version: this version of MACP cannot run the provider.",
+      "description": "The provider's setup state, which clients display. state is the field a client uses to decide whether it can start a session: it can when state is ready. ready: every program the provider needs (agent tool, adapter, interpreter) is found and recorded; its version and sign-in are checked at session start. needs-setup: the agent tool is present but MACP still needs other programs, named in missing and, with their labels and install steps, in steps. not-found: the agent tool itself is absent. later-version: this version of MACP cannot run the provider. adapters[].available is not the start gate: it stays false until a session check proves the version and sign-in.",
       "type": "object",
       "properties": {
         "state": {
@@ -131,8 +143,51 @@
             "$ref": "#/$defs/programName"
           }
         },
+        "steps": {
+          "description": "One entry per name in missing, in the same order: the program, its display label (the bare name when the manifest gives none) and its own install step when the manifest declares one. Only with needs-setup.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "program": {
+                "$ref": "#/$defs/programName"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "install"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "pattern": "^https://"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "program",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
         "action": {
-          "description": "The manifest's install step. Only with needs-setup or not-found.",
+          "description": "The install step to offer first. Only with needs-setup or not-found. With needs-setup it is the first missing program's own install step when the manifest declares one; with not-found it is the agent tool's own step when declared. Otherwise it is the manifest's general install step.",
           "type": "object",
           "properties": {
             "kind": {
@@ -172,21 +227,37 @@
           },
           "then": {
             "required": [
-              "missing"
+              "missing",
+              "steps"
             ],
             "properties": {
-              "missing": {}
+              "missing": {},
+              "steps": {}
             }
           },
           "else": {
-            "not": {
-              "required": [
-                "missing"
-              ],
-              "properties": {
-                "missing": {}
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "missing"
+                  ],
+                  "properties": {
+                    "missing": {}
+                  }
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "steps"
+                  ],
+                  "properties": {
+                    "steps": {}
+                  }
+                }
               }
-            }
+            ]
           }
         },
         {

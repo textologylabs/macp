@@ -1,5 +1,6 @@
 """Provider manifest safety, passive registry reads and authenticated notice recording."""
 
+import base64
 import grp
 import json
 import os
@@ -33,6 +34,11 @@ _BUILTIN = {"macp.claude-code": "claude-code", "macp.codex": "codex", "macp.kiro
 
 def _fixture(provider=_CLAUDE):
     return json.loads((_PROVIDERS / _BUILTIN[provider] / "provider.json").read_bytes())
+
+
+def _general_steps(manifest):
+    """The manifest with only its general setup steps, for fixtures that change its programs."""
+    return {**manifest, "setup": [step for step in manifest["setup"] if "program" not in step]}
 
 
 def _schema(name):
@@ -82,6 +88,20 @@ def test_builtin_providers_are_acp_manifests_only():
     }
 
 
+def test_builtin_packs_name_the_publisher_and_a_labelled_step_per_program():
+    for provider_id in _BUILTIN:
+        manifest = _fixture(provider_id)
+        assert manifest["publisher"] == "Textology Labs"
+        assert "ACP" not in manifest["description"]
+        assert manifest["icon"] == "glyph:terminal" and "iconFile" not in manifest
+        general, *steps = manifest["setup"]
+        assert general["kind"] == "install" and "program" not in general
+        assert [step["program"] for step in steps] == list(registry.program_names(manifest))
+        for step in steps:
+            assert step["kind"] == "install" and step["label"]
+            assert step["url"].startswith("https://")
+
+
 def test_registry_reads_the_builtin_folder():
     # A source checkout reads the repository folder; an installed wheel reads its own copy.
     root = manifests.builtin_root()
@@ -102,7 +122,14 @@ def test_builtin_provider_projection_matches_contract():
         for key in ("id", "name", "publisher", "description", "icon"):
             assert entry[key] == manifest[key]
         assert entry["notice"] == {"text": manifest["notice"], "acknowledged": False}
-        assert entry["requirement"] == {"state": "not-found", "action": manifest["setup"][0]}
+        assert entry["connector"] == "acp"
+        assert "iconImage" not in entry
+        (own,) = (
+            {"kind": "install", "url": step["url"]}
+            for step in manifest["setup"]
+            if step.get("program") == manifest["requires"]["binary"]
+        )
+        assert entry["requirement"] == {"state": "not-found", "action": own}
         (published,) = entry["adapters"]
         assert (published["id"], published["kind"]) == ("start", "managed")
         assert published["available"] is False
@@ -160,7 +187,7 @@ def test_discovery_only_checks_registered_absolute_locations(tmp_path, monkeypat
 
 
 def test_the_binary_comes_from_the_manifest(tmp_path):
-    manifest = _fixture()
+    manifest = _general_steps(_fixture())
     manifest["id"] = "example.tool"
     manifest["requires"] = {"binary": "example-tool"}
     package = _package(tmp_path, "example", manifest)
@@ -241,6 +268,19 @@ def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
             lambda manifest: manifest["setup"][0].update(url="https://user@example.com/"),
             "Invalid provider setup URL",
         ),
+        (
+            lambda manifest: manifest["setup"][1].pop("label"),
+            "Invalid provider manifest",
+        ),
+        (lambda manifest: manifest.update(iconFile="icon.svg"), "Invalid provider manifest"),
+        (
+            lambda manifest: manifest["setup"][1].update(program="example-tool"),
+            "Invalid provider setup step",
+        ),
+        (
+            lambda manifest: manifest["setup"].append(dict(manifest["setup"][1])),
+            "Invalid provider setup step",
+        ),
     ],
 )
 def test_malformed_or_unsupported_manifests_are_rejected(tmp_path, change, message):
@@ -262,6 +302,102 @@ def test_optional_manifest_fields_are_accepted(tmp_path):
     package = _package(tmp_path, "provider", manifest)
     assert inspect_manifest(package) == manifest
     assert registry.label(manifest) == manifest["id"]
+
+
+def test_a_sign_in_step_may_name_a_program_that_has_an_install_step(tmp_path):
+    manifest = _fixture()
+    manifest["setup"].append(
+        {"kind": "sign-in", "url": "https://example.com/", "program": "claude", "label": "Claude"}
+    )
+    assert inspect_manifest(_package(tmp_path, "provider", manifest)) == manifest
+
+
+def _png(width=32, height=32, size=64):
+    header = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR"
+    header += width.to_bytes(4, "big") + height.to_bytes(4, "big")
+    return header + b"\x00" * (size - len(header))
+
+
+def _icon_entry(tmp_path, write):
+    manifest = {**_fixture(), "iconFile": "icon.png"}
+    package = _package(tmp_path, "provider", manifest)
+    write(package / "icon.png")
+    (entry,) = discover((package,), tool_dirs=())
+    _schema("provider-listing").validate({"connectors": [entry]})
+    assert entry["icon"] == "glyph:terminal"
+    return entry
+
+
+def test_a_valid_png_icon_is_embedded_in_the_listing(tmp_path):
+    raw = _png(size=16 * 1024)
+    entry = _icon_entry(tmp_path, lambda path: path.write_bytes(raw))
+    assert entry["iconImage"] == "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda path: None,
+        lambda path: path.write_bytes(_png(size=16 * 1024 + 1)),
+        lambda path: path.write_bytes(b"<svg/>" + _png()[6:]),
+        lambda path: path.write_bytes(_png()[:20]),
+        lambda path: path.write_bytes(_png(width=257)),
+        lambda path: path.write_bytes(_png(height=0)),
+        lambda path: path.write_bytes(_png().replace(b"IHDR", b"IDAT")),
+        lambda path: path.mkdir(),
+        lambda path: os.mkfifo(path),
+        lambda path: (path.parent / "real.png").write_bytes(_png()) and path.symlink_to("real.png"),
+    ],
+    ids=[
+        "missing",
+        "oversized",
+        "not-png",
+        "short",
+        "too-wide",
+        "zero-height",
+        "no-header",
+        "folder",
+        "fifo",
+        "symlink",
+    ],
+)
+def test_an_unusable_icon_leaves_the_provider_listed_without_an_image(tmp_path, write):
+    assert "iconImage" not in _icon_entry(tmp_path, write)
+
+
+def test_setup_steps_name_each_missing_program_and_its_own_install_page(tmp_path):
+    manifest = _fixture()
+    general, claude, adapter, node = manifest["setup"]
+    del manifest["setup"][2]  # The adapter has no step of its own.
+    package = _package(tmp_path, "provider", manifest)
+    (absent,) = discover((package,), tool_dirs=())
+    assert absent["requirement"] == {
+        "state": "not-found",
+        "action": {"kind": "install", "url": claude["url"]},
+    }
+    _program(tmp_path, "claude")
+    (setup,) = discover((package,), tool_dirs=(tmp_path,))
+    _states([setup])
+    assert setup["requirement"]["steps"] == [
+        {"program": "claude-agent-acp", "label": "claude-agent-acp"},
+        {"program": "node", "label": "Node.js", "action": {"kind": "install", "url": node["url"]}},
+    ]
+    # The first missing program has no step of its own, so the general step is offered.
+    assert setup["requirement"]["action"] == {"kind": "install", "url": general["url"]}
+    _program(tmp_path, "claude-agent-acp")
+    (later,) = discover((package,), tool_dirs=(tmp_path,))
+    assert later["requirement"]["missing"] == ["node"]
+    assert later["requirement"]["action"] == {"kind": "install", "url": node["url"]}
+    _program(tmp_path, "node")
+    (ready,) = discover((package,), tool_dirs=(tmp_path,))
+    assert "steps" not in ready["requirement"] and "action" not in ready["requirement"]
+    # Without any install step a missing program has a label but no action.
+    manifest["setup"] = []
+    (package / "provider.json").write_text(json.dumps(manifest))
+    (tmp_path / "node").unlink()
+    (bare,) = discover((package,), tool_dirs=(tmp_path,))
+    assert bare["requirement"]["steps"] == [{"program": "node", "label": "node"}]
+    assert "action" not in bare["requirement"]
 
 
 def test_corrupt_missing_or_duplicate_candidates_leave_other_providers_visible(tmp_path):
@@ -320,7 +456,7 @@ class _NoNotices:
 
 def test_listing_checks_the_runnable_connectors(tmp_path):
     # Without a required binary the tool counts as present, whatever this machine has.
-    package = _package(tmp_path, "claude", {**_fixture(), "requires": {}})
+    package = _package(tmp_path, "claude", {**_general_steps(_fixture()), "requires": {}})
     owner = Principal("human", "owner", None)
     reasons = {
         connectors: [
@@ -345,7 +481,7 @@ def test_unrecognised_extensions_do_not_control_launch_or_projection(tmp_path):
     package = _package(tmp_path, "provider", manifest)
     actual = discover((package,), tool_dirs=())[0]
     assert "executable" not in actual
-    assert "connector" not in actual
+    assert actual["connector"] == "acp"
     assert "launch" not in actual["adapters"][0]
     assert actual["adapters"][0]["capabilities"]["values"] == {}
 
@@ -401,7 +537,7 @@ def test_provider_routes_gate_feature_and_persist_one_notice_per_owner():
 
 
 def _program_manifest(**requires):
-    return {**_fixture(), "requires": {"binary": "example-agent", **requires}}
+    return {**_general_steps(_fixture()), "requires": {"binary": "example-agent", **requires}}
 
 
 def _program(folder, name, mode=0o700):

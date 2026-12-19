@@ -2586,5 +2586,288 @@
         }
       ]
     }
+  },
+  {
+    "name": "provider-manifest-icon-file-and-program-steps",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/agent",
+          "program": "example-agent",
+          "label": "Example Agent"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/adapter",
+          "program": "example-agent-acp",
+          "label": "Example Agent adapter"
+        }
+      ],
+      "iconFile": "icon.png"
+    }
+  },
+  {
+    "name": "provider-manifest-svg-icon-file",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/agent",
+          "program": "example-agent",
+          "label": "Example Agent"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/adapter",
+          "program": "example-agent-acp",
+          "label": "Example Agent adapter"
+        }
+      ],
+      "iconFile": "icon.svg"
+    }
+  },
+  {
+    "name": "provider-manifest-icon-file-outside-package",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/agent",
+          "program": "example-agent",
+          "label": "Example Agent"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/adapter",
+          "program": "example-agent-acp",
+          "label": "Example Agent adapter"
+        }
+      ],
+      "iconFile": "../icon.png"
+    }
+  },
+  {
+    "name": "provider-manifest-step-program-without-label",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/agent",
+          "program": "example-agent"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/adapter",
+          "program": "example-agent-acp",
+          "label": "Example Agent adapter"
+        }
+      ],
+      "iconFile": "icon.png"
+    }
+  },
+  {
+    "name": "provider-manifest-step-label-without-program",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/agent",
+          "program": "example-agent",
+          "label": "Example Agent"
+        },
+        {
+          "kind": "install",
+          "url": "https://example.com/adapter",
+          "label": "Example Agent adapter"
+        }
+      ],
+      "iconFile": "icon.png"
+    }
   }
 ]

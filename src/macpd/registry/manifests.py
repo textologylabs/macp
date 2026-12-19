@@ -8,6 +8,7 @@ label) from the manifest and never executes anything to find out.
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import stat
@@ -22,6 +23,10 @@ from macpd.store.wire import WireError, forbidden, missing, utc_now
 MANIFEST = "provider.json"
 MANIFEST_LIMIT = 64 * 1024
 PACKAGE_LIMIT = 64
+# A pack's PNG icon: at most this many bytes and this many pixels on each side.
+ICON_LIMIT = 16 * 1024
+ICON_PIXELS = 256
+_PNG = b"\x89PNG\r\n\x1a\n"
 # The highest minor of process protocol major 1 that the core speaks.
 PROVIDER_API_MINOR = 0
 # The attester recorded for owner acceptance. A provider may not use it as its id.
@@ -48,6 +53,8 @@ def _manifest(raw: bytes) -> Object:
     # At runtime the API package is initialized, including when callers inspect manifests directly.
     from macpd.api.validation import body
 
+    from .programs import program_names
+
     if len(raw) > MANIFEST_LIMIT:
         raise ValueError("Provider manifest exceeds the byte limit")
     try:
@@ -67,7 +74,44 @@ def _manifest(raw: bytes) -> Object:
             raise ValueError("Invalid provider setup URL")
         # Accessing the parsed port rejects malformed or out-of-range ports.
         _ = uri.port
+    # A program's own step names a declared program, and each program has one install step.
+    declared = set(program_names(value))
+    installs: set[str] = set()
+    for action in value["setup"]:
+        program = action.get("program")
+        if program is None:
+            continue
+        if program not in declared or (action["kind"] == "install" and program in installs):
+            raise ValueError("Invalid provider setup step")
+        if action["kind"] == "install":
+            installs.add(program)
     return value
+
+
+def _icon_image(manifest: Object, package: Path) -> str | None:
+    """The pack's PNG icon as a data URL, or None when it is absent or fails a check.
+
+    The file is read with a bounded, no-follow, regular-file read; only its signature and
+    header are inspected, and it is never decoded.
+    """
+    name = manifest.get("iconFile")
+    if not isinstance(name, str):
+        return None
+    try:
+        fd = os.open(package / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(ICON_LIMIT + 1)
+    except OSError:
+        return None
+    if len(raw) > ICON_LIMIT or len(raw) < 24 or not raw.startswith(_PNG) or raw[12:16] != b"IHDR":
+        return None
+    width = int.from_bytes(raw[16:20], "big")
+    height = int.from_bytes(raw[20:24], "big")
+    if not (1 <= width <= ICON_PIXELS and 1 <= height <= ICON_PIXELS):
+        return None
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
 
 
 def inspect_manifest(package: Path) -> Object:
@@ -203,14 +247,39 @@ def _requirement(
             "detail": "Every program it needs was found. "
             "Its version and sign-in are checked when a session starts.",
         }
-    install = next((action for action in manifest["setup"] if action["kind"] == "install"), None)
+    # Each program's own install step, and the general one for anything without its own.
+    installs = {
+        action.get("program"): {"kind": "install", "url": action["url"]}
+        for action in reversed(manifest["setup"])
+        if action["kind"] == "install"
+    }
+    general = installs.get(None)
+    if requirement["state"] == "needs-setup":
+        labels = {
+            action["program"]: action["label"]
+            for action in manifest["setup"]
+            if "program" in action and action["kind"] == "install"
+        }
+        requirement["steps"] = [
+            {
+                "program": name,
+                "label": labels.get(name, name),
+                **({"action": installs[name]} if name in installs else {}),
+            }
+            for name in missing
+        ]
+        first = missing[0]
+    else:
+        first = binary
+    install = installs.get(first, general)
     if install is not None:
-        requirement["action"] = {"kind": "install", "url": install["url"]}
+        requirement["action"] = install
     return requirement
 
 
 def _description(
     manifest: Object,
+    package: Path,
     tool_dirs: tuple[Path, ...],
     recorded: AbstractSet[str],
     connectors: AbstractSet[str] | None,
@@ -224,12 +293,19 @@ def _description(
         reason = "not-installed"
     else:
         reason = "unsupported"  # Presence alone provides no version or capability proof.
-    return {
+    entry: Object = {
         "id": manifest["id"],
         "name": manifest["name"],
         "publisher": manifest["publisher"],
         "description": manifest["description"],
+        "connector": manifest["connector"]["id"],
         "icon": manifest["icon"],
+    }
+    image = _icon_image(manifest, package)
+    if image is not None:
+        entry["iconImage"] = image
+    return {
+        **entry,
         "requirement": requirement,
         "notice": {"text": manifest["notice"], "acknowledged": False},
         "adapters": [
@@ -269,11 +345,12 @@ def discover(
     return [
         _description(
             manifest,
+            package,
             tool_dirs,
             set(detect_programs(manifest, *found) if recorded is None else recorded(manifest)),
             connectors,
         )
-        for manifest in load(packages).values()
+        for manifest, package in _load(packages).values()
     ]
 
 

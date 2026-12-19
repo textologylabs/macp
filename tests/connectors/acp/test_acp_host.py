@@ -18,9 +18,10 @@ import pytest
 from acp_fake import NATIVE_ID
 from conformance.connectors import ManagedTestHost, fake_package
 
+from macp_connector_acp import builtin_connectors
 from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
-from macpd.process import Command, ConnectorProgram, ProcessLimits
+from macpd.process import ProcessLimits
 from macpd.sessions.providers import ProviderSessions
 from macpd.sessions.runtime import SessionConfig
 from macpd.store.kernel import Store
@@ -59,11 +60,6 @@ class _Client(http.client.HTTPConnection):
         self.request(method, path, json.dumps(payload).encode(), headers)
         response = self.getresponse()
         return response.status, json.loads(response.read())
-
-
-def _connectors():
-    command = Command(Path(sys.executable), ("-I", "-B", "-m", "macp_connector_acp"))
-    return {"acp": ConnectorProgram("acp", command)}
 
 
 def _package(root):
@@ -105,7 +101,7 @@ def test_the_process_host_runs_a_session_through_the_acp_connector(tmp_path):
         host = ManagedTestHost(tmp_path)
         providers = ProviderSessions(
             host,
-            _connectors(),
+            builtin_connectors(),
             release=host.release,
             packages=(package,),
             limits=ProcessLimits(**_QUICK),
@@ -196,7 +192,7 @@ def test_a_recorded_program_starts_the_agent_and_its_loss_is_not_installed(tmp_p
         host = ManagedTestHost(root)
         providers = ProviderSessions(
             host,
-            _connectors(),
+            builtin_connectors(),
             release=host.release,
             packages=(package,),
             limits=ProcessLimits(**_QUICK),
@@ -238,7 +234,7 @@ def test_session_start_runs_the_acp_connector_through_the_service(service_root):
     folder.mkdir()
     config = SessionConfig(
         service_root / "scratch",
-        connectors=_connectors(),
+        connectors=builtin_connectors(),
         providers=(_package(service_root),),
         tick_seconds=1,
         limits=ProcessLimits(**_QUICK),

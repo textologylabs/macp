@@ -25,7 +25,13 @@
     },
     "icon": {
       "type": "string",
-      "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])"
+      "pattern": "^glyph:[a-z][a-z0-9-]*(?![\\s\\S])",
+      "description": "A glyph clients draw when they show no image, and the fallback when iconFile is absent or unusable."
+    },
+    "iconFile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,59}\\.png(?![\\s\\S])",
+      "description": "Optional PNG file in the package root, at most 16 KiB and 256 by 256 pixels. The core reads it with a bounded no-follow regular-file read, checks only its signature and header, and embeds it in the listing as iconImage. A missing or unusable file only leaves iconImage out."
     },
     "description": {
       "type": "string",
@@ -145,12 +151,30 @@
             "format": "uri",
             "maxLength": 2048,
             "pattern": "^https://"
+          },
+          "program": {
+            "$ref": "#/$defs/programName",
+            "description": "The declared program this install step sets up. Without it, the step is the provider's general step."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The program's display name, shown beside its install step."
           }
         },
         "required": [
           "kind",
           "url"
-        ]
+        ],
+        "dependentRequired": {
+          "program": [
+            "label"
+          ],
+          "label": [
+            "program"
+          ]
+        }
       },
       "maxItems": 8
     }

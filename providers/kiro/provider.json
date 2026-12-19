@@ -1,10 +1,10 @@
 {
   "id": "macp.kiro",
   "name": "Kiro",
-  "publisher": "MACP project",
+  "publisher": "Textology Labs",
   "version": "1.0.0",
   "icon": "glyph:terminal",
-  "description": "Kiro’s command-line coding agent, run through ACP.",
+  "description": "Kiro’s command-line coding agent.",
   "notice": "Turns run in Kiro on this computer under the account signed in to it.",
   "label": "kiro-cli",
   "providerApi": {
@@ -28,6 +28,12 @@
     {
       "kind": "install",
       "url": "https://kiro.dev/docs/cli/"
+    },
+    {
+      "kind": "install",
+      "url": "https://kiro.dev/docs/getting-started/installation/",
+      "program": "kiro-cli",
+      "label": "Kiro CLI"
     }
   ]
 }

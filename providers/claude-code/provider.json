@@ -1,10 +1,10 @@
 {
   "id": "macp.claude-code",
   "name": "Claude Code",
-  "publisher": "MACP project",
+  "publisher": "Textology Labs",
   "version": "1.0.0",
   "icon": "glyph:terminal",
-  "description": "Anthropic’s coding agent, run through ACP.",
+  "description": "Anthropic’s coding agent.",
   "notice": "Claude Code uses the account signed in on this computer. Commands you approve run as your OS user and can access service credentials. Permission cards help prevent mistakes.",
   "label": "claude-code",
   "providerApi": {
@@ -127,6 +127,24 @@
     {
       "kind": "install",
       "url": "https://code.claude.com/docs/en/setup"
+    },
+    {
+      "kind": "install",
+      "url": "https://code.claude.com/docs/en/setup",
+      "program": "claude",
+      "label": "Claude Code"
+    },
+    {
+      "kind": "install",
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp",
+      "program": "claude-agent-acp",
+      "label": "Claude Agent ACP adapter"
+    },
+    {
+      "kind": "install",
+      "url": "https://nodejs.org/en/download",
+      "program": "node",
+      "label": "Node.js"
     }
   ]
 }
