@@ -28,6 +28,16 @@
     ]
   },
   "capabilities": {},
+  "permissionLevels": [
+    {
+      "id": "ask",
+      "label": "Ask",
+      "description": "Codex asks before it runs a command or edits a file.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": false
+    }
+  ],
   "setup": [
     {
       "kind": "install",

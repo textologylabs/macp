@@ -109,10 +109,11 @@ def test_builtin_packs_declare_their_permission_levels():
     }
     assert levels == {
         "macp.claude-code": ["ask", "allow-edits", "auto", "bypass"],
-        "macp.codex": ["ask", "allow-edits"],
+        "macp.codex": ["ask"],
         "macp.kiro": ["ask", "trust-all"],
     }
-    assert "permissionLevels" not in _fixture("macp.codex")
+    # MACP cannot classify Codex edits yet, so Codex offers no level that approves them.
+    assert registry.approves(_fixture("macp.codex"), "allow-edits") == frozenset()
     # The flag a client warns on, per level: only Ask keeps every command behind a question.
     runs_commands = {
         provider_id: {
@@ -123,7 +124,7 @@ def test_builtin_packs_declare_their_permission_levels():
     }
     assert runs_commands == {
         "macp.claude-code": {"ask": False, "allow-edits": True, "auto": True, "bypass": True},
-        "macp.codex": {"ask": False, "allow-edits": False},
+        "macp.codex": {"ask": False},
         "macp.kiro": {"ask": False, "trust-all": True},
     }
     for provider_id in _BUILTIN:

@@ -295,6 +295,7 @@ def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup
         with closing(_human(service, workspace)) as client:
             for connector, level in (
                 ("macp.codex", "bypass"),
+                ("macp.codex", "allow-edits"),
                 ("macp.kiro", "allow-edits"),
                 ("macp.claude-code", "plan"),
             ):
@@ -320,7 +321,7 @@ def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup
             status, result = client.call(
                 "POST",
                 _START,
-                dict(request, connector="macp.codex", permissions="allow-edits", dryRun=True),
+                dict(request, connector="macp.codex", permissions="ask", dryRun=True),
             )
             assert status == 200
             assert {item["code"] for item in result["warnings"]} == {"permission-preset"}
