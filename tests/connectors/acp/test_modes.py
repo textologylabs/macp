@@ -167,3 +167,106 @@ def test_modes_over_the_process(case):
             assert caught.value.data["reason"] == "native-missing"
 
     run_process(case, scenario)
+
+
+_LEVELS = {
+    "configOptions": [{"configId": "mode", "value": "default"}],
+    "initialMode": "default",
+    "permissionLevels": {"ask": {"mode": "default"}, "allow-edits": {"mode": "acceptEdits"}},
+}
+
+
+def _at(fixture, level, identifier="first"):
+    return {**fixture.spec(identifier), "permissions": level}
+
+
+def _mode_options(request):
+    return [item for item in request["params"]["configOptions"] if item["configId"] == "mode"]
+
+
+def test_a_mapped_level_opens_in_its_mode(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            await opened(driver, _at(fixture, "allow-edits"))
+            (request,) = requests(fixture.workspace, "session/new")
+            assert _mode_options(request) == [{"configId": "mode", "value": "acceptEdits"}]
+            assert await driver.modes("first") == (_LISTED, "acceptEdits")
+            assert requests(fixture.workspace, "session/set_mode") == []
+
+    run(exercise)
+
+
+def test_a_mapped_level_without_a_pinned_mode_adds_one(fixture):
+    async def exercise():
+        levels = {"permissionLevels": {"plan-only": {"mode": "plan"}}}
+        async with generic(fixture, **levels) as (driver, _host):
+            await opened(driver, _at(fixture, "plan-only"))
+            (request,) = requests(fixture.workspace, "session/new")
+            assert _mode_options(request) == [{"configId": "mode", "value": "plan"}]
+            assert await driver.modes("first") == (_LISTED, "plan")
+
+    run(exercise)
+
+
+def test_an_unmapped_level_keeps_the_initial_mode(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            await opened(driver, _at(fixture, "trust-all"))
+            (request,) = requests(fixture.workspace, "session/new")
+            assert _mode_options(request) == [{"configId": "mode", "value": "default"}]
+            assert await driver.modes("first") == (_LISTED, "default")
+
+    run(exercise)
+
+
+def test_an_agent_that_ignores_the_level_mode_fails_the_open(fixture):
+    configure(fixture.workspace, ignore_mode_request=True)
+
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            assert await failure(driver.open(_at(fixture, "allow-edits"))) == "unsupported"
+
+    run(exercise)
+
+
+def test_modes_refuse_a_mode_a_level_owns(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            await opened(driver, _at(fixture, "allow-edits"))
+            for mode in ("default", "acceptEdits"):
+                assert await failure(driver.set_mode("first", mode)) == "unsupported"
+            assert requests(fixture.workspace, "session/set_mode") == []
+            assert await driver.modes("first") == (_LISTED, "acceptEdits")
+
+    run(exercise)
+
+
+def test_deliver_returns_a_drifted_session_to_its_level_mode(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, host):
+            session = await opened(driver, _at(fixture, "allow-edits"))
+            assert await driver.set_mode("first", "plan") == "plan"
+            events = await prompt(driver, host, session, "ready")
+            assert (await events.next("ended"))["outcome"] == "completed"
+            assert [
+                item["params"]["modeId"] for item in requests(fixture.workspace, "session/set_mode")
+            ] == [
+                "plan",
+                "acceptEdits",
+            ]
+            assert await driver.modes("first") == (_LISTED, "acceptEdits")
+
+    run(exercise)
+
+
+def test_recover_returns_to_the_level_mode(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            session = await opened(driver, _at(fixture, "allow-edits"), completed=True)
+            assert await driver.set_mode("first", "plan") == "plan"
+            await driver.recover(session, [], Events())
+            (request,) = requests(fixture.workspace, "session/load")
+            assert _mode_options(request) == [{"configId": "mode", "value": "acceptEdits"}]
+            assert await driver.modes("first") == (_LISTED, "acceptEdits")
+
+    run(exercise)

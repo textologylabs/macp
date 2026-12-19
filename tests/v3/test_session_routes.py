@@ -288,6 +288,59 @@ def test_lost_creation_response_does_not_open_twice(workspace, setup):
         assert len(drivers[0].opened) == 1
 
 
+def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup):
+    config, drivers, request = setup
+    with start_service(workspace, sessions=config) as service:
+        baseline = _counts(service)
+        with closing(_human(service, workspace)) as client:
+            for connector, level in (
+                ("macp.codex", "bypass"),
+                ("macp.kiro", "allow-edits"),
+                ("macp.claude-code", "plan"),
+            ):
+                for dry in (False, True):
+                    _error(
+                        client.call(
+                            "POST",
+                            _START,
+                            dict(request, connector=connector, permissions=level, dryRun=dry),
+                        ),
+                        400,
+                        "invalid_request",
+                    )
+            status, result = client.call(
+                "POST", _START, dict(request, permissions="bypass", dryRun=True)
+            )
+            assert status == 200
+            codes = {item["code"]: item["text"] for item in result["warnings"]}
+            assert set(codes) == {"permission-preset", "runs-commands"}
+            assert codes["permission-preset"] == (
+                "Claude Code runs every tool, including commands, without asking."
+            )
+            status, result = client.call(
+                "POST",
+                _START,
+                dict(request, connector="macp.codex", permissions="allow-edits", dryRun=True),
+            )
+            assert status == 200
+            assert {item["code"] for item in result["warnings"]} == {"permission-preset"}
+            status, result = client.call(
+                "POST",
+                _START,
+                dict(request, connector="macp.kiro", permissions="trust-all", dryRun=True),
+            )
+            assert status == 200
+            assert "runs-commands" in {item["code"] for item in result["warnings"]}
+        assert _counts(service) == baseline
+        assert drivers == []
+        with closing(_human(service, workspace)) as client:
+            created = _success(
+                client.call("POST", _START, dict(request, permissions="bypass")), 201, "session"
+            )
+            assert created["permissions"] == "bypass"
+            assert drivers[0].opened[-1]["permissions"] == "bypass"
+
+
 def test_session_patch_check_stop_remove_and_retry(workspace, setup):
     config, drivers, request = setup
     with (

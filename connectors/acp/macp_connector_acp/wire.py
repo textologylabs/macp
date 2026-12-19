@@ -22,12 +22,12 @@ from macpd.sessions.adapter import (
     SessionSpec,
     SessionState,
     StdioServer,
+    valid_level,
 )
 
 Object = dict[str, Any]
 
 _PROFILES = ("neutral", "personal", "own")
-_PRESETS = ("ask", "allow-edits")
 _KINDS = ("managed", "attached")
 _STATES = (
     "pairing",
@@ -84,6 +84,12 @@ def _choice(value: object, choices: tuple[str, ...]) -> str:
     return str(value)
 
 
+def _level(value: object) -> str:
+    if not valid_level(value):
+        raise ValueError("Unexpected value")
+    return str(value)
+
+
 def _datetime(value: object) -> datetime:
     text = _text(value)
     if text.endswith("Z"):
@@ -101,7 +107,7 @@ def spec_from_wire(value: object) -> SessionSpec:
         "name": _text(spec["name"]),
         "folder": Path(_text(spec["folder"])),
         "profile": cast(Any, _choice(spec["profile"], _PROFILES)),
-        "permissions": cast(Any, _choice(spec["permissions"], _PRESETS)),
+        "permissions": _level(spec["permissions"]),
         "model": _optional(spec["model"]),
         "brief": _optional(spec["brief"]),
         "conversation": _optional(spec["conversation"]),

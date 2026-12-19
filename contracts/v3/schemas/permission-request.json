@@ -53,7 +53,7 @@
       "required": [
         "kind"
       ],
-      "description": "Classify multi-target and ambiguous edits as other. They are ineligible for remembered rules and automatic approval."
+      "description": "Classify multi-target and ambiguous edits as other. They are ineligible for remembered rules. Only a permission level that approves other approves them automatically."
     },
     "detail": {
       "type": "object",

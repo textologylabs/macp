@@ -12,6 +12,7 @@ from typing import Literal, cast
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
+from macpd import registry
 from macpd.agentops import OperationError
 from macpd.agentops.handler import Handler
 from macpd.ledger import Ledger, _event_payload, conflict, terminal_deliveries, timestamp
@@ -32,6 +33,7 @@ from macpd.sessions.adapter import (
     SessionSpec,
     SessionState,
     SettlePermission,
+    valid_level,
 )
 from macpd.sessions.frames import build_frame, render_frame
 from macpd.sessions.intake import Intake
@@ -42,6 +44,8 @@ from macpd.store.wire import WireError, invalid
 
 StopReason = Literal["interrupted", "timeout", "app-quit"]
 DriverFactory = Callable[[SessionSpec, str], SessionAdapter]
+# A provider's permission levels by provider id.
+LevelLookup = Callable[[str], tuple[Object, ...]]
 _REJECTED_ANSWER = frozenset({"request_closed", "unknown_request", "not_member"})
 # A lost session whose restart failed waits this long before the next attempt.
 RESTART_BACKOFF = timedelta(seconds=5)
@@ -53,7 +57,7 @@ def _spec(row: sqlite3.Row) -> SessionSpec:
         "name": row["name"],
         "folder": Path(row["folder"]),
         "profile": "neutral",
-        "permissions": cast(PermissionPreset, row["permissions"]),
+        "permissions": row["permissions"],
         "model": row["model_requested"],
         "brief": row["brief"],
         "conversation": row["conversation"],
@@ -81,8 +85,12 @@ class SessionManager:
         *,
         clock: Callable[[], datetime] | None = None,
         reap: Callable[[str], Awaitable[None]] | None = None,
+        levels: LevelLookup | None = None,
     ) -> None:
         self.ledger = ledger
+        self._levels: LevelLookup = levels or (
+            lambda provider_id: registry.permission_levels(registry.provider(provider_id))
+        )
         self.store = ledger.store
         self.intake = Intake(ledger)
         self.handler = Handler(self.store)
@@ -171,7 +179,7 @@ class SessionManager:
             if self._closing or endpoint in self._opening:
                 raise conflict()
             self._check_direct(principal, endpoint, conversation)
-            if permissions not in {"ask", "allow-edits"}:
+            if not valid_level(permissions):
                 raise conflict()
             self._opening.add(endpoint)
 
@@ -716,6 +724,7 @@ class SessionManager:
                 detail=payload["detail"],
                 expires=expires.isoformat(),
                 tool_input=payload.get("tool_input"),
+                approves=self._approves(session_id),
                 in_transaction=True,
             )
         elif kind == "ended":
@@ -725,6 +734,14 @@ class SessionManager:
         if kind in {"accepted", "text", "activity", "usage"}:
             self._prove_event_capabilities(session_id, delivery_id)
         return None
+
+    def _approves(self, session_id: str) -> frozenset[str]:
+        """The permission request kinds the session's level lets MACP approve without a card."""
+        session = self.ledger._session(session_id)
+        for level in self._levels(session["connector"]):
+            if level["id"] == session["permissions"]:
+                return frozenset(level["approves"])
+        return frozenset()
 
     def _prove_event_capabilities(self, session_id: str, delivery_id: str) -> None:
         session = self.ledger._session(session_id)

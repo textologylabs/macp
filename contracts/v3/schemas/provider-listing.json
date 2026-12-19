@@ -82,6 +82,46 @@
         "requirement": {
           "$ref": "#/$defs/requirement"
         },
+        "permissionLevels": {
+          "description": "The permission levels an owner can pick when starting a session, in display order: the pack's own or, when it declares none, ask and allow-edits.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "changeable": {
+                "type": "boolean"
+              },
+              "runsCommandsWithoutAsking": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "description",
+              "changeable",
+              "runsCommandsWithoutAsking"
+            ],
+            "additionalProperties": false
+          }
+        },
         "notice": {
           "type": "object",
           "properties": {
@@ -116,6 +156,7 @@
         "connector",
         "icon",
         "requirement",
+        "permissionLevels",
         "notice",
         "adapters"
       ],

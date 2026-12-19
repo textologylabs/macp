@@ -17,6 +17,8 @@ OTHER_NATIVE_ID = "3045a89b-751d-4201-acb9-166dd2a1a40e"
 CONFIG = ".acp-fake.json"
 WIRE = ".acp-fake-wire.jsonl"
 DESCENDANT_LOCK = ".acp-fake-descendant"
+# The session modes the fake agent lists; session/new and session/load honour any of them.
+MODES = ("default", "acceptEdits", "plan")
 IGNORE_CANCEL = {"cancel-ignore", "no-deny-ignore", "auth-loss-ignore"}
 TWO_PERMISSIONS = {"two-permissions", "withdraw-pending", "withdraw-decided"}
 _DESCENDANT = """
@@ -288,10 +290,7 @@ class Peer:
         return {
             "modes": {
                 "currentModeId": mode,
-                "availableModes": [
-                    {"id": name, "name": name, "description": ""}
-                    for name in ("default", "acceptEdits", "plan")
-                ],
+                "availableModes": [{"id": name, "name": name, "description": ""} for name in MODES],
             }
         }
 
@@ -336,11 +335,10 @@ class Peer:
                     )
                     self.text("replayed assistant")
             mode = self.settings.get("mode", "default")
-            if not self.settings.get("ignore_mode_request") and {
-                "configId": "mode",
-                "value": "default",
-            } in params.get("configOptions", []):
-                mode = "default"
+            if not self.settings.get("ignore_mode_request"):
+                for option in params.get("configOptions", []):
+                    if option.get("configId") == "mode" and option.get("value") in MODES:
+                        mode = option["value"]
             reported_id = (
                 self.settings.get("load_id", self.native_id)
                 if method == "session/load"

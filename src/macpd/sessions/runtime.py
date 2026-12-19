@@ -18,7 +18,7 @@ from macpd.ledger import Ledger
 from macpd.process import ConnectorProgram, ProcessLimits
 from macpd.registry import CapabilityRouter, Waker
 from macpd.registry.wake import CAPABILITY as WAKE
-from macpd.store.kernel import Store
+from macpd.store.kernel import Object, Store
 from macpd.store.wire import WireError
 
 from .adapter import Host, SessionAdapter, StdioServer
@@ -113,6 +113,10 @@ class SessionRuntime:
     def providers(self) -> tuple[Path, ...] | None:
         """The provider packages this runtime serves; None means the built-in providers."""
         return self._config.providers
+
+    def _levels(self, provider_id: str) -> tuple[Object, ...]:
+        """The permission levels of one of the providers this runtime serves."""
+        return registry.permission_levels(registry.provider(provider_id, self._config.providers))
 
     def _interrupt_startup(self) -> None:
         if self._started.done():
@@ -211,7 +215,10 @@ class SessionRuntime:
                     ),
                 )
                 self._manager = SessionManager(
-                    Ledger(self._store), providers.client, reap=providers.reap_session
+                    Ledger(self._store),
+                    providers.client,
+                    reap=providers.reap_session,
+                    levels=self._levels,
                 )
                 providers.on_lost(self._manager.connector_lost)
                 self._waker = _waker(self._store, providers, self._config.providers)
@@ -221,6 +228,7 @@ class SessionRuntime:
                     Ledger(self._store),
                     lambda _spec, _provider: driver(host),
                     reap=host.reap_session,
+                    levels=self._levels,
                 )
             await self._manager.recover()
             if self._waker is not None:

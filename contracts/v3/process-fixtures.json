@@ -2869,5 +2869,808 @@
       ],
       "iconFile": "icon.png"
     }
+  },
+  {
+    "name": "provider-manifest-permission-levels",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": [
+        {
+          "id": "ask",
+          "label": "Ask",
+          "description": "The agent asks before it runs a command or edits a file.",
+          "approves": [],
+          "changeable": true,
+          "runsCommandsWithoutAsking": false
+        },
+        {
+          "id": "trust-all",
+          "label": "Trust all tools",
+          "description": "MACP approves every tool call without asking.",
+          "approves": [
+            "command",
+            "edit",
+            "other"
+          ],
+          "changeable": false,
+          "runsCommandsWithoutAsking": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-level-without-runs-commands",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": [
+        {
+          "id": "ask",
+          "label": "Ask",
+          "description": "The agent asks before it runs a command or edits a file.",
+          "approves": [],
+          "changeable": true
+        },
+        {
+          "id": "trust-all",
+          "label": "Trust all tools",
+          "description": "MACP approves every tool call without asking.",
+          "approves": [
+            "command",
+            "edit",
+            "other"
+          ],
+          "changeable": false,
+          "runsCommandsWithoutAsking": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-level-unknown-approval",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": [
+        {
+          "id": "ask",
+          "label": "Ask",
+          "description": "The agent asks before it runs a command or edits a file.",
+          "approves": [],
+          "changeable": true,
+          "runsCommandsWithoutAsking": false
+        },
+        {
+          "id": "trust-all",
+          "label": "Trust all tools",
+          "description": "MACP approves every tool call without asking.",
+          "approves": [
+            "read"
+          ],
+          "changeable": false,
+          "runsCommandsWithoutAsking": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-level-repeated-approval",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": [
+        {
+          "id": "ask",
+          "label": "Ask",
+          "description": "The agent asks before it runs a command or edits a file.",
+          "approves": [],
+          "changeable": true,
+          "runsCommandsWithoutAsking": false
+        },
+        {
+          "id": "trust-all",
+          "label": "Trust all tools",
+          "description": "MACP approves every tool call without asking.",
+          "approves": [
+            "edit",
+            "edit"
+          ],
+          "changeable": false,
+          "runsCommandsWithoutAsking": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-uppercase-level",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": [
+        {
+          "id": "Ask",
+          "label": "Ask",
+          "description": "The agent asks before it runs a command or edits a file.",
+          "approves": [],
+          "changeable": true,
+          "runsCommandsWithoutAsking": false
+        },
+        {
+          "id": "trust-all",
+          "label": "Trust all tools",
+          "description": "MACP approves every tool call without asking.",
+          "approves": [
+            "command",
+            "edit",
+            "other"
+          ],
+          "changeable": false,
+          "runsCommandsWithoutAsking": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-empty-levels",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ]
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ],
+      "permissionLevels": []
+    }
+  },
+  {
+    "name": "process-session-open-declared-level",
+    "schema": "process/session-open-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "session/open",
+      "params": {
+        "spec": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "bypass",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        },
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-open-uppercase-level",
+    "schema": "process/session-open-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "session/open",
+      "params": {
+        "spec": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "Ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        },
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-declared-level",
+    "schema": "process/session-recover-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "method": "session/recover",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "bypass",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "away",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": true
+        },
+        "openDeliveries": [
+          {
+            "delivery": {
+              "id": "dlv-1",
+              "frame": {
+                "frame": 1,
+                "kind": "ask"
+              },
+              "prompt": "Please review the open change.",
+              "expiresAt": "2026-12-07T10:00:00.000Z"
+            },
+            "lastSequence": 3
+          }
+        ],
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-recover-uppercase-level",
+    "schema": "process/session-recover-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 14,
+      "method": "session/recover",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "Ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "away",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": true
+        },
+        "openDeliveries": [
+          {
+            "delivery": {
+              "id": "dlv-1",
+              "frame": {
+                "frame": 1,
+                "kind": "ask"
+              },
+              "prompt": "Please review the open change.",
+              "expiresAt": "2026-12-07T10:00:00.000Z"
+            },
+            "lastSequence": 3
+          }
+        ],
+        "agentOps": {
+          "name": "macp",
+          "command": "/opt/macpd/bin/python3",
+          "args": [
+            "-I",
+            "-B",
+            "-m",
+            "macpd.agentops.mcp"
+          ],
+          "env": {
+            "MACPD_AGENT_OPS_TOKEN": "fixture-credential",
+            "MACPD_AGENT_OPS_SOCKET": "/run/macpd.sock"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver-declared-level",
+    "schema": "process/session-deliver-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "session/deliver",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "bypass",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "delivery": {
+          "id": "dlv-1",
+          "frame": {
+            "frame": 1,
+            "kind": "ask"
+          },
+          "prompt": "Please review the open change.",
+          "expiresAt": "2026-12-07T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-deliver-uppercase-level",
+    "schema": "process/session-deliver-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "session/deliver",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "Ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "delivery": {
+          "id": "dlv-1",
+          "frame": {
+            "frame": 1,
+            "kind": "ask"
+          },
+          "prompt": "Please review the open change.",
+          "expiresAt": "2026-12-07T10:00:00.000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt-declared-level",
+    "schema": "process/session-interrupt-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "method": "session/interrupt",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "bypass",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "deliveryId": "dlv-1"
+      }
+    }
+  },
+  {
+    "name": "process-session-interrupt-uppercase-level",
+    "schema": "process/session-interrupt-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 13,
+      "method": "session/interrupt",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "Ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "deliveryId": "dlv-1"
+      }
+    }
+  },
+  {
+    "name": "process-session-close-declared-level",
+    "schema": "process/session-close-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "method": "session/close",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "bypass",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "forget": true
+      }
+    }
+  },
+  {
+    "name": "process-session-close-uppercase-level",
+    "schema": "process/session-close-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 15,
+      "method": "session/close",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "Ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "forget": true
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector-declared-level",
+    "schema": "process/provider-connector-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "provider/connector",
+      "params": {
+        "session": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "bypass",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        }
+      }
+    }
+  },
+  {
+    "name": "process-provider-connector-uppercase-level",
+    "schema": "process/provider-connector-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "provider/connector",
+      "params": {
+        "session": {
+          "id": "ses_0123456789abcdef0123456789abcdef",
+          "name": "Review helper",
+          "folder": "/workspace/demo",
+          "profile": "neutral",
+          "permissions": "Ask",
+          "model": null,
+          "brief": "Review the open change.",
+          "conversation": "conv-1"
+        }
+      }
+    }
   }
 ]

@@ -8,6 +8,7 @@ from .capabilities import (
     Programs,
     endpoint_capabilities,
 )
+from .levels import FALLBACK_LEVELS, approves, permission_level, permission_levels
 from .manifests import (
     acknowledge,
     discover,
@@ -24,11 +25,13 @@ from .wake import Waker
 __all__ = [
     "CapabilityAbsent",
     "CapabilityRouter",
+    "FALLBACK_LEVELS",
     "Program",
     "ProgramError",
     "Programs",
     "Waker",
     "acknowledge",
+    "approves",
     "discover",
     "endpoint_capabilities",
     "inspect_manifest",
@@ -36,6 +39,8 @@ __all__ = [
     "listing",
     "load",
     "located",
+    "permission_level",
+    "permission_levels",
     "program_names",
     "provider",
     "record_programs",

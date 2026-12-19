@@ -24,6 +24,28 @@
     "binary": "kiro-cli"
   },
   "capabilities": {},
+  "permissionLevels": [
+    {
+      "id": "ask",
+      "label": "Ask",
+      "description": "Kiro asks before each tool call, unless your own Kiro agent configuration already trusts the tool.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": false
+    },
+    {
+      "id": "trust-all",
+      "label": "Trust all tools",
+      "description": "MACP approves every tool call Kiro asks about, as --trust-all-tools does, including commands.",
+      "approves": [
+        "command",
+        "edit",
+        "other"
+      ],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    }
+  ],
   "setup": [
     {
       "kind": "install",

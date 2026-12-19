@@ -380,7 +380,8 @@ def assert_neutral(message):
     assert options["settings"]["disableAllHooks"] is True
     assert options["strictMcpConfig"] is True
     assert options["persistSession"] is True
-    assert options["allowDangerouslySkipPermissions"] is False
+    # Without it the adapter drops bypassPermissions, which the bypass level maps to.
+    assert options["allowDangerouslySkipPermissions"] is True
     assert {"configId": "mode", "value": "default"} in params["configOptions"]
     assert [server["name"] for server in params["mcpServers"]] == ["macp"]
     assert "synthetic-mcp-token" not in str(message)

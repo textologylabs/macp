@@ -41,6 +41,11 @@ def test_parse_accepts_claude_and_empty_settings():
     assert (settings.label, settings.tool) == ("Claude ACP", "Claude Code")
     assert parse_settings({}) == parse_settings(None) == AcpSettings()
     assert parse_settings({"futureMember": _SECRET}) == AcpSettings()
+    levels = {"ask": {"mode": "default", "future": True}, "allow-edits": {"mode": "acceptEdits"}}
+    assert parse_settings({"permissionLevels": levels}).level_modes == {
+        "ask": "default",
+        "allow-edits": "acceptEdits",
+    }
 
 
 @pytest.mark.parametrize("folder", ["claude-code", "codex", "kiro"])
@@ -84,6 +89,16 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
         ),
         ({"selectableModes": _SECRET}, "selectableModes"),
         ({"selectableModes": ["x" * 129]}, "selectableModes"),
+        ({"permissionLevels": _SECRET}, "permissionLevels"),
+        ({"permissionLevels": {"Fixture-Value": {"mode": "default"}}}, "permissionLevels"),
+        ({"permissionLevels": {"a" * 65: {"mode": "default"}}}, "permissionLevels"),
+        ({"permissionLevels": {"ask": _SECRET}}, "permissionLevels"),
+        ({"permissionLevels": {"ask": {}}}, "permissionLevels"),
+        ({"permissionLevels": {"ask": {"mode": "x" * 129}}}, "permissionLevels"),
+        (
+            {"permissionLevels": {f"level-{n}": {"mode": "default"} for n in range(17)}},
+            "permissionLevels",
+        ),
         ({"environment": {"TOOL": "{program:Fixture-Value-Never-Echoed}"}}, "environment"),
         ({"environment": {"TOOL": "{program:" + _SECRET}}, "environment"),
         ({"environment": {"TOOL": "{program:}"}}, "environment"),

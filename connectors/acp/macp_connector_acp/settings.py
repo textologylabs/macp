@@ -25,6 +25,9 @@ _PROGRAM_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _MAX_PROGRAM_NAME = 64
 _MAX_MODES = 64
 _MAX_MODE_ID = 128
+_MAX_LEVELS = 16
+_LEVEL = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+_MAX_LEVEL = 64
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RESERVED_ENVIRONMENT = frozenset(
     {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", TOKEN_ENV, SOCKET_ENV}
@@ -100,6 +103,8 @@ class AcpSettings:
     config_options: tuple[tuple[str, str], ...] = ()
     initial_mode: str | None = None
     selectable_modes: frozenset[str] | None = None
+    # The ACP session mode each permission level runs in, by level id.
+    level_modes: Mapping[str, str] = field(default_factory=dict)
     native_id_pattern: re.Pattern[str] | None = None
     service_tool: str | None = None
     actions: Mapping[str, ActionRule] = field(default_factory=dict)
@@ -298,6 +303,19 @@ def _selectable_modes(value: object) -> frozenset[str]:
     return frozenset(_texts(value, "selectableModes", _MAX_MODE_ID))
 
 
+def _level_modes(value: object) -> dict[str, str]:
+    entry = _object(value, "permissionLevels")
+    if len(entry) > _MAX_LEVELS:
+        raise SettingsError("permissionLevels")
+    modes = {}
+    for level, item in entry.items():
+        if len(level) > _MAX_LEVEL or _LEVEL.fullmatch(level) is None:
+            raise SettingsError("permissionLevels")
+        mapping = _object(item, "permissionLevels")
+        modes[level] = _text(mapping.get("mode"), "permissionLevels", _MAX_MODE_ID)
+    return modes
+
+
 def _action(value: object) -> ActionRule:
     entry = _object(value, "actions")
     action = entry.get("action")
@@ -377,6 +395,8 @@ def parse_settings(value: object, programs: object = None) -> AcpSettings:
         parsed["initial_mode"] = _text(entry["initialMode"], "initialMode")
     if "selectableModes" in entry:
         parsed["selectable_modes"] = _selectable_modes(entry["selectableModes"])
+    if "permissionLevels" in entry:
+        parsed["level_modes"] = _level_modes(entry["permissionLevels"])
     if "nativeIdPattern" in entry:
         parsed["native_id_pattern"] = _pattern(entry["nativeIdPattern"], "nativeIdPattern")
     if "serviceTool" in entry:

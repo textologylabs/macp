@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 from collections.abc import Callable, Collection, Sequence
+from collections.abc import Set as AbstractSet
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
+from macpd.sessions.adapter import valid_level
 from macpd.store.kernel import Principal
 from macpd.store.wire import (
     MAX_INTEGER,
@@ -1021,7 +1023,7 @@ class Ledger:
         if (
             kind not in transitions("session")["initial"]
             or profile not in ({"own"} if kind == "attached" else {"personal", "neutral"})
-            or permissions not in {"ask", "allow-edits"}
+            or not valid_level(permissions)
         ):
             raise invalid()
         with self.store.condition, self.store.write():
@@ -1209,9 +1211,14 @@ class Ledger:
         detail: Object,
         expires: str,
         tool_input: Object | None = None,
+        approves: AbstractSet[str] = frozenset(),
         in_transaction: bool = False,
     ) -> sqlite3.Row:
-        """Register the driver's pending call, or settle it immediately from a matching rule."""
+        """Register the driver's pending call, or settle it immediately from a matching rule.
+
+        ``approves`` names the action kinds the session's permission level approves; a
+        classified call of such a kind is allowed without a card.
+        """
         if not tool.strip() or not summary.strip() or action not in {"edit", "other", "command"}:
             raise invalid()
         with self.store.condition, nullcontext() if in_transaction else self.store.write():
@@ -1252,7 +1259,8 @@ class Ledger:
             if timestamp(expires) <= timestamp(now):
                 state = "expired"
             else:
-                state = "allowed" if matched is not None else "pending"
+                approved = matched is not None or record["action"]["kind"] in approves
+                state = "allowed" if approved else "pending"
             self.store.run(
                 """INSERT INTO permission_requests(id, session, delivery, tool_call, tool, input,
                    summary, state, created, expires, decided_at, rule, suggested_rule)

@@ -69,7 +69,7 @@
               "disableAllHooks": true
             },
             "persistSession": true,
-            "allowDangerouslySkipPermissions": false,
+            "allowDangerouslySkipPermissions": true,
             "mcpServersDelivery": "initialize",
             "settingsDelivery": "initialize",
             "promptSuggestions": false
@@ -83,6 +83,20 @@
         }
       ],
       "initialMode": "default",
+      "permissionLevels": {
+        "ask": {
+          "mode": "default"
+        },
+        "allow-edits": {
+          "mode": "acceptEdits"
+        },
+        "auto": {
+          "mode": "auto"
+        },
+        "bypass": {
+          "mode": "bypassPermissions"
+        }
+      },
       "nativeIdPattern": "(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",
       "serviceTool": "mcp__macp__start_guide",
       "actions": {
@@ -123,6 +137,40 @@
     ]
   },
   "capabilities": {},
+  "permissionLevels": [
+    {
+      "id": "ask",
+      "label": "Ask",
+      "description": "Claude Code asks before it edits a file or runs a command.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": false
+    },
+    {
+      "id": "allow-edits",
+      "label": "Allow edits",
+      "description": "Claude Code edits files in the session folder without asking, and runs common file commands such as mkdir, mv and rm there. It asks before other commands.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    },
+    {
+      "id": "auto",
+      "label": "Auto",
+      "description": "Claude Code runs the actions its safety check approves without asking, including commands, and asks about the rest. Not every model or account offers it.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    },
+    {
+      "id": "bypass",
+      "label": "Bypass permissions",
+      "description": "Claude Code runs every tool, including commands, without asking.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    }
+  ],
   "setup": [
     {
       "kind": "install",

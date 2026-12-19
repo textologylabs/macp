@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 from macpd.store.kernel import Object, Principal, Store
 from macpd.store.wire import WireError, forbidden, missing, utc_now
 
+from .levels import permission_levels, public_level
+
 MANIFEST = "provider.json"
 MANIFEST_LIMIT = 64 * 1024
 PACKAGE_LIMIT = 64
@@ -85,6 +87,13 @@ def _manifest(raw: bytes) -> Object:
             raise ValueError("Invalid provider setup step")
         if action["kind"] == "install":
             installs.add(program)
+    # Level ids are unique, and a level MACP lets run commands says so.
+    levels = value.get("permissionLevels", ())
+    if len({level["id"] for level in levels}) != len(levels) or any(
+        {"command", "other"} & set(level["approves"]) and not level["runsCommandsWithoutAsking"]
+        for level in levels
+    ):
+        raise ValueError("Invalid permission level")
     return value
 
 
@@ -307,6 +316,7 @@ def _description(
     return {
         **entry,
         "requirement": requirement,
+        "permissionLevels": [public_level(level) for level in permission_levels(manifest)],
         "notice": {"text": manifest["notice"], "acknowledged": False},
         "adapters": [
             {

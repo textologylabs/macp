@@ -70,10 +70,11 @@
       ]
     },
     "permissions": {
-      "enum": [
-        "ask",
-        "allow-edits"
-      ]
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])",
+      "description": "A permission level id the provider declares (see the provider listing's permissionLevels)."
     },
     "brief": {
       "type": "string"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -43,8 +44,15 @@ ReasonCode = Literal[
     "no-reply",
 ]
 Profile = Literal["neutral", "personal", "own"]
-PermissionPreset = Literal["ask", "allow-edits"]
+# A permission level id the session's provider pack declares.
+PermissionPreset = str
+PERMISSION_LEVEL = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 ActionKind = Literal["command", "edit", "other"]
+
+
+def valid_level(value: object) -> bool:
+    """Whether a value has the shape of a permission level id."""
+    return isinstance(value, str) and len(value) <= 64 and bool(PERMISSION_LEVEL.fullmatch(value))
 
 
 class AdapterError(Exception):

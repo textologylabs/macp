@@ -2716,9 +2716,9 @@
     }
   },
   {
-    "name": "session-start-removed-preset",
+    "name": "session-start-removed-preset-is-a-level-id",
     "schema": "session-start",
-    "valid": false,
+    "valid": true,
     "value": {
       "connector": "macp.claude-code",
       "adapter": "start",
@@ -4049,6 +4049,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "iconImage": "data:image/png;base64,iVBORw0KGgo=",
           "requirement": {
@@ -4081,6 +4097,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4133,6 +4165,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4167,6 +4215,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4215,6 +4279,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4246,6 +4326,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4294,6 +4390,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-installed",
@@ -4328,6 +4440,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4368,6 +4496,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4401,6 +4545,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4449,6 +4609,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4483,6 +4659,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4523,6 +4715,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4554,6 +4762,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4588,6 +4812,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4622,6 +4862,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4662,6 +4918,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4693,6 +4965,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4732,6 +5020,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4766,6 +5070,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -4806,6 +5126,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -4837,6 +5173,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -4952,6 +5304,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -4986,6 +5354,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -5026,6 +5410,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -5060,6 +5460,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -5108,6 +5524,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -5142,6 +5574,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -5182,6 +5630,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "ready",
@@ -5213,6 +5677,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -5261,6 +5741,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "not-found",
@@ -5295,6 +5791,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "later-version",
@@ -5335,6 +5847,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "iconImage": "data:image/png;base64,iVBORw0KGgo=",
           "requirement": {
@@ -5382,6 +5910,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "iconImage": "data:image/svg+xml;base64,PHN2Zz4=",
           "requirement": {
@@ -5463,6 +6007,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -5510,6 +6070,22 @@
           "publisher": "Example",
           "description": "An example agent tool.",
           "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
           "icon": "glyph:example",
           "requirement": {
             "state": "needs-setup",
@@ -5557,6 +6133,321 @@
           ]
         }
       ]
+    }
+  },
+  {
+    "name": "provider-listing-declared-levels",
+    "schema": "provider-listing",
+    "valid": true,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "trust-all",
+              "label": "Trust all tools",
+              "description": "MACP approves every tool call without asking.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": true
+            }
+          ],
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-level-with-approves",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "trust-all",
+              "label": "Trust all tools",
+              "description": "MACP approves every tool call without asking.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": true,
+              "approves": [
+                "command",
+                "edit",
+                "other"
+              ]
+            }
+          ],
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-without-levels",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-empty-levels",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.ready",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "permissionLevels": [],
+          "icon": "glyph:example",
+          "iconImage": "data:image/png;base64,iVBORw0KGgo=",
+          "requirement": {
+            "state": "ready",
+            "detail": "Every program it needs was found."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "unsupported",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "session-start-bypass-level",
+    "schema": "session-start",
+    "valid": true,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "bypass",
+      "idempotencyKey": "start-1",
+      "dryRun": true
+    }
+  },
+  {
+    "name": "session-start-uppercase-level",
+    "schema": "session-start",
+    "valid": false,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "Ask",
+      "idempotencyKey": "start-1",
+      "dryRun": true
+    }
+  },
+  {
+    "name": "session-start-overlong-level",
+    "schema": "session-start",
+    "valid": false,
+    "value": {
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "idempotencyKey": "start-1",
+      "dryRun": true
+    }
+  },
+  {
+    "name": "session-trust-all-level",
+    "schema": "session",
+    "valid": true,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.kiro",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "trust-all",
+      "state": "ready",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      }
+    }
+  },
+  {
+    "name": "session-uppercase-level",
+    "schema": "session",
+    "valid": false,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "Ask",
+      "state": "ready",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      }
     }
   }
 ]

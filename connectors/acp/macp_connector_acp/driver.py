@@ -166,8 +166,20 @@ def _usable(path: Path, access: int) -> bool:
         return False
 
 
+def _effective_mode(settings: AcpSettings, level: str) -> str | None:
+    """The ACP session mode a session at this permission level runs in, if any is pinned."""
+    return settings.level_modes.get(level, settings.initial_mode)
+
+
 def _setup_params(spec: SessionSpec, settings: AcpSettings) -> Object:
-    config = [{"configId": name, "value": value} for name, value in settings.config_options]
+    # A level with a native mode replaces the pinned mode option, or adds one.
+    level_mode = settings.level_modes.get(spec["permissions"])
+    config = [
+        {"configId": name, "value": level_mode if name == "mode" and level_mode else value}
+        for name, value in settings.config_options
+    ]
+    if level_mode is not None and all(name != "mode" for name, _ in settings.config_options):
+        config.append({"configId": "mode", "value": level_mode})
     if spec["model"] is not None:
         config.append({"configId": "model", "value": spec["model"]})
     params: Object = {"cwd": str(spec["folder"]), "mcpServers": []}
@@ -339,11 +351,17 @@ class _Connection:
         if (mode := _text(value, _MAX_MODE_TEXT)) is not None:
             self.current_mode = mode
 
-    async def set_mode(self, mode_id: str) -> str:
+    async def set_mode(self, mode_id: str, *, level: bool = False) -> str:
+        """Switch to a listed mode. A Modes call may not pick a mode a permission level owns;
+        a level switch is not limited to the selectable modes."""
         async with self.mode_lock:
             selectable = self.settings.selectable_modes
             if mode_id not in {mode.id for mode in self.modes} or (
-                selectable is not None and mode_id not in selectable
+                not level
+                and (
+                    (selectable is not None and mode_id not in selectable)
+                    or mode_id in self.settings.level_modes.values()
+                )
             ):
                 raise self.fail("unsupported")
             if self.rpc.dead or self.closing:
@@ -358,7 +376,7 @@ class _Connection:
             finally:
                 self.pending_mode = None
             self.current_mode = mode_id
-            if self.expected_mode is not None:
+            if level or self.expected_mode is not None:
                 self.expected_mode = mode_id
             return mode_id
 
@@ -756,6 +774,8 @@ class AcpDriver:
         await self._version()
         sid = spec["id"]
         connection = await self._connect(sid, spec["folder"])
+        mode = _effective_mode(self.settings, spec["permissions"])
+        connection.expected_mode = mode
         try:
             params = _setup_params(spec, self.settings)
             # The credential is carried only in this ACP stdio MCP descriptor.
@@ -785,7 +805,7 @@ class AcpDriver:
                 or (native_id is not None and native_id != identifier)
             ):
                 raise self._fail("stream-invalid")
-            _verify_config(reply, spec["model"], self.settings.initial_mode, self._fail)
+            _verify_config(reply, spec["model"], mode, self._fail)
             connection.modes, connection.current_mode = _modes(reply)
             await connection.authorize()
             connection.native_id = identifier
@@ -835,6 +855,10 @@ class AcpDriver:
             connection = replacement
         if connection.auth_failure:
             raise self._fail(connection.auth_failure)
+        # A session whose level has a native mode runs each turn in it.
+        level_mode = self.settings.level_modes.get(spec["permissions"])
+        if level_mode is not None and level_mode != connection.current_mode:
+            await connection.set_mode(level_mode, level=True)
         try:
             await connection.prompt(turn, delivery["prompt"])
         except StreamError:

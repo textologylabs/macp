@@ -87,7 +87,10 @@ The manifest is data. The core reads it and never executes anything in order to 
 - `processScope`: `provider` (default, one connector process for all sessions) or `session` (one per session);
 - `requires`: what must be installed, such as the agent tool's binary;
 - `capabilities`: what it implements;
-- `setup`: install and sign-in guidance links. A step may name a declared program and its display label, so the listing can show each missing program with its own install page in `requirement.steps`.
+- `setup`: install and sign-in guidance links. A step may name a declared program and its display label, so the listing can show each missing program with its own install page in `requirement.steps`;
+- `permissionLevels`: the permission levels an owner picks from when starting a session, each with the request kinds MACP itself approves without a card (`approves`), whether a session may switch to or from it later (`changeable`) and whether the agent can run commands without asking at it (`runsCommandsWithoutAsking`). A pack without levels offers `ask` and `allow-edits`. A level's native mapping is connector-specific and sits in the connector settings: the ACP connector's `permissionLevels` names the ACP session mode each level runs in, applies it at open, recover and each delivery, and refuses a level-owned mode through the Modes capability.
+
+The built-in packs declare their levels: Claude Code has `ask`, `allow-edits`, `auto` and `bypass`, mapped to its `default`, `acceptEdits`, `auto` and `bypassPermissions` modes; Kiro has `ask` and `trust-all`, where MACP approves every tool call as `--trust-all-tools` does; Codex keeps the fallback levels.
 
 The listing also names each provider's `connector` id, which clients show as the connection type. A client decides whether it can start a session from `requirement.state` (`ready`), not from `adapters[].available`. An embedding app gets the connector programs for the built-in providers from `macp_connector_acp.builtin_connectors()`, which lives with the connector because the core never names a connector module.
 

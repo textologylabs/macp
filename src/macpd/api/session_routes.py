@@ -80,16 +80,18 @@ def _view(manager: SessionManager, actor: Principal, session_id: str) -> Object:
         return views.session(manager.store, actor, session_id)
 
 
-def _dry_run(folder: Path | None, permissions: str) -> Object:
+def _dry_run(folder: Path | None, level: Object) -> Object:
     warnings = []
     if folder is None:
         warnings.append({"code": "folder-missing", "text": "The selected folder is unavailable."})
-    preset = (
-        "Unmatched actions require approval, including edits."
-        if permissions == "ask"
-        else "The Allow edits preset is selected. Routed actions still require a matching rule or a decision."
-    )
-    warnings.append({"code": "permission-preset", "text": preset})
+    warnings.append({"code": "permission-preset", "text": level["description"]})
+    if level["runsCommandsWithoutAsking"]:
+        warnings.append(
+            {
+                "code": "runs-commands",
+                "text": "At this permission level the agent can run commands without asking.",
+            }
+        )
     if folder is not None and (folder / ".mcp.json").exists():
         warnings.append(
             {
@@ -180,8 +182,12 @@ async def start(
         raise unsupported()
     if not value["name"].strip() or ("model" in value and not value["model"].strip()):
         raise invalid()
+    # The level must be one the provider declares.
+    level = registry.permission_level(provider, value["permissions"])
+    if level is None:
+        raise invalid()
     if value.get("dryRun"):
-        return 200, _dry_run(_folder(value["folder"]), value["permissions"])
+        return 200, _dry_run(_folder(value["folder"]), level)
     key = value["idempotencyKey"]
     digest = hashlib.sha256(
         encode(

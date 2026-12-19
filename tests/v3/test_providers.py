@@ -102,6 +102,37 @@ def test_builtin_packs_name_the_publisher_and_a_labelled_step_per_program():
             assert step["url"].startswith("https://")
 
 
+def test_builtin_packs_declare_their_permission_levels():
+    levels = {
+        provider_id: [level["id"] for level in registry.permission_levels(_fixture(provider_id))]
+        for provider_id in _BUILTIN
+    }
+    assert levels == {
+        "macp.claude-code": ["ask", "allow-edits", "auto", "bypass"],
+        "macp.codex": ["ask", "allow-edits"],
+        "macp.kiro": ["ask", "trust-all"],
+    }
+    assert "permissionLevels" not in _fixture("macp.codex")
+    for provider_id in _BUILTIN:
+        manifest = _fixture(provider_id)
+        declared = {level["id"] for level in registry.permission_levels(manifest)}
+        # Every native mapping names a declared level.
+        assert set(manifest["connector"]["settings"].get("permissionLevels", {})) <= declared
+        assert all(level["changeable"] for level in registry.permission_levels(manifest))
+    claude = _fixture()
+    assert all(not level["approves"] for level in claude["permissionLevels"])
+    assert claude["connector"]["settings"]["permissionLevels"] == {
+        "ask": {"mode": "default"},
+        "allow-edits": {"mode": "acceptEdits"},
+        "auto": {"mode": "auto"},
+        "bypass": {"mode": "bypassPermissions"},
+    }
+    options = claude["connector"]["settings"]["sessionMeta"]["claudeCode"]["options"]
+    assert options["allowDangerouslySkipPermissions"] is True
+    assert registry.approves(_fixture("macp.kiro"), "trust-all") == {"command", "edit", "other"}
+    assert registry.approves(_fixture("macp.kiro"), "allow-edits") == frozenset()
+
+
 def test_registry_reads_the_builtin_folder():
     # A source checkout reads the repository folder; an installed wheel reads its own copy.
     root = manifests.builtin_root()
@@ -124,6 +155,9 @@ def test_builtin_provider_projection_matches_contract():
         assert entry["notice"] == {"text": manifest["notice"], "acknowledged": False}
         assert entry["connector"] == "acp"
         assert "iconImage" not in entry
+        assert [level["id"] for level in entry["permissionLevels"]] == [
+            level["id"] for level in registry.permission_levels(manifest)
+        ]
         (own,) = (
             {"kind": "install", "url": step["url"]}
             for step in manifest["setup"]
@@ -281,6 +315,27 @@ def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
             lambda manifest: manifest["setup"].append(dict(manifest["setup"][1])),
             "Invalid provider setup step",
         ),
+        (
+            lambda manifest: manifest.update(permissionLevels=[_level("ask"), _level("ask")]),
+            "Invalid permission level",
+        ),
+        (
+            lambda manifest: manifest.update(permissionLevels=[_level("run", ["command"])]),
+            "Invalid permission level",
+        ),
+        (
+            lambda manifest: manifest.update(permissionLevels=[_level("any", ["other"])]),
+            "Invalid permission level",
+        ),
+        (
+            lambda manifest: manifest.update(permissionLevels=[_level("Ask")]),
+            "Invalid provider manifest",
+        ),
+        (
+            lambda manifest: manifest.update(permissionLevels=[_level("ask", ["read"])]),
+            "Invalid provider manifest",
+        ),
+        (lambda manifest: manifest.update(permissionLevels=[]), "Invalid provider manifest"),
     ],
 )
 def test_malformed_or_unsupported_manifests_are_rejected(tmp_path, change, message):
@@ -310,6 +365,53 @@ def test_a_sign_in_step_may_name_a_program_that_has_an_install_step(tmp_path):
         {"kind": "sign-in", "url": "https://example.com/", "program": "claude", "label": "Claude"}
     )
     assert inspect_manifest(_package(tmp_path, "provider", manifest)) == manifest
+
+
+def _level(level_id, approves=(), *, runs=False, changeable=True):
+    return {
+        "id": level_id,
+        "label": level_id.title(),
+        "description": f"The {level_id} level.",
+        "approves": list(approves),
+        "changeable": changeable,
+        "runsCommandsWithoutAsking": runs,
+    }
+
+
+def test_a_pack_without_levels_offers_the_fallback_levels(tmp_path):
+    manifest = _fixture("macp.codex")
+    manifest.pop("permissionLevels", None)
+    package = _package(tmp_path, "provider", manifest)
+    assert registry.permission_levels(manifest) == registry.FALLBACK_LEVELS
+    assert [level["id"] for level in registry.FALLBACK_LEVELS] == ["ask", "allow-edits"]
+    assert registry.approves(manifest, "ask") == frozenset()
+    assert registry.approves(manifest, "allow-edits") == {"edit"}
+    assert registry.approves(manifest, "bypass") == frozenset()
+    assert registry.permission_level(manifest, "bypass") is None
+    assert registry.permission_levels(None) == ()
+    assert registry.approves(None, "ask") == frozenset()
+    (entry,) = discover((package,), tool_dirs=())
+    assert entry["permissionLevels"] == [
+        {key: value for key, value in level.items() if key != "approves"}
+        for level in registry.FALLBACK_LEVELS
+    ]
+    _schema("provider-listing").validate({"connectors": [entry]})
+
+
+def test_declared_levels_are_listed_without_their_approvals(tmp_path):
+    manifest = _fixture("macp.codex")
+    levels = [_level("ask"), _level("trust-all", ["command", "edit", "other"], runs=True)]
+    manifest["permissionLevels"] = levels
+    _schema("provider-manifest").validate(manifest)
+    package = _package(tmp_path, "provider", manifest)
+    assert inspect_manifest(package) == manifest
+    assert registry.permission_levels(manifest) == tuple(levels)
+    assert registry.approves(manifest, "trust-all") == {"command", "edit", "other"}
+    (entry,) = discover((package,), tool_dirs=())
+    assert entry["permissionLevels"] == [
+        {key: value for key, value in level.items() if key != "approves"} for level in levels
+    ]
+    _schema("provider-listing").validate({"connectors": [entry]})
 
 
 def _png(width=32, height=32, size=64):

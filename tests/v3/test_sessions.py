@@ -394,3 +394,99 @@ async def test_handoff_before_queue_expiry_preserves_the_turn_deadline(managed):
     assert row["state"] == "answered"
     assert row["expires"] == original_expiry
     assert managed.replies(message)
+
+
+_TRUST_ALL = {
+    "id": "trust-all",
+    "label": "Trust all tools",
+    "description": "MACP approves every tool call.",
+    "approves": ["command", "edit", "other"],
+    "changeable": True,
+    "runsCommandsWithoutAsking": True,
+}
+
+
+async def _level_card(case, level, *, tool, action, detail, tool_input=None):
+    from macpd import registry
+
+    case.manager._levels = lambda _provider: (*registry.FALLBACK_LEVELS, _TRUST_ALL)
+    session = await case.open(f"agent-{case.counter}-{level}", permissions=level)
+    _, delivery = await dispatch(case, session)
+    await case.driver.emit(delivery, "accepted")
+    await case.driver.permission(
+        delivery,
+        "call",
+        tool_call_id="tool-call",
+        tool=tool,
+        summary="Use a tool",
+        action=action,
+        detail=detail,
+        expires_at=case.clock.now() + timedelta(hours=2),
+        **({} if tool_input is None else {"tool_input": tool_input}),
+    )
+    await asyncio.sleep(0)
+    row = case.store.row(
+        "SELECT state, rule, decided_by FROM permission_requests WHERE delivery = ?", delivery
+    )
+    settled = case.driver.turns[delivery].permission_settlements.get("call")
+    return row, settled, case.session(session)["state"]
+
+
+@asynchronous
+async def test_a_level_that_approves_every_kind_allows_any_call_without_a_card(managed):
+    row, settled, state = await _level_card(
+        managed, "trust-all", tool="unknown_tool", action="other", detail={}
+    )
+    assert (row["state"], row["rule"], row["decided_by"]) == ("allowed", None, None)
+    assert settled == {"decision": "allow"}
+    assert state == "working"
+
+
+@asynchronous
+async def test_the_ask_level_keeps_the_card_pending(managed):
+    row, settled, state = await _level_card(
+        managed, "ask", tool="unknown_tool", action="other", detail={}
+    )
+    assert row["state"] == "pending" and settled is None
+    assert state == "waiting-permission"
+
+
+@asynchronous
+async def test_the_fallback_allow_edits_level_allows_only_classified_edits(managed):
+    target = str(managed.folder / "notes.txt")
+    row, settled, _ = await _level_card(
+        managed,
+        "allow-edits",
+        tool="Write",
+        action="edit",
+        detail={"path": target},
+        tool_input={"file_path": target, "content": "notes"},
+    )
+    assert (row["state"], row["rule"]) == ("allowed", None)
+    assert settled == {"decision": "allow"}
+    protected = str(managed.folder / ".git" / "config")
+    row, settled, _ = await _level_card(
+        managed,
+        "allow-edits",
+        tool="Write",
+        action="edit",
+        detail={"path": protected},
+        tool_input={"file_path": protected, "content": "notes"},
+    )
+    assert row["state"] == "pending" and settled is None
+    row, settled, _ = await _level_card(
+        managed,
+        "allow-edits",
+        tool="Bash",
+        action="command",
+        detail={"command": "echo sample", "cwd": str(managed.folder)},
+    )
+    assert row["state"] == "pending" and settled is None
+
+
+@asynchronous
+async def test_an_undeclared_level_approves_nothing(managed):
+    row, settled, _ = await _level_card(
+        managed, "bypass", tool="unknown_tool", action="other", detail={}
+    )
+    assert row["state"] == "pending" and settled is None
