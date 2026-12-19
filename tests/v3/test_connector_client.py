@@ -302,6 +302,27 @@ async def test_verbs_round_trip_through_the_connector(tmp_path):
 
 
 @asynchronous
+async def test_set_permissions_reaches_the_connector_and_reports_its_failure(tmp_path):
+    async with _running(tmp_path) as run:
+        client, session = await run.open()
+        session_id = session["spec"]["id"]
+        changed = {**session, "spec": {**session["spec"], "permissions": "allow-edits"}}
+        await client.set_permissions(changed, "allow-edits")
+        state = await run.state(session)
+        assert state["levels"] == [{"sessionId": session_id, "permissions": "allow-edits"}]
+        await run.program(session).request("fake/configure", {"permissionsError": "unsupported"})
+        with pytest.raises(ProgramError) as raised:
+            await client.set_permissions(session, "ask")
+        assert raised.value.code == "unsupported"
+        assert len((await run.state(session))["levels"]) == 1
+        program = run.program(session)
+        await client.close(session)
+        # No bound program means no live native session to change.
+        await client.set_permissions(session, "ask")
+        assert len((await program.request("fake/state", {}))["levels"]) == 1
+
+
+@asynchronous
 async def test_blocked_check_and_failed_deliver(tmp_path):
     async with _running(tmp_path) as run:
         check = {

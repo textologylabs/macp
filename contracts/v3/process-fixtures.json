@@ -1455,6 +1455,115 @@
     }
   },
   {
+    "name": "process-session-set-permissions",
+    "schema": "process/session-set-permissions-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 17,
+      "method": "session/set_permissions",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "permissions": "allow-edits"
+      }
+    }
+  },
+  {
+    "name": "process-session-set-permissions-without-level",
+    "schema": "process/session-set-permissions-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 17,
+      "method": "session/set_permissions",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        }
+      }
+    }
+  },
+  {
+    "name": "process-session-set-permissions-uppercase-level",
+    "schema": "process/session-set-permissions-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 17,
+      "method": "session/set_permissions",
+      "params": {
+        "session": {
+          "spec": {
+            "id": "ses_0123456789abcdef0123456789abcdef",
+            "name": "Review helper",
+            "folder": "/workspace/demo",
+            "profile": "neutral",
+            "permissions": "ask",
+            "model": null,
+            "brief": "Review the open change.",
+            "conversation": "conv-1"
+          },
+          "kind": "managed",
+          "nativeId": "native-1",
+          "state": "ready",
+          "toolVersion": "1.4.0",
+          "hasCompletedTurn": false
+        },
+        "permissions": "Bypass"
+      }
+    }
+  },
+  {
+    "name": "process-session-set-permissions-answer",
+    "schema": "process/session-set-permissions-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 17,
+      "result": {}
+    }
+  },
+  {
+    "name": "process-session-set-permissions-answer-null",
+    "schema": "process/session-set-permissions-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 17,
+      "result": null
+    }
+  },
+  {
     "name": "process-settle-permission-allow",
     "schema": "process/session-settle-permission-request",
     "valid": true,

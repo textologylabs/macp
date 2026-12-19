@@ -270,3 +270,53 @@ def test_recover_returns_to_the_level_mode(fixture):
             assert await driver.modes("first") == (_LISTED, "acceptEdits")
 
     run(exercise)
+
+
+def _changed(session, level):
+    return {**session, "spec": {**session["spec"], "permissions": level}}
+
+
+def test_set_permissions_switches_a_turn_to_the_level_mode(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, host):
+            session = await opened(driver, _at(fixture, "ask"))
+            events = await prompt(driver, host, session, "held")
+            await driver.set_permissions(_changed(session, "allow-edits"), "allow-edits")
+            assert await driver.modes("first") == (_LISTED, "acceptEdits")
+            await driver.set_permissions(_changed(session, "allow-edits"), "allow-edits")
+            # An unmapped level runs in the initial mode.
+            await driver.set_permissions(_changed(session, "trust-all"), "trust-all")
+            assert [
+                item["params"]["modeId"] for item in requests(fixture.workspace, "session/set_mode")
+            ] == ["acceptEdits", "default"]
+            assert await driver.interrupt(session, "delivery") is True
+            assert (await events.next("ended"))["outcome"] == "interrupted"
+
+    run(exercise)
+
+
+def test_set_permissions_without_a_native_mode_sends_nothing(fixture):
+    async def exercise():
+        async with generic(fixture) as (driver, _host):
+            session = await opened(driver, fixture.spec())
+            await driver.set_permissions(_changed(session, "trust-all"), "trust-all")
+            await driver.set_permissions(_changed(session, "ask"), "ask")
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            # No live connection: the next open or delivery applies the level.
+            await driver.set_permissions(_changed(session, "allow-edits"), "allow-edits")
+        assert requests(fixture.workspace, "session/set_mode") == []
+
+    run(exercise)
+
+
+def test_set_permissions_to_a_mode_the_agent_lacks_is_unsupported(fixture):
+    async def exercise():
+        levels = {**_LEVELS, "permissionLevels": {"bypass": {"mode": "bypassPermissions"}}}
+        async with generic(fixture, **levels) as (driver, _host):
+            session = await opened(driver, fixture.spec())
+            change = driver.set_permissions(_changed(session, "bypass"), "bypass")
+            assert await failure(change) == "unsupported"
+            assert requests(fixture.workspace, "session/set_mode") == []
+            assert await driver.modes("first") == (_LISTED, "default")
+
+    run(exercise)

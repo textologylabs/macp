@@ -40,7 +40,7 @@ from .connector_client import ConnectorSessions
 
 class _Unlisted:
     """The adapter of a session whose provider no package lists. It can neither run nor hold
-    anything, so there is nothing to interrupt or close."""
+    anything, so there is nothing to interrupt, close or change."""
 
     @staticmethod
     def _missing() -> ProgramError:
@@ -67,6 +67,9 @@ class _Unlisted:
         raise self._missing()
 
     async def close(self, session: Session, *, forget: bool = False) -> None:
+        return None
+
+    async def set_permissions(self, session: Session, permissions: str) -> None:
         return None
 
 

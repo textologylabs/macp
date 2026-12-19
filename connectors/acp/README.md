@@ -106,6 +106,7 @@ The connector answers these methods:
 | `initialize` | `interfaces` `["session"]`, `capabilities` `{"modes": {"major": 1, "minor": 0}}`, `program` `macp-acp-connector`. It requires protocol major 1 and reads `params.connector.settings` and `params.programs`. |
 | `session/check`, `open`, `deliver`, `interrupt`, `recover`, `close` | The Sessions interface verbs. `session/deliver` answers once the prompt is handed over; its turn events follow as `session/event` notifications. |
 | `session/settle_permission` | Settles a permission event once. |
+| `session/set_permissions` | Switches a live session to the new level's mode (its `permissionLevels` mode, or `initialMode` for an unmapped level) with ACP `session/set_mode`, also during a turn, and answers `{}`. It sends nothing when the session has no open agent connection, no mode applies or the session is already in it. A mode the agent does not list, or an error reply, gives `unsupported`. |
 | `capability/modes/list`, `capability/modes/set` | The Modes capability; see Modes. |
 | `shutdown` | Closes every ACP session, reaps the agent processes, answers `{}` and exits with status 0. End of input does the same without an answer. |
 

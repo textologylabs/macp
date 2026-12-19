@@ -57,9 +57,11 @@ class FakeAdapter:
         self.interrupts: list[str] = []
         self.closed: list[str] = []
         self.recoveries: list[str] = []
+        self.levels: list[tuple[str, str]] = []
         self.ignore_stop = False
         self.deliver_error: AdapterError | None = None
         self.recover_error: AdapterError | None = None
+        self.permissions_error: AdapterError | None = None
         self.scripts: dict[str, deque[dict[str, Any]]] = {}
 
     async def check(self) -> Check:
@@ -100,6 +102,11 @@ class FakeAdapter:
 
     async def close(self, session: Session, *, forget: bool = False) -> None:
         self.closed.append(session["spec"]["id"])
+
+    async def set_permissions(self, session: Session, permissions: str) -> None:
+        if self.permissions_error is not None:
+            raise self.permissions_error
+        self.levels.append((session["spec"]["id"], permissions))
 
     async def emit(self, delivery_id: str, kind: str, **payload: Any) -> None:
         turn = self.turns[delivery_id]

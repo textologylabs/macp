@@ -911,6 +911,15 @@ class AcpDriver:
         """Switch the session to one of its listed modes and return the current mode."""
         return await self._connection(session_id).set_mode(mode_id)
 
+    async def set_permissions(self, session: Session, permissions: str) -> None:
+        """Switch a live session to the new level's mode. Without a connection the next
+        open or delivery applies it."""
+        connection = self._sessions.get(session["spec"]["id"])
+        mode = _effective_mode(self.settings, permissions)
+        if connection is None or mode is None or mode == connection.current_mode:
+            return
+        await connection.set_mode(mode, level=True)
+
     async def interrupt(self, session: Session, delivery_id: str) -> bool:
         sid = session["spec"]["id"]
         preparation = self._preparing.get(sid)

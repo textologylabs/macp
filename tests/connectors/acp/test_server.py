@@ -300,6 +300,37 @@ def test_interrupt_forwards_and_ends_interrupted(case):
     run(case, scenario)
 
 
+def test_set_permissions_over_the_process(case):
+    async def scenario():
+        process = case.connector()
+        session = await _open(process, case.spec())
+        session_id = session["spec"]["id"]
+        changed = {**session, "spec": {**session["spec"], "permissions": "allow-edits"}}
+        params = {"session": changed, "permissions": "allow-edits"}
+        assert await process.request("session/set_permissions", params) == {}
+        listed = await process.request("capability/modes/list", {"sessionId": session_id})
+        assert listed["current"] == "acceptEdits"
+        invalid = {
+            "jsonrpc": "2.0",
+            "id": "invalid-level",
+            "method": "session/set_permissions",
+            "params": {"session": changed, "permissions": "Allow-edits"},
+        }
+        with pytest.raises(ProtocolError) as caught:
+            await process.send(invalid, check=False)
+        assert caught.value.code == -32602
+        # The Claude Code pack maps bypass to a mode this agent does not list.
+        with pytest.raises(ProtocolError) as caught:
+            await process.request(
+                "session/set_permissions", {"session": changed, "permissions": "bypass"}
+            )
+        assert (caught.value.code, caught.value.data["reason"]) == (-32000, "unsupported")
+        listed = await process.request("capability/modes/list", {"sessionId": session_id})
+        assert listed["current"] == "acceptEdits"
+
+    run(case, scenario)
+
+
 def test_session_failures(case):
     async def scenario():
         settings = case.settings()

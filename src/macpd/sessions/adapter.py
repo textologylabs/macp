@@ -331,7 +331,7 @@ class EventSink(Protocol):
 
 
 class SessionAdapter(Protocol):
-    """Six asynchronous verbs. The manager supplies a Host when creating the adapter."""
+    """Seven asynchronous verbs. The manager supplies a Host when creating the adapter."""
 
     async def check(self) -> Check:
         """Check local binary, version and account without prompting or spending."""
@@ -372,4 +372,12 @@ class SessionAdapter(Protocol):
 
     async def close(self, session: Session, *, forget: bool = False) -> None:
         """Detach or shut down host-owned processes, retaining native conversation data."""
+        ...
+
+    async def set_permissions(self, session: Session, permissions: str) -> None:
+        """Apply a new permission level to a live session, during a turn or between turns.
+
+        The session's spec already names the new level. A level with no native mapping
+        needs no native change. A failure leaves the session at its recorded level.
+        """
         ...

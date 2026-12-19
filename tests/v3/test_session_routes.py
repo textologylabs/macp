@@ -365,6 +365,7 @@ def test_session_patch_check_stop_remove_and_retry(workspace, setup):
             "session",
         )
         assert (patched["name"], patched["permissions"]) == ("Renamed", "allow-edits")
+        assert drivers[0].levels == [(created["id"], "allow-edits")]
         _success(client.call("POST", actions, {"action": "check"}), 200, "session")
         driver = drivers[0]
         assert (driver.checks, len(driver.opened), driver.deliveries) == (2, 1, [])
@@ -520,6 +521,162 @@ def test_permission_decision_and_revoke_are_owner_only(workspace, setup):
             await driver.die(delivery["id"])
 
         _runtime(service, close_turn)
+
+
+def _card(driver, delivery_id, card_id, folder):
+    async def emit(manager):
+        await driver.permission(
+            delivery_id,
+            card_id,
+            tool="shell",
+            summary="Print hello",
+            action="command",
+            detail={"command": "echo hello", "cwd": folder},
+            expires_at=driver.host.now() + timedelta(minutes=1),
+        )
+
+    return emit
+
+
+def _card_states(service, delivery_id):
+    with service._store.condition:
+        return [
+            row["state"]
+            for row in service._store.rows(
+                "SELECT state FROM permission_requests WHERE delivery = ? ORDER BY created, rowid",
+                delivery_id,
+            )
+        ]
+
+
+def test_set_permissions_changes_the_level_during_a_turn(workspace, setup):
+    config, drivers, request = setup
+    with (
+        start_service(workspace, sessions=config) as service,
+        closing(_human(service, workspace)) as client,
+    ):
+        session = _success(
+            client.call("POST", _START, dict(request, connector="macp.kiro")), 201, "session"
+        )
+        path = f"{_START}/{session['id']}"
+        actions = path + "/actions"
+        driver = drivers[0]
+        delivery = _delivery(service, client, _ask(service, client, session, "level-turn"))
+
+        async def accepted(manager):
+            await driver.emit(delivery["id"], "accepted")
+
+        _runtime(service, accepted)
+        _runtime(service, _card(driver, delivery["id"], "first", request["folder"]))
+        assert _card_states(service, delivery["id"]) == ["pending"]
+
+        for level in ("allow-edits", "Trust-all"):
+            _error(
+                client.call("POST", actions, {"action": "set-permissions", "permissions": level}),
+                400,
+                "invalid_request",
+            )
+        _error(client.call("POST", actions, {"action": "set-permissions"}), 400, "invalid_request")
+        _error(
+            client.call("POST", actions, {"action": "check", "permissions": "ask"}),
+            400,
+            "invalid_request",
+        )
+        # PATCH keeps refusing a level change during an open turn.
+        _error(client.call("PATCH", path, {"permissions": "trust-all"}), 409, "ledger_conflict")
+        renamed = _success(
+            client.call("PATCH", path, {"name": "Same level", "permissions": "ask"}), 200, "session"
+        )
+        assert (renamed["name"], renamed["permissions"]) == ("Same level", "ask")
+        assert driver.levels == []
+
+        changed = _success(
+            client.call("POST", actions, {"action": "set-permissions", "permissions": "trust-all"}),
+            200,
+            "session",
+        )
+        assert changed["permissions"] == "trust-all"
+        assert driver.levels == [(session["id"], "trust-all")]
+        _success(
+            client.call("POST", actions, {"action": "set-permissions", "permissions": "trust-all"}),
+            200,
+            "session",
+        )
+        assert len(driver.levels) == 1
+        _runtime(service, _card(driver, delivery["id"], "second", request["folder"]))
+        assert _card_states(service, delivery["id"]) == ["pending", "allowed"]
+        assert driver.turns[delivery["id"]].permission_settlements == {
+            "second": {"decision": "allow"}
+        }
+
+        async def end(manager):
+            await driver.die(delivery["id"])
+
+        _runtime(service, end)
+        stopped = _success(client.call("POST", actions, {"action": "remove"}), 200, "session")
+        assert stopped["state"] == "stopped"
+        _error(
+            client.call("POST", actions, {"action": "set-permissions", "permissions": "ask"}),
+            409,
+            "ledger_conflict",
+        )
+        assert len(driver.levels) == 1
+
+
+def test_set_permissions_refusals_keep_the_recorded_level(workspace, setup):
+    from macpd import registry
+    from macpd.process.host import ProgramError
+
+    config, drivers, request = setup
+    locked = {
+        "id": "locked",
+        "label": "Locked",
+        "description": "Chosen at start only.",
+        "approves": [],
+        "changeable": False,
+        "runsCommandsWithoutAsking": False,
+    }
+    with (
+        start_service(workspace, sessions=config) as service,
+        closing(_human(service, workspace)) as client,
+    ):
+        session = _success(client.call("POST", _START, request), 201, "session")
+        actions = f"{_START}/{session['id']}/actions"
+        driver = drivers[0]
+
+        def change(level):
+            return client.call("POST", actions, {"action": "set-permissions", "permissions": level})
+
+        async def lock(manager):
+            manager._levels = lambda _provider: (*registry.FALLBACK_LEVELS, locked)
+
+        _runtime(service, lock)
+        _error(change("locked"), 409, "unsupported_capability")
+        with service._store.condition, service._store.write():
+            service._store.run(
+                "UPDATE sessions SET permissions = 'locked' WHERE id = ?", session["id"]
+            )
+        _error(change("ask"), 409, "unsupported_capability")
+        with service._store.condition, service._store.write():
+            service._store.run(
+                "UPDATE sessions SET permissions = 'ask' WHERE id = ?", session["id"]
+            )
+        for code, status, error in (
+            ("busy", 409, "ledger_conflict"),
+            ("unsupported", 409, "unsupported_capability"),
+        ):
+            driver.permissions_error = ProgramError(code)
+            _error(change("allow-edits"), status, error)
+            _error(
+                client.call("PATCH", f"{_START}/{session['id']}", {"permissions": "allow-edits"}),
+                status,
+                error,
+            )
+        assert driver.levels == []
+        status, current = client.call("GET", f"{_START}/{session['id']}")
+        assert (status, current["permissions"]) == (200, "ask")
+        driver.permissions_error = None
+        assert _success(change("allow-edits"), 200, "session")["permissions"] == "allow-edits"
 
 
 def test_default_service_still_only_negotiates_on_session_post(workspace, setup):

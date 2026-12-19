@@ -108,6 +108,8 @@ class SessionManager:
         self._recovering = False
         self._closing = False
         self.start_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+        # One permission level change at a time per session.
+        self.permission_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._opening: set[str] = set()
         self._launching: set[str] = set()
         self._reaping: set[str] = set()

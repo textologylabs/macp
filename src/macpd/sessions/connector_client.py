@@ -502,6 +502,16 @@ class SessionClient:
             raise _answer()
         return forwarded
 
+    async def set_permissions(self, session: Session, permissions: str) -> None:
+        # A session with no bound program has no live native session to change.
+        program = self._processes.bound(session["spec"]["id"])
+        if program is None:
+            return
+        await program.request(
+            "session/set_permissions",
+            {"session": _wire_session(session), "permissions": permissions},
+        )
+
     async def recover(
         self,
         session: Session,

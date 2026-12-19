@@ -13,7 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 
-from macpd.sessions.adapter import AdapterError, AdapterEvent, SettlePermission
+from macpd.sessions.adapter import AdapterError, AdapterEvent, SettlePermission, valid_level
 
 from . import __version__
 from ._acp_rpc import _MAX_LINE, StreamError, _decode
@@ -212,6 +212,7 @@ class Server:
             "session/recover": self._recover,
             "session/close": self._close,
             "session/settle_permission": self._settle,
+            "session/set_permissions": self._set_permissions,
             "capability/modes/list": self._modes_list,
             "capability/modes/set": self._modes_set,
         }
@@ -309,6 +310,15 @@ class Server:
             for key in [key for key in self._permissions if key[0] == session_id]:
                 del self._permissions[key]
             self.host.forget_agent_ops(session_id)
+        return {}
+
+    async def _set_permissions(self, params: Object, sink: _Sink | None) -> Object:
+        with _params():
+            session = session_from_wire(params["session"])
+            level = params["permissions"]
+            if not isinstance(level, str) or not valid_level(level):
+                raise TypeError
+        await self.driver.set_permissions(session, level)
         return {}
 
     async def _settle(self, params: Object, sink: _Sink | None) -> Object:

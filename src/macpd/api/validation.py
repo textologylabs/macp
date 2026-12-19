@@ -12,19 +12,37 @@ from typing import Any
 from macpd.store.wire import MAX_INTEGER, invalid
 
 # The wire guide specifies these three shapes in prose.
+# A permission level id, as in the session-start contract.
+_LEVEL_ID: dict[str, Any] = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 64,
+    "pattern": r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])",
+}
+
 _INLINE_SCHEMAS: dict[str, dict[str, Any]] = {
     "empty": {"type": "object", "additionalProperties": False},
     "session-action": {
-        "type": "object",
-        "properties": {"action": {"enum": ["stop-turn", "remove", "check"]}},
-        "required": ["action"],
-        "additionalProperties": False,
+        "oneOf": [
+            {
+                "type": "object",
+                "properties": {"action": {"enum": ["stop-turn", "remove", "check"]}},
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            {
+                "type": "object",
+                "properties": {"action": {"const": "set-permissions"}, "permissions": _LEVEL_ID},
+                "required": ["action", "permissions"],
+                "additionalProperties": False,
+            },
+        ]
     },
     "session-patch": {
         "type": "object",
         "properties": {
             "name": {"type": "string", "minLength": 1},
-            "permissions": {"enum": ["ask", "allow-edits"]},
+            "permissions": _LEVEL_ID,
             "model": {"type": "string", "minLength": 1},
         },
         "minProperties": 1,

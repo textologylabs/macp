@@ -86,6 +86,7 @@ class FakeConnector:
         self.interrupts: list[str] = []
         self.closed: list[dict[str, object]] = []
         self.recoveries: list[str] = []
+        self.levels: list[dict[str, object]] = []
         self.wakes: list[dict[str, object]] = []
         self.turns: dict[str, dict[str, object]] = {}
 
@@ -256,6 +257,13 @@ class FakeConnector:
         )
         return {}
 
+    def session_set_permissions(self, params: dict[str, object]) -> dict[str, object]:
+        self._failure("permissionsError")
+        self.levels.append(
+            {"sessionId": params["session"]["spec"]["id"], "permissions": params["permissions"]}
+        )
+        return {}
+
     def session_settle_permission(self, params: dict[str, object]) -> dict[str, object]:
         turn = self.turns.get(params["deliveryId"])
         if turn is not None:
@@ -292,6 +300,7 @@ class FakeConnector:
             "deliverError",
             "recoverError",
             "recoverAnswer",
+            "permissionsError",
             "ignoreStop",
             "hang",
             "wakeOutcome",
@@ -325,6 +334,7 @@ class FakeConnector:
             "interrupts": self.interrupts,
             "closed": self.closed,
             "recoveries": self.recoveries,
+            "levels": self.levels,
             "wakes": self.wakes,
             "turns": self.turns,
             "argv": sys.argv,
