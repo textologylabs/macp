@@ -324,7 +324,11 @@ def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup
                 dict(request, connector="macp.codex", permissions="ask", dryRun=True),
             )
             assert status == 200
-            assert {item["code"] for item in result["warnings"]} == {"permission-preset"}
+            # Codex runs in its own approval preset, which runs commands without asking.
+            assert {item["code"] for item in result["warnings"]} == {
+                "permission-preset",
+                "runs-commands",
+            }
             status, result = client.call(
                 "POST",
                 _START,

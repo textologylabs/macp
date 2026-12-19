@@ -641,3 +641,30 @@ def test_a_provider_s_levels_are_read_once(managed):
         assert managed.manager._levels("listed") == registry.FALLBACK_LEVELS
         assert managed.manager._levels("missing") == ()
     assert reads == ["listed", "missing", "missing"]
+
+
+@asynchronous
+async def test_a_session_start_takes_its_level_from_the_manager_s_levels(managed):
+    from macpd import registry
+    from macpd.api import session_routes
+
+    # The pack on disk declares bypass; the levels the manager read do not.
+    managed.manager._lookup = lambda _provider: registry.FALLBACK_LEVELS
+    request = {
+        "connector": "macp.claude-code",
+        "adapter": "start",
+        "name": "agent",
+        "folder": str(managed.folder),
+        "profile": "neutral",
+        "permissions": "bypass",
+        "idempotencyKey": "start",
+        "dryRun": True,
+    }
+    with pytest.raises(WireError) as raised:
+        await session_routes.start(managed.manager, lambda: managed.owner, request)
+    assert raised.value.status == 400
+    status, result = await session_routes.start(
+        managed.manager, lambda: managed.owner, dict(request, permissions="allow-edits")
+    )
+    assert status == 200
+    assert result["warnings"][0]["code"] == "permission-preset"

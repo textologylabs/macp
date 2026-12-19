@@ -31,11 +31,11 @@
   "permissionLevels": [
     {
       "id": "ask",
-      "label": "Ask",
-      "description": "Codex asks before it runs a command or edits a file.",
+      "label": "Codex settings",
+      "description": "Codex follows its own approval settings. By default it edits files and runs commands in the working folder without asking.",
       "approves": [],
       "changeable": true,
-      "runsCommandsWithoutAsking": false
+      "runsCommandsWithoutAsking": true
     }
   ],
   "setup": [

@@ -182,8 +182,12 @@ async def start(
         raise unsupported()
     if not value["name"].strip() or ("model" in value and not value["model"].strip()):
         raise invalid()
-    # The level must be one the provider declares.
-    level = registry.permission_level(provider, value["permissions"])
+    # The level must be one the provider declares, read through the manager so that start,
+    # auto-approval and level changes see the same levels.
+    level = next(
+        (item for item in manager._levels(provider["id"]) if item["id"] == value["permissions"]),
+        None,
+    )
     if level is None:
         raise invalid()
     if value.get("dryRun"):

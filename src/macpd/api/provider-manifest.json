@@ -316,7 +316,7 @@
         },
         "runsCommandsWithoutAsking": {
           "type": "boolean",
-          "description": "Whether the agent may run commands without a card at this level, through MACP or its own mode. A level that approves command or other must say true."
+          "description": "Whether the agent may run commands without a card at this level, through MACP or its own mode. Read-only commands the agent runs without asking by default, and tools the user's own agent configuration already trusts, do not count. A level that approves command or other must say true."
         }
       },
       "required": [

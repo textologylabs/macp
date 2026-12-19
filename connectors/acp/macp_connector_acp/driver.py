@@ -355,6 +355,10 @@ class _Connection:
         """Switch to a listed mode. A Modes call may not pick a mode a permission level owns;
         a level switch is not limited to the selectable modes."""
         async with self.mode_lock:
+            # Compared under the lock, so a level switch queued behind a pending one
+            # sees the mode that switch lands in.
+            if level and mode_id == self.current_mode:
+                return mode_id
             selectable = self.settings.selectable_modes
             if mode_id not in {mode.id for mode in self.modes} or (
                 not level
@@ -916,7 +920,7 @@ class AcpDriver:
         open or delivery applies it."""
         connection = self._sessions.get(session["spec"]["id"])
         mode = _effective_mode(self.settings, permissions)
-        if connection is None or mode is None or mode == connection.current_mode:
+        if connection is None or mode is None:
             return
         await connection.set_mode(mode, level=True)
 

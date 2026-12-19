@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from contextlib import asynccontextmanager
 
@@ -291,6 +292,27 @@ def test_set_permissions_switches_a_turn_to_the_level_mode(fixture):
             ] == ["acceptEdits", "default"]
             assert await driver.interrupt(session, "delivery") is True
             assert (await events.next("ended"))["outcome"] == "interrupted"
+
+    run(exercise)
+
+
+def test_set_permissions_behind_a_pending_switch_waits_for_it(fixture):
+    async def exercise():
+        async with generic(fixture, **_LEVELS) as (driver, _host):
+            session = await opened(driver, _at(fixture, "ask"))
+            connection = driver._sessions["first"]
+            change = asyncio.create_task(
+                driver.set_permissions(_changed(session, "allow-edits"), "allow-edits")
+            )
+            while connection.pending_mode is None:
+                await asyncio.sleep(0)
+            # A restore sent while the first switch is still pending is not a no-op.
+            await driver.set_permissions(_changed(session, "ask"), "ask")
+            await change
+            assert [
+                item["params"]["modeId"] for item in requests(fixture.workspace, "session/set_mode")
+            ] == ["acceptEdits", "default"]
+            assert await driver.modes("first") == (_LISTED, "default")
 
     run(exercise)
 
