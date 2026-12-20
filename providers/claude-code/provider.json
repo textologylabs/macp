@@ -154,7 +154,7 @@
     {
       "id": "allow-edits",
       "label": "Allow edits",
-      "description": "Claude Code edits files in the session folder without asking, and runs common file commands such as mkdir, mv and rm there. It asks before other commands.",
+      "description": "Claude Code edits files in its folder without asking, and runs common file commands such as mkdir, mv and rm there. It asks before other commands.",
       "approves": [],
       "changeable": true,
       "runsCommandsWithoutAsking": true

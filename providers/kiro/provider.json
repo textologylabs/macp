@@ -41,7 +41,7 @@
     {
       "id": "trust-all",
       "label": "Trust all tools",
-      "description": "MACP approves every tool call Kiro asks about, as --trust-all-tools does, including commands.",
+      "description": "Kiro uses every tool without asking, including commands.",
       "approves": [
         "command",
         "edit",
