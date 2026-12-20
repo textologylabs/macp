@@ -22,6 +22,7 @@ from macpd.sessions.adapter import (
     AdapterEvent,
     Delivery,
     EventSink,
+    KeepaliveCheck,
     OpenDelivery,
     Permission,
     PermissionDecision,
@@ -46,6 +47,8 @@ StopReason = Literal["interrupted", "timeout", "app-quit"]
 DriverFactory = Callable[[SessionSpec, str], SessionAdapter]
 # A provider's permission levels by provider id.
 LevelLookup = Callable[[str], tuple[Object, ...]]
+# A provider's keepalive policy by provider id, or None when it declares none.
+KeepaliveLookup = Callable[[str], Object | None]
 _REJECTED_ANSWER = frozenset({"request_closed", "unknown_request", "not_member"})
 # A lost session whose restart failed waits this long before the next attempt.
 RESTART_BACKOFF = timedelta(seconds=5)
@@ -86,10 +89,14 @@ class SessionManager:
         clock: Callable[[], datetime] | None = None,
         reap: Callable[[str], Awaitable[None]] | None = None,
         levels: LevelLookup | None = None,
+        keepalive: KeepaliveLookup | None = None,
     ) -> None:
         self.ledger = ledger
         self._lookup: LevelLookup = levels or (
             lambda provider_id: registry.permission_levels(registry.provider(provider_id))
+        )
+        self._keepalive: KeepaliveLookup = keepalive or (
+            lambda provider_id: registry.keepalive_policy(registry.provider(provider_id))
         )
         # Each provider's levels as first read, so a pack edited on disk does not change what
         # MACP approves for live sessions, and a card does not re-read every manifest.
@@ -124,6 +131,13 @@ class SessionManager:
         self._lost: set[str] = set()
         self._restarts: dict[str, asyncio.Task[None]] = {}
         self._restart_after: dict[str, datetime] = {}
+        # Keepalive: when each ready session was last checked, the checks in flight, and
+        # the gone sessions to reload at once rather than when the next message arrives.
+        self._alive_checked: dict[str, datetime] = {}
+        # Each provider's keepalive policy as first read, so the tick reads no manifest.
+        self._policies: dict[str, Object | None] = {}
+        self._alive_checks: dict[str, asyncio.Task[None]] = {}
+        self._reload: set[str] = set()
 
     def _now(self) -> datetime:
         return timestamp(self.ledger._now())
@@ -1057,6 +1071,7 @@ class SessionManager:
             await self._close_quiet_sessions()
         else:
             self._restart_lost()
+            self._check_alive()
             await self.pump()
 
     async def connector_lost(self, session_ids: Collection[str], reason: ReasonCode) -> None:
@@ -1102,7 +1117,9 @@ class SessionManager:
                 self._restart_after.pop(session_id, None)
                 continue
             retry = self._restart_after.get(session_id)
-            if needed is None or (retry is not None and now < retry):
+            if (needed is None and session_id not in self._reload) or (
+                retry is not None and now < retry
+            ):
                 continue
             task = asyncio.create_task(self._restart(row))
             self._restarts[session_id] = task
@@ -1111,6 +1128,8 @@ class SessionManager:
 
     async def _restart(self, row: sqlite3.Row) -> None:
         session_id = row["id"]
+        # A reload is attempted once; later attempts wait for a message.
+        self._reload.discard(session_id)
         try:
             await self._recover_session(row)
         finally:
@@ -1121,6 +1140,95 @@ class SessionManager:
         if state != "blocked":
             self._lost.discard(session_id)
             self._restart_after.pop(session_id, None)
+
+    def _check_alive(self) -> None:
+        """Ask the connector whether each idle ready session's agent session still lives.
+
+        A check goes only to the program the session is bound to and never prompts the
+        agent. Each runs as its own task, so a slow answer never holds up the tick.
+        """
+        now = self._now()
+        busy = {row["session"] for row in self._open_turns()}
+        with self.store.condition:
+            rows = self.store.rows(
+                """SELECT * FROM sessions WHERE kind = 'managed' AND state = 'ready'
+                   AND native_id IS NOT NULL AND active_delivery IS NULL"""
+            )
+        ready = {row["id"] for row in rows}
+        for session_id in self._alive_checked.keys() - ready:
+            del self._alive_checked[session_id]
+        for row in rows:
+            session_id = row["id"]
+            if (
+                session_id in busy
+                or session_id in self._reaping
+                or session_id in self._restarts
+                or session_id in self._lost
+                or session_id in self._level_changing
+                or session_id in self._alive_checks
+                or self._handing.get(session_id)
+            ):
+                continue
+            provider_id = row["connector"]
+            if provider_id not in self._policies:
+                self._policies[provider_id] = self._keepalive(provider_id)
+            policy = self._policies[provider_id]
+            if policy is None:
+                continue
+            last = self._alive_checked.get(session_id)
+            if last is None:
+                self._alive_checked[session_id] = now
+                continue
+            if now - last < timedelta(seconds=policy["intervalSeconds"]):
+                continue
+            self._alive_checked[session_id] = now
+            driver = self._driver(_spec(row), row["connector"])
+            if not isinstance(driver, KeepaliveCheck):
+                continue
+            task = asyncio.create_task(self._alive(row, driver, policy))
+            self._alive_checks[session_id] = task
+            self._tasks.add(task)
+            task.add_done_callback(self._alive_done)
+
+    async def _alive(self, row: sqlite3.Row, driver: KeepaliveCheck, policy: Object) -> None:
+        session_id = row["id"]
+        with self.store.condition:
+            session = self._session(row)
+        try:
+            state = await driver.check_alive(session)
+        except AdapterError:
+            return
+        if state != "gone":
+            return
+        async with self._lock:
+            if self._closing or session_id in self._reaping:
+                return
+            with self.store.condition:
+                current = self.ledger._session(session_id)
+            if current["state"] != "ready" or current["active_delivery"] is not None:
+                return
+            if any(turn["session"] == session_id for turn in self._open_turns()):
+                return
+            reload = policy["onIdle"] == "reload"
+            self.ledger.advance_session(
+                session_id,
+                "blocked",
+                reason="not-listening",
+                detail="The agent session stopped and is reloading."
+                if reload
+                else "The agent session stopped. It reloads when the next message arrives.",
+            )
+            self._lost.add(session_id)
+            if reload:
+                self._reload.add(session_id)
+
+    def _alive_done(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        for session_id, check in list(self._alive_checks.items()):
+            if check is task:
+                del self._alive_checks[session_id]
+        if not task.cancelled() and task.exception() is not None:
+            task.get_loop().call_exception_handler({"message": "Managed session check failed"})
 
     async def _end_restart(self, session_id: str) -> None:
         """Cancel a session's restart and wait until it has let go of the program.

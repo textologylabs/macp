@@ -17,6 +17,7 @@ from typing import Any, cast, get_args
 from macpd.ledger import timestamp
 from macpd.process import (
     ConnectorRef,
+    MethodNotFound,
     ProcessHost,
     Program,
     ProgramError,
@@ -31,6 +32,7 @@ from .adapter import (
     Delivery,
     EventSink,
     Host,
+    Liveness,
     OpenDelivery,
     Opened,
     PermissionDecision,
@@ -501,6 +503,21 @@ class SessionClient:
         if not isinstance(forwarded, bool):
             raise _answer()
         return forwarded
+
+    async def check_alive(self, session: Session) -> Liveness | None:
+        """Ask the bound program whether the session's agent session is still alive."""
+        session_id = session["spec"]["id"]
+        program = self._processes.bound(session_id)
+        if program is None or "keepalive" not in program.capabilities:
+            return None
+        try:
+            result = await program.request("capability/keepalive/check", {"sessionId": session_id})
+        except MethodNotFound:
+            return None
+        state = result.get("state")
+        if state not in ("alive", "gone"):
+            raise _answer()
+        return cast(Liveness, state)
 
     async def set_permissions(self, session: Session, permissions: str) -> None:
         # A session with no bound program has no live native session to change.

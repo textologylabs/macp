@@ -147,6 +147,19 @@ def test_builtin_packs_declare_their_permission_levels():
     assert registry.approves(_fixture("macp.kiro"), "allow-edits") == frozenset()
 
 
+def test_builtin_packs_declare_keepalive():
+    policies = {
+        provider_id: registry.keepalive_policy(_fixture(provider_id)) for provider_id in _BUILTIN
+    }
+    assert policies == {
+        "macp.claude-code": {"intervalSeconds": 300, "onIdle": "away"},
+        "macp.codex": None,
+        "macp.kiro": {"intervalSeconds": 300, "onIdle": "away"},
+    }
+    for provider_id in _BUILTIN:
+        _schema("provider-manifest").validate(_fixture(provider_id))
+
+
 def test_registry_reads_the_builtin_folder():
     # A source checkout reads the repository folder; an installed wheel reads its own copy.
     root = manifests.builtin_root()
@@ -367,7 +380,7 @@ def test_optional_manifest_fields_are_accepted(tmp_path):
     manifest = _fixture()
     manifest["command"] = {"executable": "bin/provider", "args": ["--stdio"]}
     manifest["processScope"] = "session"
-    manifest["capabilities"] = {"modes": {"major": 1, "minor": 0}}
+    manifest["capabilities"] = {**manifest["capabilities"], "modes": {"major": 1, "minor": 0}}
     del manifest["label"]
     _schema("provider-manifest").validate(manifest)
     package = _package(tmp_path, "provider", manifest)
@@ -412,6 +425,23 @@ def test_a_pack_without_levels_offers_the_fallback_levels(tmp_path):
         for level in registry.FALLBACK_LEVELS
     ]
     _schema("provider-listing").validate({"connectors": [entry]})
+
+
+def test_keepalive_policy_needs_the_capability(tmp_path):
+    manifest = _fixture("macp.codex")
+    assert registry.keepalive_policy(manifest) is None
+    assert registry.keepalive_policy(None) is None
+    policy = {"intervalSeconds": 60, "onIdle": "reload"}
+    manifest["capabilities"] = {"keepalive": {"major": 1, "minor": 0}}
+    manifest["keepalive"] = policy
+    assert inspect_manifest(_package(tmp_path, "provider", manifest)) == manifest
+    assert registry.keepalive_policy(manifest) == policy
+    # The block and the capability need each other.
+    without_capability = {**manifest, "capabilities": {}}
+    without_policy = {key: value for key, value in manifest.items() if key != "keepalive"}
+    for index, invalid in enumerate((without_capability, without_policy)):
+        with pytest.raises(ValueError, match="Invalid provider manifest"):
+            inspect_manifest(_package(tmp_path, f"invalid-{index}", invalid))
 
 
 def test_declared_levels_are_listed_without_their_approvals(tmp_path):

@@ -49,6 +49,14 @@ class PingPeer(ConnectorFakePeer):
     host_type = PingHost
 
 
+class KeepaliveHost(QuickHost):
+    connector_args = ("--capabilities", "keepalive=1.0")
+
+
+class KeepalivePeer(ConnectorFakePeer):
+    host_type = KeepaliveHost
+
+
 class SessionScopeHost(QuickHost):
     """One program per session, whose launches can be held back."""
 
@@ -321,5 +329,144 @@ async def test_removing_a_session_mid_restart_leaves_no_program_or_credential(tm
             assert session_id not in case.host.credentials._by_session
             assert case.manager._lost == set()
             assert [launch[0] for launch in case.host.launches] == [f"session:{session_id}"]
+        finally:
+            await case.peer.close()
+
+
+# Keepalive
+
+
+def _keepalive(case, on_idle="away"):
+    case.manager._keepalive = lambda _provider: {"intervalSeconds": 60, "onIdle": on_idle}
+
+
+async def _checked(case):
+    """Pulse, then wait for the keepalive checks that pulse started."""
+    await case.manager.pulse()
+    await asyncio.gather(*list(case.manager._alive_checks.values()))
+
+
+async def _fake_state(case, session):
+    program = case.host.processes.bound(session["id"])
+    assert program is not None
+    return await program.request("fake/state", {})
+
+
+@asynchronous
+async def test_a_live_session_is_checked_once_per_interval_without_a_turn(tmp_path):
+    with managed_case(tmp_path, KeepalivePeer) as case:
+        try:
+            _keepalive(case)
+            session = await case.open()
+            # The first pulse only records the session; a pulse inside the interval sends none.
+            await _checked(case)
+            case.clock.advance(seconds=30)
+            await _checked(case)
+            assert (await _fake_state(case, session))["keepaliveChecks"] == []
+            case.clock.advance(seconds=31)
+            await _checked(case)
+            await _checked(case)
+            state = await _fake_state(case, session)
+            assert state["keepaliveChecks"] == [{"sessionId": session["id"]}]
+            assert state["deliveries"] == []
+            assert case.session(session)["state"] == "ready"
+            assert _presence(case, session) != "away"
+        finally:
+            await case.peer.close()
+
+
+@asynchronous
+async def test_a_gone_session_shows_away_and_reloads_when_a_message_arrives(tmp_path):
+    with managed_case(tmp_path, KeepalivePeer) as case:
+        try:
+            _keepalive(case, "away")
+            session = await case.open()
+            program = case.host.processes.bound(session["id"])
+            await program.request("fake/configure", {"liveness": "gone"})
+            await _checked(case)
+            case.clock.advance(seconds=61)
+            await _checked(case)
+            blocked = case.session(session)
+            assert (blocked["state"], blocked["reason"]) == ("blocked", "not-listening")
+            assert _presence(case, session) == "away"
+            # Without a message nothing reloads it.
+            await case.manager.pulse()
+            await _restarted(case)
+            await case.manager.pulse()
+            await _restarted(case)
+            assert not case.peer.recovered(session)
+            assert case.session(session)["state"] == "blocked"
+            message = case.ask(session)
+            await case.manager.pump()
+            held = case.delivery(message)
+            assert (held["state"], held["held_reason"]) == ("held", "blocked")
+            await program.request("fake/configure", {"liveness": "alive"})
+            await case.manager.pulse()
+            await _restarted(case)
+            assert case.peer.recovered(session)
+            assert case.session(session)["state"] == "ready"
+            assert _presence(case, session) != "away"
+            assert case.host.processes.bound(session["id"]) is program
+            await case.peer.reply(case.delivery(message)["id"], "Back again.")
+            assert _reply(case, message) == "Back again."
+            assert case.manager._lost == set()
+        finally:
+            await case.peer.close()
+
+
+@asynchronous
+async def test_a_gone_session_with_reload_recovers_at_once(tmp_path):
+    with managed_case(tmp_path, KeepalivePeer) as case:
+        try:
+            _keepalive(case, "reload")
+            session = await case.open()
+            program = case.host.processes.bound(session["id"])
+            await program.request("fake/configure", {"liveness": "gone"})
+            await _checked(case)
+            case.clock.advance(seconds=61)
+            await _checked(case)
+            blocked = case.session(session)
+            assert (blocked["state"], blocked["reason"]) == ("blocked", "not-listening")
+            assert case.manager._reload == {session["id"]}
+            await case.manager.pulse()
+            await _restarted(case)
+            assert case.peer.recovered(session)
+            assert case.session(session)["state"] == "ready"
+            assert case.manager._reload == set()
+            assert (await _fake_state(case, session))["deliveries"] == []
+        finally:
+            await case.peer.close()
+
+
+@asynchronous
+async def test_a_connector_without_keepalive_is_not_checked(case):
+    try:
+        _keepalive(case)
+        session = await case.open()
+        await _checked(case)
+        case.clock.advance(seconds=61)
+        await _checked(case)
+        assert case.manager._alive_checks == {}
+        assert (await _fake_state(case, session))["keepaliveChecks"] == []
+        assert case.session(session)["state"] == "ready"
+    finally:
+        await case.peer.close()
+
+
+@asynchronous
+async def test_no_check_is_sent_during_a_turn(tmp_path):
+    with managed_case(tmp_path, KeepalivePeer) as case:
+        try:
+            _keepalive(case)
+            session = await case.open()
+            await _checked(case)
+            message = case.ask(session)
+            await case.manager.pump()
+            delivery = case.delivery(message)["id"]
+            case.clock.advance(seconds=61)
+            await _checked(case)
+            assert (await _fake_state(case, session))["keepaliveChecks"] == []
+            await case.peer.reply(delivery, "Done.")
+            assert _reply(case, message) == "Done."
         finally:
             await case.peer.close()

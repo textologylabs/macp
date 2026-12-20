@@ -116,6 +116,10 @@ The core names no connector package. It launches `python -m macp_connector_acp` 
 
 The core pings the connector process as a keepalive. The connector answers `ping` itself, straight away and in the order it reads requests, echoing `pingId` and `sentAt` with its own `answeredAt`; a `pingId` or `sentAt` that is not a string gets -32602. A ping never reaches the agent, so it costs no prompt and does not keep the agent's own session from going idle. A connector that stops answering pings is stopped by the core, and its sessions recover when next needed.
 
+### Keepalive
+
+The connector offers the `keepalive` capability. `capability/keepalive/check` `{sessionId}` answers `{state}` from the connector's own state: `alive` while the session's agent connection is open or still being set up, and `gone` when the connector holds no connection for the session, the connection is closing, or the agent process has ended. A `sessionId` that is not a string gets -32602. The check sends nothing to the agent, so it costs no prompt and starts no turn. It also cannot keep the agent's own session from going idle: ACP has no keepalive message, and only a prompt would reset an agent's idle timer. On `gone` the core shows the session as away and recovers it through `session/recover`, which the connector serves with ACP `session/load`.
+
 ### Modes
 
 The agent reports its modes in the `modes` object of its `session/new` and `session/load` replies: `availableModes` lists them and `currentModeId` names the current one. The connector keeps up to 64 entries whose `id` and `name` are strings of 1-128 characters, with a `description` of 1-1024 characters when one is given; it skips other entries. An agent that sends no `modes` object has no modes and no current mode. The connector then follows `current_mode_update` notifications and `config_option_update` notifications for the `mode` option.

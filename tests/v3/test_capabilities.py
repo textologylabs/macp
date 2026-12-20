@@ -63,13 +63,13 @@ def _route(service, manifest, programs):
     return CapabilityRouter(service._store, programs, lambda provider_id: manifest)
 
 
-def test_builtin_provider_endpoint_reports_its_provider_and_no_capabilities(workspace):
+def test_builtin_provider_endpoint_reports_its_provider_and_capabilities(workspace):
     with start_service(workspace) as service:
         endpoint = _started(service, workspace)
         assert service.endpoint_capabilities(endpoint) == {
             "endpointId": endpoint,
             "provider": "macp.claude-code",
-            "capabilities": {},
+            "capabilities": {"keepalive": {"major": 1, "minor": 0}},
         }
 
 

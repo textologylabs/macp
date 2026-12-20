@@ -862,6 +862,54 @@
     }
   },
   {
+    "name": "process-keepalive-check",
+    "schema": "process/capability-keepalive-check-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "capability/keepalive/check",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef"
+      }
+    }
+  },
+  {
+    "name": "process-keepalive-check-without-session",
+    "schema": "process/capability-keepalive-check-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "capability/keepalive/check",
+      "params": {}
+    }
+  },
+  {
+    "name": "process-keepalive-alive",
+    "schema": "process/capability-keepalive-check-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "result": {
+        "state": "alive"
+      }
+    }
+  },
+  {
+    "name": "process-keepalive-unknown-state",
+    "schema": "process/capability-keepalive-check-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "result": {
+        "state": "sleeping"
+      }
+    }
+  },
+  {
     "name": "process-session-check",
     "schema": "process/session-check-request",
     "valid": true,
@@ -3631,6 +3679,236 @@
         }
       ],
       "permissionLevels": []
+    }
+  },
+  {
+    "name": "provider-manifest-keepalive",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        },
+        "keepalive": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "keepalive": {
+        "intervalSeconds": 300,
+        "onIdle": "away"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-keepalive-without-capability",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "keepalive": {
+        "intervalSeconds": 300,
+        "onIdle": "away"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-keepalive-capability-without-policy",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "keepalive": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-keepalive-interval-too-short",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "keepalive": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "keepalive": {
+        "intervalSeconds": 30,
+        "onIdle": "away"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-keepalive-unknown-recovery",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0"
+      },
+      "capabilities": {
+        "keepalive": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "keepalive": {
+        "intervalSeconds": 300,
+        "onIdle": "restart"
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
     }
   },
   {

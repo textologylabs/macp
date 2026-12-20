@@ -906,6 +906,18 @@ class AcpDriver:
             raise self._fail("native-missing")
         return connection
 
+    def liveness(self, session_id: str) -> str:
+        """Whether the session's agent connection still works, from local state only.
+
+        Sends nothing to the agent, so a check starts no turn and spends nothing.
+        """
+        if session_id in self._preparing:
+            return "alive"
+        connection = self._sessions.get(session_id)
+        if connection is None or connection.closing or connection.rpc.dead:
+            return "gone"
+        return "alive"
+
     async def modes(self, session_id: str) -> tuple[tuple[Mode, ...], str | None]:
         """The session's modes and its current mode, as last reported by the agent."""
         connection = self._connection(session_id)

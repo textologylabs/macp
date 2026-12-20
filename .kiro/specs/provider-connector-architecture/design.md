@@ -51,6 +51,7 @@ Built-in providers are manifests under `providers/` (Claude Code, Kiro, Codex). 
 - Built from `src/macpd/sessions/drivers/acp.py`, `_acp_events.py` and `_acp_rpc.py`, moved to `connectors/acp`.
 - Reads the ACP launch command and its settings from the `initialize` parameters, which the core takes from the manifest's `connector` block.
 - Adds Modes: lists modes from the ACP session, reports the current mode, switches with ACP `session/set_mode`.
+- Adds Keepalive: answers `capability/keepalive/check` from its own connection state and sends nothing to the agent.
 
 ### Identity
 
@@ -92,6 +93,7 @@ v3 starts fresh, so the store schema changes in place with no migration.
 | `identity/attest` | core to provider | evidence that an endpoint is a real session; reply verified or not |
 | `capability/modes/list`, `capability/modes/set` | core to connector | Modes |
 | `capability/wake/deliver` | core to provider | wake a session for a message |
+| `capability/keepalive/check` | core to connector | Keepalive: whether a ready session's agent session is still alive, answered from the connector's own state |
 | `capability/discovery/list` | core to provider | existing sessions (attached-agents work, later) |
 | `session/check`, `open`, `deliver`, `interrupt`, `recover`, `close`, `settle_permission` | core to connector | sessions |
 | `session/event` | connector to core | notification carrying one session event |

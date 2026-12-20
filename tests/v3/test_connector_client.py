@@ -322,6 +322,48 @@ async def test_set_permissions_reaches_the_connector_and_reports_its_failure(tmp
         assert len((await program.request("fake/state", {}))["levels"]) == 1
 
 
+_KEEPALIVE = ("--capabilities", "keepalive=1.0")
+
+
+@asynchronous
+async def test_check_alive_asks_the_bound_program(tmp_path):
+    async with _running(tmp_path, connector_args=_KEEPALIVE) as run:
+        client, session = await run.open()
+        session_id = session["spec"]["id"]
+        assert await client.check_alive(session) == "alive"
+        await run.program(session).request("fake/configure", {"liveness": "gone"})
+        assert await client.check_alive(session) == "gone"
+        state = await run.state(session)
+        assert state["keepaliveChecks"] == [{"sessionId": session_id}] * 2
+        assert state["deliveries"] == []
+        await run.program(session).request("fake/configure", {"liveness": "sleeping"})
+        with pytest.raises(ProgramError) as raised:
+            await client.check_alive(session)
+        assert raised.value.code == "stream-invalid"
+        await run.program(session).request("fake/configure", {"keepaliveError": "busy"})
+        with pytest.raises(ProgramError) as raised:
+            await client.check_alive(session)
+        assert raised.value.code == "busy"
+        program = run.program(session)
+        await client.close(session)
+        # An unbound session has no program to ask, and none is started for it.
+        assert await client.check_alive(session) is None
+        assert len((await program.request("fake/state", {}))["keepaliveChecks"]) == 4
+
+
+@asynchronous
+async def test_check_alive_without_the_capability_is_none(tmp_path):
+    async with _running(tmp_path) as run:
+        client, session = await run.open()
+        program = run.program(session)
+        assert "keepalive" not in program.capabilities
+        assert await client.check_alive(session) is None
+        # A program that claims the capability but lacks the method answers -32601.
+        program.capabilities["keepalive"] = (1, 0)
+        assert await client.check_alive(session) is None
+        assert (await run.state(session))["keepaliveChecks"] == []
+
+
 @asynchronous
 async def test_blocked_check_and_failed_deliver(tmp_path):
     async with _running(tmp_path) as run:

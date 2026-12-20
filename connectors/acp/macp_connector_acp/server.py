@@ -35,7 +35,7 @@ from .wire import (
 
 _LOG = logging.getLogger(__name__)
 _PROTOCOL = {"major": 1, "minor": 0}
-_CAPABILITIES = {"modes": {"major": 1, "minor": 0}}
+_CAPABILITIES = {"modes": {"major": 1, "minor": 0}, "keepalive": {"major": 1, "minor": 0}}
 _PROGRAM = {"name": "macp-acp-connector", "version": __version__}
 
 Write = Callable[[bytes], Awaitable[None]]
@@ -231,6 +231,7 @@ class Server:
             "session/set_permissions": self._set_permissions,
             "capability/modes/list": self._modes_list,
             "capability/modes/set": self._modes_set,
+            "capability/keepalive/check": self._keepalive_check,
         }
 
     def _initialize(self, params: Object) -> Object:
@@ -348,6 +349,13 @@ class Server:
             raise _invalid("Unknown permission request")
         await settle(decision)
         return {}
+
+    async def _keepalive_check(self, params: Object, sink: _Sink | None) -> Object:
+        with _params():
+            session_id = params["sessionId"]
+            if not isinstance(session_id, str):
+                raise TypeError
+        return {"state": self.driver.liveness(session_id)}
 
     async def _modes_list(self, params: Object, sink: _Sink | None) -> Object:
         with _params():

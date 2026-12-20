@@ -8,6 +8,7 @@ from .capabilities import (
     Programs,
     endpoint_capabilities,
 )
+from .keepalive import keepalive_policy
 from .levels import FALLBACK_LEVELS, approves, permission_level, permission_levels
 from .manifests import (
     acknowledge,
@@ -35,6 +36,7 @@ __all__ = [
     "discover",
     "endpoint_capabilities",
     "inspect_manifest",
+    "keepalive_policy",
     "label",
     "listing",
     "load",

@@ -144,7 +144,10 @@ def test_modes_over_the_process(case):
     async def scenario():
         process = case.connector()
         await process.ensure_started()
-        assert process.result["capabilities"] == {"modes": {"major": 1, "minor": 0}}
+        assert process.result["capabilities"] == {
+            "modes": {"major": 1, "minor": 0},
+            "keepalive": {"major": 1, "minor": 0},
+        }
         session = await _open(process, case.spec())
         session_id = session["spec"]["id"]
         listed = await process.request("capability/modes/list", {"sessionId": session_id})

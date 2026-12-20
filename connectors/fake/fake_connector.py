@@ -89,6 +89,7 @@ class FakeConnector:
         self.levels: list[dict[str, object]] = []
         self.wakes: list[dict[str, object]] = []
         self.pings: list[dict[str, object]] = []
+        self.keepalive_checks: list[dict[str, object]] = []
         self.turns: dict[str, dict[str, object]] = {}
 
     # Wire
@@ -295,6 +296,11 @@ class FakeConnector:
         self.wakes.append(params)
         return {"outcome": self.config.get("wakeOutcome", "woken")}
 
+    def capability_keepalive_check(self, params: dict[str, object]) -> dict[str, object]:
+        self.keepalive_checks.append(params)
+        self._failure("keepaliveError")
+        return {"state": self.config.get("liveness", "alive")}
+
     # Test controls
 
     def fake_emit(self, params: dict[str, object]) -> dict[str, object]:
@@ -324,6 +330,8 @@ class FakeConnector:
             "wakeOutcome",
             "wakeError",
             "pingAnswer",
+            "liveness",
+            "keepaliveError",
         )
         for key in keys:
             if key in params:
@@ -356,6 +364,7 @@ class FakeConnector:
             "levels": self.levels,
             "wakes": self.wakes,
             "pings": self.pings,
+            "keepaliveChecks": self.keepalive_checks,
             "turns": self.turns,
             "argv": sys.argv,
             "environ": dict(os.environ),

@@ -23,7 +23,12 @@
   "requires": {
     "binary": "kiro-cli"
   },
-  "capabilities": {},
+  "capabilities": {
+    "keepalive": {
+      "major": 1,
+      "minor": 0
+    }
+  },
   "permissionLevels": [
     {
       "id": "ask",
@@ -46,6 +51,10 @@
       "runsCommandsWithoutAsking": true
     }
   ],
+  "keepalive": {
+    "intervalSeconds": 300,
+    "onIdle": "away"
+  },
   "setup": [
     {
       "kind": "install",

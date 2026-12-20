@@ -118,6 +118,10 @@ class SessionRuntime:
         """The permission levels of one of the providers this runtime serves."""
         return registry.permission_levels(registry.provider(provider_id, self._config.providers))
 
+    def _keepalive(self, provider_id: str) -> Object | None:
+        """The keepalive policy of one of the providers this runtime serves."""
+        return registry.keepalive_policy(registry.provider(provider_id, self._config.providers))
+
     def _interrupt_startup(self) -> None:
         if self._started.done():
             self._stopping.set()
@@ -219,6 +223,7 @@ class SessionRuntime:
                     providers.client,
                     reap=providers.reap_session,
                     levels=self._levels,
+                    keepalive=self._keepalive,
                 )
                 providers.on_lost(self._manager.connector_lost)
                 self._waker = _waker(self._store, providers, self._config.providers)

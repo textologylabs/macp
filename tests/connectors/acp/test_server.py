@@ -248,6 +248,52 @@ def test_ping_is_answered_by_the_connector_alone(case):
     run(case, scenario)
 
 
+async def _liveness(process, session_id):
+    answer = await process.request("capability/keepalive/check", {"sessionId": session_id})
+    return answer["state"]
+
+
+def test_keepalive_check_reads_only_the_connector_state(case):
+    async def scenario():
+        process = case.connector()
+        session = await _open(process, case.spec())
+        session_id = session["spec"]["id"]
+        sent = requests(case.project)
+        sent_at = timestamp(datetime.now(timezone.utc))
+        for index in range(3):
+            assert await _liveness(process, session_id) == "alive"
+            await process.request("ping", {"pingId": f"ping-{index}-0a1b2c3d", "sentAt": sent_at})
+        # The agent receives nothing for a check or a ping.
+        assert requests(case.project) == sent
+        assert requests(case.project, "session/prompt") == []
+        assert await _liveness(process, case.spec()["id"]) == "gone"
+        missing = {
+            "jsonrpc": "2.0",
+            "id": process._next_id(),
+            "method": "capability/keepalive/check",
+            "params": {},
+        }
+        with pytest.raises(ProtocolError) as caught:
+            await process.send(missing, check=False)
+        assert caught.value.code == -32602
+        assert await process.request("session/close", {"session": session}) == {}
+        assert await _liveness(process, session_id) == "gone"
+
+    run(case, scenario)
+
+
+def test_keepalive_check_sees_an_agent_that_exited(case):
+    async def scenario():
+        process = case.connector()
+        session = await _open(process, case.spec())
+        session_id = session["spec"]["id"]
+        delivery_id = await _deliver(process, session, "exit")
+        await process.wait(lambda: _ended(process, delivery_id), "the ended event")
+        assert await _liveness(process, session_id) == "gone"
+
+    run(case, scenario)
+
+
 def test_check_open_deliver_close(case):
     async def scenario():
         process = case.connector()

@@ -170,6 +170,11 @@ def _valid(root: dict[str, Any], schema: dict[str, Any] | bool, value: Any) -> b
             for dependent, needed in schema.get("dependentRequired", {}).items()
         ):
             return False
+        if any(
+            dependent in value and not _valid(root, rule, value)
+            for dependent, rule in schema.get("dependentSchemas", {}).items()
+        ):
+            return False
         extra = schema.get("additionalProperties", True)
         if extra is False and value.keys() - properties.keys():
             return False

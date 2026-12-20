@@ -144,6 +144,29 @@
       },
       "description": "The permission levels an owner can pick for a session, in display order. Without it the core offers ask and allow-edits. Each level's native mapping, such as an agent session mode, is connector-specific and lives in connector.settings, which the core never reads."
     },
+    "keepalive": {
+      "type": "object",
+      "properties": {
+        "intervalSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400,
+          "description": "How often, in seconds, the core asks the connector whether a ready session's agent session is still alive."
+        },
+        "onIdle": {
+          "enum": [
+            "away",
+            "reload"
+          ],
+          "description": "What follows when the agent session is gone: away shows the endpoint as away and reloads the session when the next message arrives; reload also reloads it once at once."
+        }
+      },
+      "required": [
+        "intervalSeconds",
+        "onIdle"
+      ],
+      "description": "Policy for the keepalive capability. Required when capabilities declares keepalive, and allowed only then. A check never prompts the agent and cannot stop an agent tool's own idle timeout."
+    },
     "setup": {
       "type": "array",
       "items": {
@@ -202,6 +225,52 @@
     "capabilities",
     "setup"
   ],
+  "dependentSchemas": {
+    "keepalive": {
+      "type": "object",
+      "properties": {
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "keepalive": {
+              "$ref": "#/$defs/version"
+            }
+          },
+          "required": [
+            "keepalive"
+          ]
+        }
+      }
+    }
+  },
+  "if": {
+    "type": "object",
+    "properties": {
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "keepalive": {
+            "$ref": "#/$defs/version"
+          }
+        },
+        "required": [
+          "keepalive"
+        ]
+      }
+    },
+    "required": [
+      "capabilities"
+    ]
+  },
+  "then": {
+    "type": "object",
+    "properties": {
+      "keepalive": true
+    },
+    "required": [
+      "keepalive"
+    ]
+  },
   "$defs": {
     "manifestId": {
       "type": "string",

@@ -32,6 +32,7 @@ class ConformanceConnectorHost(FakeHost):
 
     limits = None
     scope = "provider"
+    connector_args: tuple[str, ...] = ()
 
     def __init__(self, root, clock):
         super().__init__(root, clock)
@@ -45,7 +46,12 @@ class ConformanceConnectorHost(FakeHost):
         )
         self.processes = ProcessHost(
             self,
-            fake_setup(self.control, scope=self.scope, limits=self.limits),
+            fake_setup(
+                self.control,
+                scope=self.scope,
+                limits=self.limits,
+                connector_args=self.connector_args,
+            ),
             release=self.release,
         )
         self.sessions = ConnectorSessions(self.processes, self)

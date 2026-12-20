@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, Protocol, TypedDict, runtime_checkable
 
 SessionState = Literal[
     "pairing",
@@ -379,5 +379,20 @@ class SessionAdapter(Protocol):
 
         The session's spec already names the new level. A level with no native mapping
         needs no native change. A failure leaves the session at its recorded level.
+        """
+        ...
+
+
+Liveness = Literal["alive", "gone"]
+
+
+@runtime_checkable
+class KeepaliveCheck(Protocol):
+    """An adapter that can tell whether a session's agent session is still alive."""
+
+    async def check_alive(self, session: Session) -> Liveness | None:
+        """Answer alive or gone without prompting the agent or starting a turn.
+
+        None when the connector offers no keepalive or holds no program for the session.
         """
         ...
