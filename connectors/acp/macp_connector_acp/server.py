@@ -12,6 +12,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from macpd.sessions.adapter import AdapterError, AdapterEvent, SettlePermission, valid_level
 
@@ -72,6 +73,17 @@ def _error(
     if data is not None:
         error["data"] = data
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
+def _pong(request_id: RequestId, params: Object) -> Object:
+    ping_id, sent_at = params.get("pingId"), params.get("sentAt")
+    if not isinstance(ping_id, str) or not isinstance(sent_at, str):
+        return _error(request_id, -32602, "Invalid params")
+    answered_at = (
+        datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
+    result = {"pingId": ping_id, "sentAt": sent_at, "answeredAt": answered_at}
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
 class _Sink:
@@ -161,6 +173,10 @@ class Server:
             return False
         if self._driver is None:
             await self._send(_error(request_id, -32600, "Not initialized"))
+            return False
+        if method == "ping":
+            # The keepalive is answered here and never reaches the agent.
+            await self._send(_pong(request_id, params))
             return False
         if method == "shutdown":
             await self._stop()

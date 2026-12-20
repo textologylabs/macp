@@ -24,6 +24,7 @@ from macpd.process import (
     ProtocolViolation,
     ProviderSetup,
     RemoteError,
+    RequestExpired,
     Unisolated,
     minimal_environment,
     platform_isolation,
@@ -52,6 +53,17 @@ def test_limits_defaults_and_validation():
     with pytest.raises(ValueError):
         ProcessLimits(max_message=1.5)
     assert ProcessLimits(idle_timeout=0.1, max_message=1).idle_timeout == 0.1
+
+
+def test_keepalive_limits_defaults_and_validation():
+    limits = ProcessLimits()
+    assert (limits.ping_interval, limits.ping_timeout, limits.ping_misses) == (30.0, 10.0, 2)
+    with pytest.raises(ValueError):
+        ProcessLimits(ping_misses=1.5)
+    for name in ("ping_interval", "ping_timeout", "ping_misses"):
+        with pytest.raises(ValueError):
+            ProcessLimits(**{name: 0})
+    assert ProcessLimits(ping_interval=0.05, ping_misses=1).ping_misses == 1
 
 
 # Programs
@@ -433,3 +445,49 @@ async def test_channel_drops_late_answers_to_cancelled_requests():
     assert harness.channel.usable
     assert harness.failures == []
     await harness.channel.close()
+
+
+@asynchronous
+async def test_channel_expired_request_keeps_the_channel_and_drops_its_late_answer():
+    harness = Harness()
+    with pytest.raises(RequestExpired):
+        await harness.channel.request("ping", {}, 0.01, abandon_on_timeout=True)
+    await harness.settle()
+    assert harness.channel.usable
+    assert harness.failures == []
+    harness.process.reply({"id": 1, "result": {}})
+    await harness.settle()
+    assert harness.channel.usable
+    assert harness.failures == []
+    pending = asyncio.create_task(harness.channel.request("a/b", {}, 1))
+    await harness.sent(2)
+    harness.process.reply({"id": 2, "result": {"n": 2}})
+    assert await pending == {"n": 2}
+    await harness.channel.close()
+
+
+@asynchronous
+async def test_channel_second_answer_to_an_expired_request_is_invalid():
+    harness = Harness()
+    with pytest.raises(RequestExpired):
+        await harness.channel.request("ping", {}, 0.01, abandon_on_timeout=True)
+    harness.process.reply({"id": 1, "result": {}})
+    harness.process.reply({"id": 1, "result": {}})
+    await harness.settle()
+    assert harness.failures == ["stream-invalid"]
+    assert not harness.channel.usable
+
+
+@asynchronous
+async def test_channel_fail_reports_once():
+    harness = Harness()
+    pending = asyncio.create_task(harness.channel.request("a/b", {}, 5))
+    await harness.sent()
+    harness.channel.fail("timeout")
+    harness.channel.fail("stream-invalid")
+    with pytest.raises(ChannelFailure) as raised:
+        await pending
+    assert raised.value.reason == "timeout"
+    await harness.settle()
+    assert harness.failures == ["timeout"]
+    assert not harness.channel.usable

@@ -6,7 +6,14 @@ described in the provider and connector process protocol of the contracts/v3
 README.
 """
 
-from .channel import Channel, ChannelFailure, OversizeMessage, ProtocolViolation, RemoteError
+from .channel import (
+    Channel,
+    ChannelFailure,
+    OversizeMessage,
+    ProtocolViolation,
+    RemoteError,
+    RequestExpired,
+)
 from .host import MethodNotFound, ProcessHost, Program, ProgramError, wire_spec
 from .isolation import (
     Isolation,
@@ -49,6 +56,7 @@ __all__ = [
     "ProtocolViolation",
     "ProviderSetup",
     "RemoteError",
+    "RequestExpired",
     "Unisolated",
     "minimal_environment",
     "platform_isolation",

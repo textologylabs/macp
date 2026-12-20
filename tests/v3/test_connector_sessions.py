@@ -34,6 +34,21 @@ class SlowStartPeer(ConnectorFakePeer):
     host_type = SlowStartHost
 
 
+class PingHost(ConformanceConnectorHost):
+    limits = ProcessLimits(
+        request_timeout=0.5,
+        shutdown_timeout=1.0,
+        restart_backoff=0.3,
+        ping_interval=0.05,
+        ping_timeout=0.1,
+        ping_misses=2,
+    )
+
+
+class PingPeer(ConnectorFakePeer):
+    host_type = PingHost
+
+
 class SessionScopeHost(QuickHost):
     """One program per session, whose launches can be held back."""
 
@@ -160,6 +175,35 @@ async def test_request_timeout_blocks_with_reason_timeout(case):
         assert not program.available
     finally:
         await case.peer.close()
+
+
+@asynchronous
+async def test_missed_pongs_block_the_session_and_a_request_restarts_it(tmp_path):
+    with managed_case(tmp_path, PingPeer) as case:
+        try:
+            session = await case.open()
+            lost = case.host.processes.bound(session["id"])
+            assert lost is not None
+            await lost.request("fake/configure", {"hang": ["ping"]})
+            await _wait(lambda: case.session(session)["state"] == "blocked", "the session to block")
+            assert case.session(session)["reason"] == "timeout"
+            assert _presence(case, session) == "away"
+            assert not lost.available
+            message = case.ask(session)
+            await case.manager.pump()
+            held = case.delivery(message)
+            assert (held["state"], held["held_reason"]) == ("held", "blocked")
+            await case.manager.pulse()
+            await _restarted(case)
+            program = case.host.processes.bound(session["id"])
+            assert program is not None and program.pid != lost.pid
+            assert case.peer.recovered(session)
+            assert case.session(session)["state"] == "ready"
+            assert _presence(case, session) != "away"
+            await case.peer.reply(case.delivery(message)["id"], "Still here.")
+            assert _reply(case, message) == "Still here."
+        finally:
+            await case.peer.close()
 
 
 @asynchronous

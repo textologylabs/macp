@@ -16,6 +16,7 @@ import pytest
 from acp_fake import wire
 from claude_settings import claude_settings
 from process_harness import TOKEN, ConnectorProcess, ProtocolError, timestamp
+from test_acp import requests
 
 from macpd.agentops.credentials import TOKEN_ENV
 
@@ -218,6 +219,31 @@ def test_malformed_lines_get_parse_errors(case):
             assert process.received[-1] == ("response", None)
         # Reading continues after a malformed line.
         assert (await process.request("session/check"))["state"] == "ready"
+
+    run(case, scenario)
+
+
+def test_ping_is_answered_by_the_connector_alone(case):
+    async def scenario():
+        process = case.connector()
+        sent_at = timestamp(datetime.now(timezone.utc))
+        before = await process.request("ping", {"pingId": "ping-1-0a1b2c3d", "sentAt": sent_at})
+        assert (before["pingId"], before["sentAt"]) == ("ping-1-0a1b2c3d", sent_at)
+        assert before["answeredAt"].endswith("Z")
+        session = await _open(process, case.spec())
+        after = await process.request("ping", {"pingId": "ping-2-0a1b2c3d", "sentAt": sent_at})
+        assert (after["pingId"], after["sentAt"]) == ("ping-2-0a1b2c3d", sent_at)
+        missing = {
+            "jsonrpc": "2.0",
+            "id": process._next_id(),
+            "method": "ping",
+            "params": {"sentAt": sent_at},
+        }
+        with pytest.raises(ProtocolError) as caught:
+            await process.send(missing, check=False)
+        assert caught.value.code == -32602
+        assert requests(case.project, "session/prompt") == []
+        assert await process.request("session/close", {"session": session}) == {}
 
     run(case, scenario)
 

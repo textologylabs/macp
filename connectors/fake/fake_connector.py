@@ -88,6 +88,7 @@ class FakeConnector:
         self.recoveries: list[str] = []
         self.levels: list[dict[str, object]] = []
         self.wakes: list[dict[str, object]] = []
+        self.pings: list[dict[str, object]] = []
         self.turns: dict[str, dict[str, object]] = {}
 
     # Wire
@@ -145,6 +146,8 @@ class FakeConnector:
             return self.initialize(params)
         if method == "shutdown":
             return {}
+        if method == "ping":
+            return self.ping(params)
         if method.startswith("fake/"):
             handler = getattr(self, "fake_" + method[len("fake/") :], None)
         elif method == "provider/connector" and "provider" in self.interfaces:
@@ -270,6 +273,21 @@ class FakeConnector:
             turn["settlements"][params["permissionId"]] = params["decision"]
         return {}
 
+    def ping(self, params: dict[str, object]) -> dict[str, object]:
+        previous = self.pings[-1]["pingId"] if self.pings else "ping-0-stale"
+        self.pings.append(params)
+        answer = {
+            "pingId": params.get("pingId"),
+            "sentAt": params.get("sentAt"),
+            "answeredAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        mode = self.config.get("pingAnswer", "echo")
+        if mode == "stale":
+            answer["pingId"] = previous
+        elif mode == "mismatch":
+            answer["sentAt"] = "1970-01-01T00:00:00.000Z"
+        return answer
+
     # Capabilities
 
     def capability_wake_deliver(self, params: dict[str, object]) -> dict[str, object]:
@@ -305,6 +323,7 @@ class FakeConnector:
             "hang",
             "wakeOutcome",
             "wakeError",
+            "pingAnswer",
         )
         for key in keys:
             if key in params:
@@ -336,6 +355,7 @@ class FakeConnector:
             "recoveries": self.recoveries,
             "levels": self.levels,
             "wakes": self.wakes,
+            "pings": self.pings,
             "turns": self.turns,
             "argv": sys.argv,
             "environ": dict(os.environ),

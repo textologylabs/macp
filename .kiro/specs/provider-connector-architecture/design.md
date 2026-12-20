@@ -36,6 +36,7 @@ Built-in providers are manifests under `providers/` (Claude Code, Kiro, Codex). 
 - Starts a program from its manifest's `command`, with a minimal environment, a scratch folder and the isolation interface applied.
 - Sends `initialize`, checks the answer against the manifest, and keeps one JSON-RPC channel per process.
 - Applies per-request timeouts and message size limits. Kills and marks unavailable on timeout, crash or protocol error.
+- Pings every program as a keepalive (`ping`, every 30 seconds, 10 seconds to answer). A pong must echo the ping's id and `sentAt`. After 2 missed pongs in a row the program is stopped with reason `timeout`. Pings are not activity and never reach the agent tool.
 - Keys processes by provider, or by session when `processScope` is `session`. Stops idle processes.
 - Exposes, for each running program, a client that the session manager and the capability router call.
 
@@ -86,6 +87,7 @@ v3 starts fresh, so the store schema changes in place with no migration.
 |---|---|---|
 | `initialize` | core to program | version, scoped token, connector settings; reply lists interfaces and capabilities |
 | `shutdown` | core to program | stop cleanly |
+| `ping` | core to program | keepalive; the program answers itself, echoing `pingId` and `sentAt` with its `answeredAt` |
 | `provider/connector` | core to provider | which connector to use for a session |
 | `identity/attest` | core to provider | evidence that an endpoint is a real session; reply verified or not |
 | `capability/modes/list`, `capability/modes/set` | core to connector | Modes |

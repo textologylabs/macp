@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process ping response",
+  "description": "Successful answer to ping. Failures use error-response.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "pingId": {
+          "$ref": "#/$defs/opaqueId",
+          "description": "The pingId of the ping being answered."
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The sentAt of the ping being answered, unchanged."
+        },
+        "answeredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The program's clock when it answered. For diagnostics only; the core never compares it with its own clock."
+        }
+      },
+      "required": [
+        "pingId",
+        "sentAt",
+        "answeredAt"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "result"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    }
+  }
+}

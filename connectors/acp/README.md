@@ -114,6 +114,8 @@ The connector answers these methods:
 
 The core names no connector package. It launches `python -m macp_connector_acp` only when the composition root lists it in `SessionConfig.connectors` under the connector id `acp`, as a `ConnectorProgram` with an absolute interpreter path. A provider whose manifest names connector `acp` then gets its own connector process, keyed `connector:<provider id>:acp`, started with only `HOME`, `USER`, `LOGNAME`, `PATH` and `TMPDIR` in its environment when the provider's first session needs it. Without that entry, such a provider is listed as needing a later version and its session start is unsupported.
 
+The core pings the connector process as a keepalive. The connector answers `ping` itself, straight away and in the order it reads requests, echoing `pingId` and `sentAt` with its own `answeredAt`; a `pingId` or `sentAt` that is not a string gets -32602. A ping never reaches the agent, so it costs no prompt and does not keep the agent's own session from going idle. A connector that stops answering pings is stopped by the core, and its sessions recover when next needed.
+
 ### Modes
 
 The agent reports its modes in the `modes` object of its `session/new` and `session/load` replies: `availableModes` lists them and `currentModeId` names the current one. The connector keeps up to 64 entries whose `id` and `name` are strings of 1-128 characters, with a `description` of 1-1024 characters when one is given; it skips other entries. An agent that sends no `modes` object has no modes and no current mode. The connector then follows `current_mode_update` notifications and `config_option_update` notifications for the `mode` option.

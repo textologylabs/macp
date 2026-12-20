@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast, get_args
 
@@ -17,6 +18,7 @@ from .channel import (
     OversizeMessage,
     ProtocolViolation,
     RemoteError,
+    RequestExpired,
 )
 from .isolation import Isolation, minimal_environment, platform_isolation
 from .programs import (
@@ -69,6 +71,21 @@ def wire_spec(spec: SessionSpec) -> dict[str, object]:
     return {**spec, "folder": str(spec["folder"])}
 
 
+def _timestamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _fresh(result: Object, ping_id: str, sent_at: str) -> bool:
+    """Whether a pong answers this ping: the same id, the same sentAt and an answeredAt."""
+    answered_at = result.get("answeredAt")
+    return (
+        result.get("pingId") == ping_id
+        and result.get("sentAt") == sent_at
+        and isinstance(answered_at, str)
+        and bool(answered_at)
+    )
+
+
 def _integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -105,6 +122,10 @@ class Program:
         self._token = token
         self._in_flight = 0
         self._reaped: asyncio.Task[None] | None = None
+        self.missed_pongs = 0
+        # The core loop time of the last fresh pong.
+        self.last_pong: float | None = None
+        self._keepalive: asyncio.Task[None] | None = None
         self.channel = Channel(
             process,
             max_message=processes.limits.max_message,
@@ -176,6 +197,8 @@ class ProcessHost:
         self._listeners: list[LostListener] = []
         self._idle: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        # Keepalive loops run for a program's whole life, so they are kept apart from _tasks.
+        self._keepalives: set[asyncio.Task[None]] = set()
         self._closed = False
 
     # Lookup
@@ -290,6 +313,9 @@ class ProcessHost:
                 raise
             self._failed.pop(key, None)
             self._programs[key] = program
+            program._keepalive = asyncio.create_task(self._keep(program))
+            self._keepalives.add(program._keepalive)
+            program._keepalive.add_done_callback(self._keepalives.discard)
             self._activity(program)
             return program
 
@@ -385,6 +411,58 @@ class ProcessHost:
 
     # Running
 
+    async def _keep(self, program: Program) -> None:
+        """Ping the program until it stops; fail its channel after too many missed pongs.
+
+        Pings go straight to the channel, so they are neither activity nor work in
+        flight, and an unused program still stops when idle.
+        """
+        loop = asyncio.get_running_loop()
+        sequence = 0
+        while True:
+            await asyncio.sleep(self.limits.ping_interval)
+            if not program.available or program.stopping:
+                return
+            sequence += 1
+            ping_id = f"ping-{sequence}-{secrets.token_hex(4)}"
+            sent_at = _timestamp(self._host.now())
+            started = loop.time()
+            try:
+                result = await program.channel.request(
+                    "ping",
+                    {"pingId": ping_id, "sentAt": sent_at},
+                    self.limits.ping_timeout,
+                    abandon_on_timeout=True,
+                )
+                fresh = (
+                    _fresh(result, ping_id, sent_at)
+                    and loop.time() - started <= self.limits.ping_timeout
+                )
+            except (RequestExpired, RemoteError):
+                fresh = False
+            except (ChannelFailure, OversizeMessage):
+                return
+            if fresh:
+                program.missed_pongs = 0
+                program.last_pong = loop.time()
+                continue
+            program.missed_pongs += 1
+            self._host.log(
+                "Program missed a keepalive",
+                fields={"program": program.key, "missed": program.missed_pongs},
+            )
+            if program.missed_pongs >= self.limits.ping_misses:
+                self._host.log(
+                    "Program stopped answering keepalives", fields={"program": program.key}
+                )
+                program.channel.fail("timeout")
+                return
+
+    def _stop_keeping(self, program: Program) -> None:
+        task = program._keepalive
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+
     async def _notification(self, program: Program, method: str, params: Object) -> None:
         handler = self._handlers.get(method)
         if handler is None:
@@ -429,6 +507,7 @@ class ProcessHost:
             task.add_done_callback(self._tasks.discard)
 
     def _drop(self, program: Program) -> frozenset[str]:
+        self._stop_keeping(program)
         if self._programs.get(program.key) is program:
             timer = self._idle.pop(program.key, None)
             if timer is not None:
@@ -522,3 +601,7 @@ class ProcessHost:
         )
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        for task in self._keepalives:
+            task.cancel()
+        if self._keepalives:
+            await asyncio.gather(*self._keepalives, return_exceptions=True)

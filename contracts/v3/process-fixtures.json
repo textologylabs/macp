@@ -438,6 +438,87 @@
     }
   },
   {
+    "name": "process-ping",
+    "schema": "process/ping-request",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "ping",
+      "params": {
+        "pingId": "ping-1-0a1b2c3d",
+        "sentAt": "2026-12-01T10:00:00.000Z"
+      }
+    }
+  },
+  {
+    "name": "process-ping-without-id",
+    "schema": "process/ping-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "ping",
+      "params": {
+        "sentAt": "2026-12-01T10:00:00.000Z"
+      }
+    }
+  },
+  {
+    "name": "process-ping-sent-at-not-a-time",
+    "schema": "process/ping-request",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "ping",
+      "params": {
+        "pingId": "ping-1-0a1b2c3d",
+        "sentAt": "yesterday"
+      }
+    }
+  },
+  {
+    "name": "process-pong",
+    "schema": "process/ping-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "result": {
+        "pingId": "ping-1-0a1b2c3d",
+        "sentAt": "2026-12-01T10:00:00.000Z",
+        "answeredAt": "2026-12-01T10:00:00.004Z"
+      }
+    }
+  },
+  {
+    "name": "process-pong-without-answered-at",
+    "schema": "process/ping-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "result": {
+        "pingId": "ping-1-0a1b2c3d",
+        "sentAt": "2026-12-01T10:00:00.000Z"
+      }
+    }
+  },
+  {
+    "name": "process-pong-without-ping-id",
+    "schema": "process/ping-response",
+    "valid": false,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "result": {
+        "sentAt": "2026-12-01T10:00:00.000Z",
+        "answeredAt": "2026-12-01T10:00:00.004Z"
+      }
+    }
+  },
+  {
     "name": "process-provider-connector",
     "schema": "process/provider-connector-request",
     "valid": true,

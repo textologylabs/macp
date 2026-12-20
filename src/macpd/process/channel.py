@@ -38,6 +38,10 @@ class RemoteError(Exception):
         self.data = data
 
 
+class RequestExpired(Exception):
+    """A request given up on timeout without failing the channel. Its late answer is dropped."""
+
+
 class OversizeMessage(Exception):
     """An outgoing message exceeds the size limit. Only that call fails."""
 
@@ -132,6 +136,11 @@ class Channel:
     def usable(self) -> bool:
         return self.failure is None and not self._closing
 
+    def fail(self, reason: FailureReason) -> None:
+        """Fail a usable channel, as a timeout or invalid stream would, and report it once."""
+        if self.usable:
+            self._fail(reason)
+
     def _fail(self, reason: FailureReason) -> ChannelFailure:
         if self.failure is not None:
             return self.failure
@@ -177,7 +186,19 @@ class Channel:
             except (OSError, RuntimeError, asyncio.TimeoutError):
                 raise self._fail("stream-invalid") from None
 
-    async def request(self, method: str, params: Object, timeout: float) -> Object:
+    async def request(
+        self,
+        method: str,
+        params: Object,
+        timeout: float,
+        *,
+        abandon_on_timeout: bool = False,
+    ) -> Object:
+        """Send a request and wait for its answer.
+
+        A timeout fails the channel, unless abandon_on_timeout is set: then it
+        raises RequestExpired, the channel stays usable and a late answer is dropped.
+        """
         if not self.usable:
             raise self.failure or ChannelFailure("stream-invalid")
         self._ids += 1
@@ -192,6 +213,8 @@ class Channel:
             except asyncio.TimeoutError:
                 if future.done():
                     return future.result()
+                if abandon_on_timeout:
+                    raise RequestExpired("The program did not answer in time.") from None
                 raise self._fail("timeout") from None
         finally:
             self._pending.pop(request_id, None)

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MACP v3 process ping request",
+  "description": "core to program. Checks that the program still answers. The program itself answers at once and passes nothing on to the agent tool.",
+  "type": "object",
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/requestId"
+    },
+    "method": {
+      "const": "ping"
+    },
+    "params": {
+      "type": "object",
+      "properties": {
+        "pingId": {
+          "$ref": "#/$defs/opaqueId",
+          "description": "Chosen by the core for this ping and echoed in the answer."
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The core's clock when it sent the ping. Echoed unchanged in the answer."
+        }
+      },
+      "required": [
+        "pingId",
+        "sentAt"
+      ]
+    }
+  },
+  "required": [
+    "jsonrpc",
+    "id",
+    "method",
+    "params"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "requestId": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      ],
+      "description": "Chosen by the sender of the request and echoed in its response."
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+    }
+  }
+}

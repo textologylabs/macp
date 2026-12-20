@@ -32,13 +32,14 @@ from macpd.process import (
     RemoteError,
     minimal_environment,
 )
-from macpd.process.host import _remote
+from macpd.process.host import _fresh, _remote
 from macpd.sessions.connector_client import ConnectorSessions
 
 _SCHEMAS = Path(__file__).resolve().parents[2] / "contracts" / "v3" / "schemas"
 _ENVIRONMENT = {"HOME", "USER", "LOGNAME", "PATH", "TMPDIR"}
 _CONNECTOR = "connector:example-agent:fake"
 _QUICK = {"request_timeout": 5.0, "initialize_timeout": 5.0, "shutdown_timeout": 2.0}
+_PINGS = {"ping_interval": 0.05, "ping_timeout": 0.2, "ping_misses": 2}
 
 
 def asynchronous(test):
@@ -506,6 +507,86 @@ async def test_idle_stop_spares_a_program_used_after_its_timer_fired(tmp_path):
         assert program.available
         assert (await program.request("fake/state", {}))["pid"] == program.pid
         assert run.lost == []
+
+
+# Keepalive
+
+
+def test_fresh_pong_echoes_the_ping_and_carries_an_answer_time():
+    sent_at = "2026-12-01T10:00:00.000Z"
+    answer = {"pingId": "ping-1-ab", "sentAt": sent_at, "answeredAt": "2026-12-01T10:00:01.000Z"}
+    assert _fresh(answer, "ping-1-ab", sent_at)
+    assert not _fresh({**answer, "pingId": "ping-0-ab"}, "ping-1-ab", sent_at)
+    assert not _fresh({**answer, "sentAt": "2026-12-01T09:00:00.000Z"}, "ping-1-ab", sent_at)
+    assert not _fresh({**answer, "answeredAt": ""}, "ping-1-ab", sent_at)
+    assert not _fresh({**answer, "answeredAt": 1}, "ping-1-ab", sent_at)
+    without = {key: value for key, value in answer.items() if key != "answeredAt"}
+    assert not _fresh(without, "ping-1-ab", sent_at)
+
+
+@asynchronous
+async def test_fresh_pongs_keep_the_program_available_without_starting_a_turn(tmp_path):
+    async with _running(tmp_path, limits=_PINGS) as run:
+        session_id = _session_id()
+        program = await run.connector(session_id)
+        run.processes.bind(session_id, program, _session(session_id, tmp_path))
+
+        async def pings():
+            return (await program.request("fake/state", {}))["pings"]
+
+        for _ in range(500):
+            if len(await pings()) >= 3:
+                break
+            await asyncio.sleep(0.01)
+        state = await program.request("fake/state", {})
+        assert len(state["pings"]) >= 3
+        assert len({ping["pingId"] for ping in state["pings"]}) == len(state["pings"])
+        assert state["deliveries"] == []
+        assert program.available
+        assert program.missed_pongs == 0
+        assert program.last_pong is not None
+        assert run.lost == []
+
+
+@asynchronous
+async def test_pings_are_not_activity_so_an_unused_program_still_stops(tmp_path):
+    async with _running(tmp_path, limits={**_PINGS, "idle_timeout": 0.3}) as run:
+        program = await run.connector()
+        await _wait(lambda: program.last_pong is not None, "a fresh pong")
+        await _wait(lambda: not program.available, "the idle stop")
+        await _gone(program.pid)
+        assert program.reason == "app-quit"
+        assert run.lost == []
+
+
+async def _stops_on_missed_pongs(tmp_path, configure):
+    async with _running(tmp_path, limits=_PINGS) as run:
+        session_id = _session_id()
+        program = await run.connector(session_id)
+        run.processes.bind(session_id, program, _session(session_id, tmp_path))
+        await program.request("fake/configure", configure)
+        await run.wait_lost()
+        assert run.lost == [(frozenset({session_id}), "timeout")]
+        assert not program.available
+        assert program.reason == "timeout"
+        assert program.missed_pongs == 2
+        assert run.processes.bound(session_id) is None
+        await _gone(program.pid)
+        assert any("Program stopped answering keepalives" in line for line in run.host.logs)
+        restarted = await run.connector(session_id)
+        assert restarted.pid != program.pid
+        assert restarted.available
+
+
+@asynchronous
+async def test_silent_pongs_stop_the_program_with_timeout(tmp_path):
+    await _stops_on_missed_pongs(tmp_path, {"hang": ["ping"]})
+
+
+@pytest.mark.parametrize("answer", ["stale", "mismatch"])
+@asynchronous
+async def test_stale_or_mismatched_pongs_stop_the_program_with_timeout(tmp_path, answer):
+    await _stops_on_missed_pongs(tmp_path, {"pingAnswer": answer})
 
 
 @asynchronous
