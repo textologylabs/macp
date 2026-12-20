@@ -694,7 +694,11 @@ async def test_failing_program_records_still_start_the_connector(tmp_path):
 @asynchronous
 async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
     """Session messages come from SessionClient, so its encoders are held to the schemas."""
-    async with _running(tmp_path, connector_args=("--trace",)) as run:
+    async with _running(
+        tmp_path,
+        connector_args=("--trace", "--capabilities", "keepalive=1.0"),
+        limits={"ping_interval": 0.05},
+    ) as run:
         sessions = ConnectorSessions(run.processes, run.host)
         session_id = _session_id()
         spec = _spec(session_id, tmp_path)
@@ -716,6 +720,8 @@ async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
         }
         program = run.processes.bound(session_id)
         assert program is not None
+        assert await client.check_alive(session) == "alive"
+        await _wait(lambda: program.last_pong is not None, "a fresh pong")
         await client.deliver(session, _client_delivery("d1"), sink)
         events = [
             {"kind": "accepted"},
@@ -802,6 +808,10 @@ async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
         "session-close-request",
         "session-close-response",
         "capability-modes-list-request",
+        "capability-keepalive-check-request",
+        "capability-keepalive-check-response",
+        "ping-request",
+        "ping-response",
         "error-response",
         "shutdown-request",
         "shutdown-response",
