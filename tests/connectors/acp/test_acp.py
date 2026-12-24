@@ -887,6 +887,45 @@ def test_version_check_names_an_unreadable_answer_apart_from_an_old_version(
     run(exercise)
 
 
+@pytest.mark.parametrize(
+    ("tested", "state", "reason"),
+    [
+        ({"minimum": "0.109.0", "maximum": "0.109.0"}, "ready", None),
+        ({"minimum": "0.100.0", "maximum": "0.108.0"}, "blocked", "untested-version"),
+        ({"minimum": "0.110.0", "maximum": "0.120.0"}, "blocked", "update-needed"),
+        ("0.109.0-fixture", "blocked", "update-needed"),
+    ],
+)
+def test_adapter_version_is_checked_against_its_tested_range(fixture, tested, state, reason):
+    # The fake adapter reports 0.109.0.
+    raw = claude_settings(Path(sys.executable), fixture.entry, fixture.binary)
+    settings = parse_settings({**raw, "agentVersion": tested})
+
+    async def exercise():
+        host = RecordingHost(fixture.root / "scratch", fixture.binary)
+        try:
+            driver = AcpDriver(host, settings)
+            result = await driver.check()
+            assert (result["state"], result["reason"]) == (state, reason)
+            if reason is not None:
+                assert result["detail"] == driver._details[reason]
+        finally:
+            await host.close()
+
+    run(exercise)
+
+
+@pytest.mark.parametrize("reported", [None, "0.109", "0.109.0-beta.1", 109])
+def test_an_unreadable_adapter_version_is_untested(fixture, reported):
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            with pytest.raises(AdapterError) as error:
+                driver._agent_version(reported)
+            assert error.value.code == "untested-version"
+
+    run(exercise)
+
+
 def test_version_check_reports_a_removed_probe_program_as_not_installed(fixture, monkeypatch):
     async def exercise():
         async with fixture.run() as (driver, host):

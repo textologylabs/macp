@@ -300,6 +300,10 @@ def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
         inspect_manifest(package)
 
 
+def _tested(minimum, maximum, package="@agentclientprotocol/claude-agent-acp"):
+    return {"package": package, "minimum": minimum, "maximum": maximum}
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -365,6 +369,24 @@ def test_bound_tool_names_cannot_be_substituted(tmp_path, binary):
             "Invalid provider manifest",
         ),
         (lambda manifest: manifest.update(permissionLevels=[]), "Invalid provider manifest"),
+        (
+            lambda manifest: manifest["requires"]["versions"].update(
+                {"example-tool": _tested("0.1.0", "0.2.0")}
+            ),
+            "Invalid program version range",
+        ),
+        (
+            lambda manifest: manifest["requires"]["versions"].update(
+                {"claude-agent-acp": _tested("0.110.0", "0.109.0")}
+            ),
+            "Invalid program version range",
+        ),
+        (
+            lambda manifest: manifest["requires"]["versions"]["claude-agent-acp"].update(
+                maximum="0.110.0-beta.1"
+            ),
+            "Invalid provider manifest",
+        ),
     ],
 )
 def test_malformed_or_unsupported_manifests_are_rejected(tmp_path, change, message):
@@ -546,6 +568,157 @@ def test_setup_steps_name_each_missing_program_and_its_own_install_page(tmp_path
     (bare,) = discover((package,), tool_dirs=(tmp_path,))
     assert bare["requirement"]["steps"] == [{"program": "node", "label": "node"}]
     assert "action" not in bare["requirement"]
+
+
+def test_builtin_ranges_match_the_connector_settings():
+    # The core judges the listing from requires.versions and the connector judges initialize
+    # from agentVersion, so a shipped manifest keeps the two ranges equal.
+    checked = 0
+    for provider_id in _BUILTIN:
+        manifest = _fixture(provider_id)
+        agent = manifest["connector"]["settings"].get("agentVersion")
+        for tested in manifest["requires"].get("versions", {}).values():
+            assert agent == {"minimum": tested["minimum"], "maximum": tested["maximum"]}
+            checked += 1
+    assert checked >= 1
+    assert _fixture()["requires"]["versions"] == {"claude-agent-acp": _tested("0.109.0", "0.109.0")}
+
+
+def _npm_adapter(tmp_path, package_json):
+    """A Claude Code install whose adapter is an npm global package linked from ``bin``."""
+    prefix = tmp_path.resolve() / "prefix"
+    bin_dir = prefix / "bin"
+    package = prefix / "lib/node_modules/@agentclientprotocol/claude-agent-acp"
+    target = _program(package / "dist", "index.js")
+    if package_json is not None:
+        package_json(package / "package.json")
+    (bin_dir).mkdir(mode=0o700, exist_ok=True)
+    (bin_dir / "claude-agent-acp").symlink_to(os.path.relpath(target, bin_dir))
+    for name in ("claude", "node"):
+        _program(bin_dir, name)
+    (entry,) = discover((_package(tmp_path, "claude", _fixture()),), tool_dirs=(bin_dir,))
+    _schema("provider-listing").validate({"connectors": [entry]})
+    return entry["requirement"]
+
+
+def _package_json(name="@agentclientprotocol/claude-agent-acp", version="0.109.0"):
+    return lambda path: path.write_text(json.dumps({"name": name, "version": version}))
+
+
+@pytest.mark.parametrize("installed", ["0.119.1", "0.108.9", "0.109.0-beta.1"])
+def test_an_adapter_outside_its_tested_range_needs_setup_before_a_start(tmp_path, installed):
+    adapter = next(
+        step for step in _fixture()["setup"] if step.get("program") == "claude-agent-acp"
+    )
+    install = {"kind": "install", "url": adapter["url"]}
+    assert _npm_adapter(tmp_path, _package_json(version=installed)) == {
+        "state": "needs-setup",
+        "missing": ["claude-agent-acp"],
+        "detail": "Install a tested version of Claude Agent ACP adapter (0.109.0).",
+        "steps": [
+            {
+                "program": "claude-agent-acp",
+                "label": "Claude Agent ACP adapter",
+                "action": install,
+                "version": {"installed": installed, "minimum": "0.109.0", "maximum": "0.109.0"},
+            }
+        ],
+        "action": install,
+    }
+
+
+def test_a_range_is_named_in_the_detail_and_other_missing_programs_keep_theirs(tmp_path):
+    manifest = _fixture()
+    manifest["requires"]["versions"]["claude-agent-acp"] = _tested("0.109.0", "0.110.2")
+    package = _package(tmp_path, "claude", manifest)
+    adapter = _program(tmp_path / "adapter/dist", "index.js")
+    _package_json(version="0.111.0")(tmp_path / "adapter/package.json")
+    tools = tmp_path / "bin"
+    recorded = {"claude": _program(tools, "claude"), "claude-agent-acp": adapter}
+    (entry,) = discover((package,), tool_dirs=(tools,), recorded=lambda _: recorded)
+    requirement = entry["requirement"]
+    assert requirement["missing"] == ["claude-agent-acp", "node"]
+    assert requirement["detail"] == (
+        "The tool was found, but MACP cannot use some programs it needs yet."
+    )
+    assert requirement["steps"][0]["version"] == {
+        "installed": "0.111.0",
+        "minimum": "0.109.0",
+        "maximum": "0.110.2",
+    }
+    assert "version" not in requirement["steps"][1]
+    recorded["node"] = _program(tools, "node")
+    (entry,) = discover((package,), tool_dirs=(tools,), recorded=lambda _: recorded)
+    assert entry["requirement"]["missing"] == ["claude-agent-acp"]
+    assert entry["requirement"]["detail"] == (
+        "Install a tested version of Claude Agent ACP adapter (0.109.0 to 0.110.2)."
+    )
+    _package_json(version="0.110.2")(tmp_path / "adapter/package.json")
+    (entry,) = discover((package,), tool_dirs=(tools,), recorded=lambda _: recorded)
+    assert entry["requirement"]["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "package_json",
+    [
+        _package_json(),
+        _package_json(name="@example/other-adapter", version="0.119.1"),
+        _package_json(version="next"),
+        _package_json(version="1" * 61 + ".0.0"),
+        lambda path: path.write_text(json.dumps({"name": "@agentclientprotocol/claude-agent-acp"})),
+        lambda path: path.write_text("{"),
+        lambda path: path.write_bytes(b" " * (64 * 1024 + 1)),
+        lambda path: path.write_text("[" * 100000),
+        lambda path: path.mkdir(),
+        lambda path: os.mkfifo(path),
+        lambda path: (
+            _package_json(version="0.119.1")(path.parent / "real.json"),
+            path.symlink_to("real.json"),
+        ),
+        lambda path: (_package_json(version="0.119.1")(path), path.chmod(0)),
+        None,
+    ],
+    ids=[
+        "tested",
+        "other-package",
+        "not-a-version",
+        "overlong-version",
+        "no-version",
+        "malformed",
+        "oversized",
+        "deeply-nested",
+        "folder",
+        "fifo",
+        "symlink",
+        "unreadable",
+        "absent",
+    ],
+)
+def test_an_adapter_whose_version_cannot_be_read_is_listed_as_before(tmp_path, package_json):
+    assert _npm_adapter(tmp_path, package_json)["state"] == "ready"
+
+
+def test_a_package_json_without_a_name_is_skipped(tmp_path):
+    def nested(path):
+        _package_json(version="0.119.1")(path)
+        (path.parent / "dist/package.json").write_text(json.dumps({"type": "module"}))
+
+    assert _npm_adapter(tmp_path, nested)["missing"] == ["claude-agent-acp"]
+
+
+def test_the_version_is_read_only_inside_the_package(tmp_path):
+    # A package.json above node_modules, or more than six folders up, is never read.
+    root = tmp_path / "project"
+    _package_json(version="0.119.1")(root.parent / "package.json")
+    deep = _program(root / "a/b/c/d/e/f", "index.js")
+    assert manifests._package_version(deep, "@agentclientprotocol/claude-agent-acp") is None
+    _package_json(version="0.119.1")(root / "package.json")
+    assert manifests._package_version(deep, "@agentclientprotocol/claude-agent-acp") is None
+    shallow = _program(root / "a/b/c/d/e", "index.js")
+    assert manifests._package_version(shallow, "@agentclientprotocol/claude-agent-acp") == "0.119.1"
+    inside = _program(tmp_path / "node_modules/adapter", "index.js")
+    _package_json(version="0.119.1")(tmp_path / "package.json")
+    assert manifests._package_version(inside, "@agentclientprotocol/claude-agent-acp") is None
 
 
 def test_corrupt_missing_or_duplicate_candidates_leave_other_providers_visible(tmp_path):

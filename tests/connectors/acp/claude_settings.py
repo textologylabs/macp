@@ -15,7 +15,7 @@ def manifest_settings() -> dict[str, object]:
     return settings
 
 
-ADAPTER_VERSION = manifest_settings()["agentVersion"]
+ADAPTER_VERSION = manifest_settings()["agentVersion"]["maximum"]
 
 
 def claude_settings(

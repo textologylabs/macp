@@ -164,7 +164,7 @@
       "additionalProperties": false
     },
     "requirement": {
-      "description": "The provider's setup state, which clients display. state is the field a client uses to decide whether it can start a session: it can when state is ready. ready: every program the provider needs (agent tool, adapter, interpreter) is found and recorded; its version and sign-in are checked at session start. needs-setup: the agent tool is present but MACP still needs other programs, named in missing and, with their labels and install steps, in steps. not-found: the agent tool itself is absent. later-version: this version of MACP cannot run the provider. adapters[].available is not the start gate: it stays false until a session check proves the version and sign-in.",
+      "description": "The provider's setup state, which clients display. state is the field a client uses to decide whether it can start a session: it can when state is ready. ready: every program the provider needs (agent tool, adapter, interpreter) is found and recorded; its version and sign-in are checked at session start. needs-setup: the agent tool is present but MACP still needs other programs, or needs a recorded program at a tested version, named in missing and, with their labels and install steps, in steps. not-found: the agent tool itself is absent. later-version: this version of MACP cannot run the provider. adapters[].available is not the start gate: it stays false until a session check proves the version and sign-in.",
       "type": "object",
       "properties": {
         "state": {
@@ -176,7 +176,7 @@
           ]
         },
         "missing": {
-          "description": "The programs MACP still needs, by the bare names the manifest declares. Only with needs-setup.",
+          "description": "The programs MACP still needs, or needs at a tested version, by the bare names the manifest declares. Only with needs-setup.",
           "type": "array",
           "minItems": 1,
           "maxItems": 16,
@@ -186,7 +186,7 @@
           }
         },
         "steps": {
-          "description": "One entry per name in missing, in the same order: the program, its display label (the bare name when the manifest gives none) and its own install step when the manifest declares one. Only with needs-setup.",
+          "description": "One entry per name in missing, in the same order: the program, its display label (the bare name when the manifest gives none), its own install step when the manifest declares one, and, for a recorded program whose installed version is outside its tested range, that version and the range. Only with needs-setup.",
           "type": "array",
           "minItems": 1,
           "maxItems": 16,
@@ -217,6 +217,31 @@
                 "required": [
                   "kind",
                   "url"
+                ],
+                "additionalProperties": false
+              },
+              "version": {
+                "description": "The installed version of a recorded program and the tested range it is outside.",
+                "type": "object",
+                "properties": {
+                  "installed": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "minimum": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?![\\s\\S])"
+                  },
+                  "maximum": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "installed",
+                  "minimum",
+                  "maximum"
                 ],
                 "additionalProperties": false
               }

@@ -124,6 +124,41 @@
         "minVersion": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])"
+        },
+        "versions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/programName"
+          },
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "package": {
+                "type": "string",
+                "maxLength": 214,
+                "pattern": "^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?![\\s\\S])",
+                "description": "The npm package that holds the program. The listing reads the version from this package's package.json and ignores any other package."
+              },
+              "minimum": {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?![\\s\\S])",
+                "description": "The oldest version MACP accepts."
+              },
+              "maximum": {
+                "type": "string",
+                "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?![\\s\\S])",
+                "description": "The newest version tested with MACP. Newer versions are refused until they are tested."
+              }
+            },
+            "required": [
+              "package",
+              "minimum",
+              "maximum"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The tested version range of declared programs installed as npm packages, by bare program name. The listing reads the installed version without running anything and reports a program outside its range as needs-setup; when the version cannot be read the program counts as usable and the connector checks it at session start."
         }
       },
       "dependentRequired": {

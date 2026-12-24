@@ -87,7 +87,7 @@ The manifest is data. The core reads it and never executes anything in order to 
 - `connector`: which connector to use and its settings, such as the ACP launch command;
 - `command`: the provider's own program, if it has one;
 - `processScope`: `provider` (default, one connector process for all sessions) or `session` (one per session);
-- `requires`: what must be installed, such as the agent tool's binary;
+- `requires`: what must be installed, such as the agent tool's binary, and in `versions` the tested version range of a program installed as an npm package, which the listing checks without running anything;
 - `capabilities`: what it implements;
 - `keepalive`: required with the Keepalive capability and allowed only with it. `intervalSeconds` (60 to 86400) is how often the core asks the connector, with `capability/keepalive/check`, whether a ready session with no open turn still has a live agent session; the connector answers `alive` or `gone` from its own state and never prompts the agent. `onIdle` says what follows `gone`: the session is blocked with reason `not-listening` and shows as Away, and with `away` it is recovered through `session/recover` when the next message arrives, while with `reload` it is also recovered once at once. A check cannot prevent an agent tool's own idle timeout;
 - `setup`: install and sign-in guidance links. A step may name a declared program and its display label, so the listing can show each missing program with its own install page in `requirement.steps`;

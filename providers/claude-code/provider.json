@@ -34,7 +34,10 @@
           "CLAUDE_CODE_TMPDIR": "{scratch}"
         }
       },
-      "agentVersion": "0.109.0",
+      "agentVersion": {
+        "minimum": "0.109.0",
+        "maximum": "0.109.0"
+      },
       "clientCapabilities": {
         "auth": {
           "status": {}
@@ -134,7 +137,14 @@
     "programs": [
       "claude-agent-acp",
       "node"
-    ]
+    ],
+    "versions": {
+      "claude-agent-acp": {
+        "package": "@agentclientprotocol/claude-agent-acp",
+        "minimum": "0.109.0",
+        "maximum": "0.109.0"
+      }
+    }
   },
   "capabilities": {
     "keepalive": {

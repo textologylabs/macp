@@ -60,6 +60,14 @@ class ToolVersion:
 
 
 @dataclass(frozen=True)
+class AgentVersion:
+    """The tested range of versions the agent may report at initialize, both ends included."""
+
+    minimum: tuple[int, int, int]
+    maximum: tuple[int, int, int]
+
+
+@dataclass(frozen=True)
 class AuthSettings:
     method: str
     status_update: str | None
@@ -95,7 +103,8 @@ class AcpSettings:
     environment: Mapping[str, str] = field(default_factory=dict)
     requires: tuple[Requirement, ...] = ()
     tool_version: ToolVersion | None = None
-    agent_version: str | None = None
+    # A tested range, or an exact version that is not a plain release.
+    agent_version: AgentVersion | str | None = None
     client_capabilities: Mapping[str, Any] = field(default_factory=dict)
     auth: AuthSettings | None = None
     tool_meta: ToolMeta | None = None
@@ -249,6 +258,26 @@ def _tool_version(value: object) -> ToolVersion:
     )
 
 
+def _agent_version(value: object) -> AgentVersion | str:
+    """A string is an exact version; an object is a ``{minimum, maximum}`` range."""
+    if isinstance(value, str):
+        exact = _text(value, "agentVersion")
+        if VERSION.fullmatch(exact) is None:
+            return exact
+        release = _release(exact, "agentVersion")
+        return AgentVersion(release, release)
+    entry = _object(value, "agentVersion")
+    if set(entry) != {"minimum", "maximum"}:
+        raise SettingsError("agentVersion")
+    minimum, maximum = (
+        _release(_text(entry[end], "agentVersion"), "agentVersion")
+        for end in ("minimum", "maximum")
+    )
+    if minimum > maximum:
+        raise SettingsError("agentVersion")
+    return AgentVersion(minimum, maximum)
+
+
 def _capabilities(value: object) -> dict[str, Any]:
     capabilities = _object(value, "clientCapabilities")
     if _RESERVED_CAPABILITIES.intersection(capabilities):
@@ -380,7 +409,7 @@ def parse_settings(value: object, programs: object = None) -> AcpSettings:
     if "toolVersion" in entry:
         parsed["tool_version"] = _tool_version(entry["toolVersion"])
     if "agentVersion" in entry:
-        parsed["agent_version"] = _text(entry["agentVersion"], "agentVersion")
+        parsed["agent_version"] = _agent_version(entry["agentVersion"])
     if "clientCapabilities" in entry:
         parsed["client_capabilities"] = _capabilities(entry["clientCapabilities"])
     if "auth" in entry:

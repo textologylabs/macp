@@ -6244,6 +6244,163 @@
     }
   },
   {
+    "name": "provider-listing-step-outside-tested-version",
+    "schema": "provider-listing",
+    "valid": true,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "Example Agent adapter",
+                "action": {
+                  "kind": "install",
+                  "url": "https://example.com/adapter"
+                },
+                "version": {
+                  "installed": "1.5.0",
+                  "minimum": "1.0.0",
+                  "maximum": "1.4.2"
+                }
+              }
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/adapter"
+            },
+            "detail": "Install a tested version of Example Agent adapter (1.0.0 to 1.4.2)."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-listing-step-version-extra-member",
+    "schema": "provider-listing",
+    "valid": false,
+    "value": {
+      "connectors": [
+        {
+          "id": "example.setup",
+          "name": "Example Agent",
+          "publisher": "Example",
+          "description": "An example agent tool.",
+          "connector": "acp",
+          "permissionLevels": [
+            {
+              "id": "ask",
+              "label": "Ask",
+              "description": "The agent asks before it runs a command or edits a file.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            },
+            {
+              "id": "allow-edits",
+              "label": "Allow edits",
+              "description": "MACP approves safe edits inside the session folder; the agent asks before anything else.",
+              "changeable": true,
+              "runsCommandsWithoutAsking": false
+            }
+          ],
+          "icon": "glyph:example",
+          "requirement": {
+            "state": "needs-setup",
+            "missing": [
+              "example-agent-acp"
+            ],
+            "steps": [
+              {
+                "program": "example-agent-acp",
+                "label": "Example Agent adapter",
+                "action": {
+                  "kind": "install",
+                  "url": "https://example.com/adapter"
+                },
+                "version": {
+                  "installed": "1.5.0",
+                  "minimum": "1.0.0",
+                  "maximum": "1.4.2",
+                  "tested": false
+                }
+              }
+            ],
+            "action": {
+              "kind": "install",
+              "url": "https://example.com/adapter"
+            },
+            "detail": "Install a tested version of Example Agent adapter (1.0.0 to 1.4.2)."
+          },
+          "notice": {
+            "text": "The tool sends your prompts to its provider.",
+            "acknowledged": false
+          },
+          "adapters": [
+            {
+              "id": "start",
+              "kind": "managed",
+              "label": "Start a new session",
+              "available": false,
+              "reason": "not-installed",
+              "capabilities": {
+                "v": 1,
+                "values": {},
+                "assumed": [],
+                "failed": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     "name": "provider-listing-declared-levels",
     "schema": "provider-listing",
     "valid": true,

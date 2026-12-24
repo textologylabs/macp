@@ -711,6 +711,23 @@ class AcpDriver:
                 stderr.cancel()
                 await asyncio.gather(stderr, return_exceptions=True)
 
+    def _agent_version(self, version: object) -> None:
+        """Refuse an agent outside its tested range: older needs an update, newer is untested."""
+        expected = self.settings.agent_version
+        if isinstance(expected, str):
+            if version != expected:
+                raise self._fail("update-needed")
+            return
+        if expected is None:
+            return
+        if not isinstance(version, str) or VERSION.fullmatch(version) is None:
+            raise self._fail("untested-version")
+        major, minor, patch = (int(part) for part in version.split("."))
+        if (major, minor, patch) < expected.minimum:
+            raise self._fail("update-needed")
+        if (major, minor, patch) > expected.maximum:
+            raise self._fail("untested-version")
+
     async def _connect(self, sid: str, cwd: Path | None = None) -> _Connection:
         connection = _Connection(self.host, self.settings, self._fail)
         program = self._program()
@@ -744,16 +761,9 @@ class AcpDriver:
                     },
                 },
             )
-            expected = self.settings.agent_version
-            if (
-                type(hello.get("protocolVersion")) is not int
-                or hello["protocolVersion"] != 1
-                or (
-                    expected is not None
-                    and _mapping(hello.get("agentInfo")).get("version") != expected
-                )
-            ):
+            if type(hello.get("protocolVersion")) is not int or hello["protocolVersion"] != 1:
                 raise self._fail("update-needed")
+            self._agent_version(_mapping(hello.get("agentInfo")).get("version"))
             connection.can_load = (
                 _mapping(hello.get("agentCapabilities")).get("loadSession") is True
             )

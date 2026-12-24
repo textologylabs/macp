@@ -3949,6 +3949,163 @@
     }
   },
   {
+    "name": "provider-manifest-program-version-range",
+    "schema": "provider-manifest",
+    "valid": true,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ],
+        "versions": {
+          "example-agent-acp": {
+            "package": "@example/agent-acp",
+            "minimum": "1.0.0",
+            "maximum": "1.4.2"
+          }
+        }
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-program-version-range-extra-member",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ],
+        "versions": {
+          "example-agent-acp": {
+            "package": "@example/agent-acp",
+            "minimum": "1.0.0",
+            "maximum": "1.4.2",
+            "tested": "1.4.2"
+          }
+        }
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
+    "name": "provider-manifest-program-version-range-prerelease",
+    "schema": "provider-manifest",
+    "valid": false,
+    "value": {
+      "id": "example-agent",
+      "name": "Example Agent",
+      "publisher": "Example publisher",
+      "version": "1.0.0",
+      "icon": "glyph:terminal",
+      "description": "An example coding agent, run through ACP.",
+      "notice": "Commands you approve run as your OS user.",
+      "providerApi": {
+        "major": 1,
+        "minMinor": 0
+      },
+      "connector": {
+        "id": "acp",
+        "settings": {
+          "command": [
+            "example-agent-acp"
+          ]
+        }
+      },
+      "requires": {
+        "binary": "example-agent",
+        "minVersion": "1.2.0",
+        "programs": [
+          "example-agent-acp"
+        ],
+        "versions": {
+          "example-agent-acp": {
+            "package": "@example/agent-acp",
+            "minimum": "1.0.0",
+            "maximum": "1.5.0-beta.1"
+          }
+        }
+      },
+      "capabilities": {
+        "modes": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "setup": [
+        {
+          "kind": "install",
+          "url": "https://example.com/install"
+        }
+      ]
+    }
+  },
+  {
     "name": "process-session-open-declared-level",
     "schema": "process/session-open-request",
     "valid": true,

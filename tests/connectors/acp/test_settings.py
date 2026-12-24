@@ -14,7 +14,7 @@ from acp_fake import NATIVE_ID
 from claude_settings import claude_settings
 
 from macp_connector_acp.driver import AcpDriver
-from macp_connector_acp.settings import AcpSettings, SettingsError, parse_settings
+from macp_connector_acp.settings import AcpSettings, AgentVersion, SettingsError, parse_settings
 from macpd.agentops.credentials import SOCKET_ENV, TOKEN_ENV
 from macpd.sessions.host import ManagedHost
 
@@ -46,6 +46,38 @@ def test_parse_accepts_claude_and_empty_settings():
         "ask": "default",
         "allow-edits": "acceptEdits",
     }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("0.109.0", AgentVersion((0, 109, 0), (0, 109, 0))),
+        ("0.109.0-fixture", "0.109.0-fixture"),
+        ({"minimum": "0.109.0", "maximum": "0.120.3"}, AgentVersion((0, 109, 0), (0, 120, 3))),
+        ({"minimum": "1.0.0", "maximum": "1.0.0"}, AgentVersion((1, 0, 0), (1, 0, 0))),
+    ],
+)
+def test_agent_version_is_an_exact_version_or_a_tested_range(value, expected):
+    assert parse_settings({"agentVersion": value}).agent_version == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        7,
+        [],
+        {"minimum": "0.109.0"},
+        {"minimum": "0.109.0", "maximum": "0.109.0", "tested": True},
+        {"minimum": "0.110.0", "maximum": "0.109.0"},
+        {"minimum": "0.109.0", "maximum": "0.110.0-beta"},
+        {"minimum": 109, "maximum": "0.110.0"},
+    ],
+)
+def test_a_malformed_agent_version_is_rejected(value):
+    with pytest.raises(SettingsError) as error:
+        parse_settings({"agentVersion": value})
+    assert error.value.field == "agentVersion"
 
 
 @pytest.mark.parametrize("folder", ["claude-code", "codex", "kiro"])
