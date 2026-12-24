@@ -2733,7 +2733,7 @@
         "future": true
       },
       "reason": "program-changed",
-      "detail": "A program this provider uses has changed since it was recorded. Listing the providers again checks it and records it."
+      "detail": "A program this provider uses has changed since it was recorded, and detecting it again found no program the service may start. Record the program again to use it."
     }
   },
   {

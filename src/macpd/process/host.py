@@ -40,8 +40,8 @@ _REASONS: frozenset[str] = frozenset(get_args(ReasonCode))
 _DETAILS: dict[ReasonCode, str] = {
     "not-installed": "The connector program for this provider is not installed.",
     "program-changed": (
-        "A program this provider uses has changed since it was recorded. "
-        "Listing the providers again checks it and records it."
+        "A program this provider uses has changed since it was recorded, and detecting it again "
+        "found no program the service may start. Record the program again to use it."
     ),
     "update-needed": "The program does not speak a supported protocol version.",
     "launch-failed": "The program could not be started or did not complete its handshake.",

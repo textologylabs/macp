@@ -5,7 +5,7 @@ trusted tool folders when the owner lists providers, or takes it from an explici
 records the canonical path, file identity and origin. Nothing is looked up on ``PATH`` at run
 time: the connector receives only recorded paths, and each record is checked again at every use.
 A record that fails its check at a start is left out until the owner next lists providers,
-which detects the program again.
+which detects the program again. A record whose file has changed is detected again at once.
 
 A file's identity is evidence that survives a restart: its inode, size, modification time and
 owner. The volume's device number is left out, because macOS can renumber a volume at a
@@ -218,6 +218,31 @@ def record_programs(
     return {name: path for name, (path, _, _) in checked.items()}
 
 
+def _found(
+    store: Store, manifest: Mapping[str, Any], tool_dirs: tuple[Path, ...], home: Path | None
+) -> dict[str, tuple[Path, str, str]]:
+    """The provider's valid explicit installs over what detection finds now.
+    The caller holds the store condition.
+    """
+    rows = store.rows(
+        "SELECT name, path, identity, origin FROM provider_programs WHERE provider = ?",
+        manifest["id"],
+    )
+    # A kept install takes its identity in the current format.
+    kept = {
+        row["name"]: (Path(row["path"]), identity, INSTALLED)
+        for row in rows
+        if row["origin"] == INSTALLED
+        and row["name"] in program_names(manifest)
+        and (identity := _valid(Path(row["path"]), row["identity"])) is not None
+    }
+    detected = {
+        name: (path, identity, DETECTED)
+        for name, (path, identity) in detect_programs(manifest, tool_dirs, home).items()
+    }
+    return {**detected, **kept}
+
+
 def refresh_programs(
     store: Store,
     manifests: Iterable[Mapping[str, Any]],
@@ -225,34 +250,36 @@ def refresh_programs(
     home: Path | None,
 ) -> None:
     """Keep each provider's valid explicit installs and take everything else from detection.
-
     An explicit install stays pinned while it passes its checks. A detected record always
     follows what detection finds now, so a link an installer moved to a newer version replaces
     it even when the old file remains, and a program detection no longer finds loses its
     record. The caller holds the store condition.
     """
-    found: dict[str, dict[str, tuple[Path, str, str]]] = {}
-    for manifest in manifests:
-        rows = store.rows(
-            "SELECT name, path, identity, origin FROM provider_programs WHERE provider = ?",
-            manifest["id"],
-        )
-        # A kept install takes its identity in the current format.
-        kept = {
-            row["name"]: (Path(row["path"]), identity, INSTALLED)
-            for row in rows
-            if row["origin"] == INSTALLED
-            and row["name"] in program_names(manifest)
-            and (identity := _valid(Path(row["path"]), row["identity"])) is not None
-        }
-        detected = {
-            name: (path, identity, DETECTED)
-            for name, (path, identity) in detect_programs(manifest, tool_dirs, home).items()
-        }
-        found[manifest["id"]] = {**detected, **kept}
+    found = {manifest["id"]: _found(store, manifest, tool_dirs, home) for manifest in manifests}
     with store.write():
         for provider_id, programs in found.items():
             _replace(store, provider_id, programs)
+
+
+def redetect_programs(
+    store: Store,
+    manifest: Mapping[str, Any],
+    changed: Iterable[str],
+    tool_dirs: tuple[Path, ...],
+    home: Path | None,
+) -> bool:
+    """Detect the provider's programs again, as an owner listing does, after the named
+    records were found changed. Whether every changed program passed detection again.
+    The records are replaced only when it did. Otherwise nothing is written, so the changed
+    records stay and every later start reports them the same way. The caller holds the store
+    condition.
+    """
+    programs = _found(store, manifest, tool_dirs, home)
+    if not set(changed) <= programs.keys():
+        return False
+    with store.write():
+        _replace(store, manifest["id"], programs)
+    return True
 
 
 def recorded_programs(

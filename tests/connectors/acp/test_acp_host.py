@@ -22,6 +22,7 @@ from macp_connector_acp import builtin_connectors
 from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
 from macpd.process import ProcessLimits
+from macpd.registry import manifests
 from macpd.registry import programs as program_records
 from macpd.sessions.providers import ProviderSessions
 from macpd.sessions.runtime import SessionConfig
@@ -260,9 +261,9 @@ def test_session_start_runs_the_acp_connector_through_the_service(service_root):
             assert (created["state"], created["nativeId"]) == ("ready", NATIVE_ID)
 
 
-@pytest.mark.parametrize("change", ["renumbered", "swapped"])
+@pytest.mark.parametrize("change", ["renumbered", "rewritten", "swapped"])
 def test_a_session_restores_after_a_renumbered_volume_but_not_a_swapped_program(
-    service_root, change
+    service_root, monkeypatch, change
 ):
     root = service_root
     entry = root / "generic-agent.py"
@@ -282,7 +283,15 @@ def test_a_session_restores_after_a_renumbered_volume_but_not_a_swapped_program(
     store = Store(workspace, None)
     with closing(store.database):
         manifest = registry.inspect_manifest(package)
-        registry.record_programs(store, manifest, {"example-agent": wrapper})
+        if change == "rewritten":
+            # Detected in a trusted tool folder, as an owner listing records it.
+            monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: (wrapper.parent,))
+            with store.condition:
+                program_records.refresh_programs(store, [manifest], (wrapper.parent,), None)
+        else:
+            # An explicit install outside the trusted tool folders.
+            monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: ())
+            registry.record_programs(store, manifest, {"example-agent": wrapper})
     folder = root / "project"
     folder.mkdir()
     config = SessionConfig(
@@ -320,6 +329,13 @@ def test_a_session_restores_after_a_renumbered_volume_but_not_a_swapped_program(
             status, created = client.call("POST", "/v3/sessions", request)
             assert status == 201, created
             assert created["state"] == "ready"
+
+    def record():
+        store = Store(workspace, None)
+        with closing(store.database), store.condition:
+            (row,) = store.rows("SELECT path, identity, origin FROM provider_programs")
+        return row["path"], row["identity"], row["origin"]
+
     info = wrapper.stat()
     store = Store(workspace, None)
     with closing(store.database):
@@ -331,19 +347,25 @@ def test_a_session_restores_after_a_renumbered_volume_but_not_a_swapped_program(
                     f"{info.st_dev + 1}:{info.st_ino}",
                 )
         else:
-            # Another program in place of the recorded one, which still passes every check.
+            # Another program in place of the recorded one, which still passes every check:
+            # an update in place, or a swap.
             with wrapper.open("a") as file:
                 file.write("# replaced\n")
+    before = record()
     with start_service(workspace, sessions=config) as service:
         restored = session(service)
     if change == "renumbered":
         assert restored["state"] == "ready", restored
-        store = Store(workspace, None)
-        with closing(store.database), store.condition:
-            (row,) = store.rows("SELECT identity FROM provider_programs")
         # Re-recorded on first use with the identity that survives a restart.
-        assert row["identity"] == program_records.check_program(wrapper)[0]
+        assert record() == (str(wrapper), program_records.check_program(wrapper)[0], "installed")
+    elif change == "rewritten":
+        # Detection finds the same program again, so it is re-recorded and the session restores.
+        assert restored["state"] == "ready", restored
+        assert before[1] != program_records.check_program(wrapper)[0]
+        assert record() == (str(wrapper), program_records.check_program(wrapper)[0], "detected")
     else:
+        # Detection does not find it, so the changed record stays and nothing is re-recorded.
+        assert record() == before
         assert (restored["state"], restored["reason"]) == ("blocked", "program-changed")
         assert "changed since it was recorded" in restored["detail"]
         assert "installed" not in restored["detail"]

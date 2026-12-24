@@ -17,6 +17,8 @@ from macpd import registry
 from macpd.ledger import Ledger
 from macpd.process import ConnectorProgram, ProcessLimits, ProgramError
 from macpd.registry import CapabilityRouter, Waker
+from macpd.registry import manifests as provider_manifests
+from macpd.registry import programs as provider_programs
 from macpd.registry.wake import CAPABILITY as WAKE
 from macpd.store.kernel import Object, Store
 from macpd.store.wire import WireError
@@ -50,25 +52,39 @@ def _waker(
 
 def _recorded_programs(store: Store, host: Host, manifest: Mapping[str, Any]) -> dict[str, Path]:
     """The provider's recorded programs for a connector start.
-
-    Each record left out is logged without its path. A recorded program whose file has changed
-    stops the start with its own reason, so it is never reported as not installed. A record in
-    the earlier identity format that still names its file is re-recorded.
+    Each record left out is logged without its path. A record in the earlier identity format
+    that still names its file is re-recorded. When a recorded program's file has changed, the
+    provider's programs are detected again, as an owner listing does, and the new records are
+    used. A changed program that does not pass detection again stops the start with its own
+    reason, so it is never reported as not installed.
     """
-    changed = False
+    changed: set[str] = set()
 
-    def dropped(name: str, reason: str) -> None:
-        nonlocal changed
-        changed = changed or reason == "changed"
+    def log(name: str, reason: str) -> None:
         host.log(
             "Recorded provider program unusable",
             fields={"provider": manifest["id"], "program": name, "reason": reason},
         )
 
+    def dropped(name: str, reason: str) -> None:
+        if reason == "changed":
+            changed.add(name)
+        log(name, reason)
+
     programs = registry.recorded_programs(store, manifest, dropped=dropped, upgrade=True)
-    if changed:
+    if not changed:
+        return programs
+    with store.condition:
+        found = provider_programs.redetect_programs(
+            store, manifest, changed, provider_manifests.trusted_tool_dirs(), Path.home()
+        )
+    if not found:
         raise ProgramError("program-changed")
-    return programs
+    host.log(
+        "Recorded provider programs detected again",
+        fields={"provider": manifest["id"], "programs": sorted(changed)},
+    )
+    return registry.recorded_programs(store, manifest, dropped=log)
 
 
 @dataclass(frozen=True)
