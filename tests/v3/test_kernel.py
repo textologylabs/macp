@@ -180,6 +180,48 @@ def test_unauthorized_post_drains_a_split_request_before_closing(workspace, monk
             assert response.getheader("Connection") == "close"
 
 
+@pytest.mark.parametrize("backlog", [None, 48])
+def test_a_burst_of_connections_from_one_client_is_served(workspace, monkeypatch, backlog):
+    from macpd.api import LISTEN_BACKLOG
+    from macpd.api import service as service_module
+
+    held, release = threading.Event(), threading.Event()
+    process_request = service_module._UnixServer.process_request
+
+    def hold(server, request, address):
+        # Stop accepting after the first connection, so the rest wait in the socket's queue.
+        if not held.is_set():
+            held.set()
+            release.wait(5)
+        process_request(server, request, address)
+
+    monkeypatch.setattr(service_module._UnixServer, "process_request", hold)
+    options = {} if backlog is None else {"backlog": backlog}
+    burst = 32
+    with start_service(workspace, **options) as service, ExitStack() as stack:
+        assert service._server.request_queue_size == (backlog or LISTEN_BACKLOG)
+        clients = [
+            stack.enter_context(closing(client(service, workspace.human))) for _ in range(burst)
+        ]
+        try:
+            clients[0].connect()
+            assert held.wait(2)
+            # With socketserver's default backlog of 5, these were refused.
+            for each in clients[1:]:
+                each.connect()
+        finally:
+            release.set()
+        with ThreadPoolExecutor(burst) as pool:
+            served = list(pool.map(lambda each: each.negotiate()["endpointId"], clients))
+    assert served == [workspace.human.endpoint_id] * burst
+
+
+@pytest.mark.parametrize("backlog", [0, -1, True, 1.5])
+def test_the_listen_backlog_must_be_a_positive_count(workspace, backlog):
+    with pytest.raises(ValueError, match="listen backlog"):
+        start_service(workspace, backlog=backlog)
+
+
 def test_commit_before_lost_response_and_restart(workspace):
     def fault(phase):
         if phase == "after_commit":

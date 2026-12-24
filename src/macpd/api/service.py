@@ -42,6 +42,9 @@ _MAX_UNIX_PATH = 103  # Darwin sun_path has 104 bytes including the terminator.
 _MAX_URI = 4096
 _MAX_HEADERS = 16 * 1024
 _MAX_CONNECTIONS = 64
+# Connections the socket queues before the service accepts them. A client may open several at
+# once, and socketserver's default of 5 refuses the rest. The kernel may cap this lower.
+LISTEN_BACKLOG = 128
 _HEARTBEAT_SECONDS = 15.0
 _HEADER = re.compile(rb"([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\t\x20-\x7e]*)\r\n")
 _CONTENT_TYPE = re.compile(r'application/json(?:[ \t]*;[ \t]*charset=(?:"utf-8"|utf-8))?', re.I)
@@ -135,7 +138,10 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, path: Path, store: Store, *, activate: bool = True):
+    def __init__(
+        self, path: Path, store: Store, *, activate: bool = True, backlog: int = LISTEN_BACKLOG
+    ):
+        self.request_queue_size = backlog
         self.store = store
         self.sessions: SessionRuntime | None = None
         self.agent_credentials = SessionCredentials()
@@ -492,7 +498,10 @@ class Service:
         fault: Fault | None = None,
         *,
         sessions: SessionConfig | None = None,
+        backlog: int = LISTEN_BACKLOG,
     ):
+        if isinstance(backlog, bool) or not isinstance(backlog, int) or backlog < 1:
+            raise ValueError("Expected a listen backlog of at least 1")
         self._resources = ExitStack()
         self._stop_lock = threading.Lock()
         try:
@@ -511,7 +520,9 @@ class Service:
                 verify_path(self.socket_path, 0o600, stat.S_ISSOCK)
                 self.socket_path.unlink()
             self._resources.callback(self.socket_path.unlink, missing_ok=True)
-            self._server = _UnixServer(self.socket_path, self._store, activate=sessions is None)
+            self._server = _UnixServer(
+                self.socket_path, self._store, activate=sessions is None, backlog=backlog
+            )
             self._resources.callback(self._server.server_close)
             if sessions is not None:
                 from macpd.sessions.runtime import SessionRuntime
@@ -681,7 +692,14 @@ def _remove_socket_directory(path: Path) -> None:
 
 
 def start_service(
-    workspace: Workspace, *, fault: Fault | None = None, sessions: SessionConfig | None = None
+    workspace: Workspace,
+    *,
+    fault: Fault | None = None,
+    sessions: SessionConfig | None = None,
+    backlog: int = LISTEN_BACKLOG,
 ) -> Service:
-    """Start an isolated local daemon in the caller's process."""
-    return Service(workspace, fault, sessions=sessions)
+    """Start an isolated local daemon in the caller's process.
+
+    ``backlog`` is how many connections the socket queues before the service accepts them.
+    """
+    return Service(workspace, fault, sessions=sessions, backlog=backlog)

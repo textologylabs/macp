@@ -9,9 +9,10 @@ from macpd.store.workspace import (
     bootstrap_workspace,
 )
 
-from .service import DropResponse, Service, start_service
+from .service import LISTEN_BACKLOG, DropResponse, Service, start_service
 
 __all__ = [
+    "LISTEN_BACKLOG",
     "DropResponse",
     "EndpointCredential",
     "EndpointSeed",
