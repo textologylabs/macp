@@ -265,6 +265,9 @@ class Peer:
         elif self.scenario == "prompt-auth":
             self.error(request_id, -32000, "Authentication required")
             self.prompt_id = None
+        elif self.scenario == "prompt-refused":
+            self.error(request_id, 1001, "Codex process has exited")
+            self.prompt_id = None
         elif self.scenario in {"prompt-auth-notify", "auth-loss-ignore"}:
             self.send(
                 method="auth/status_update", params={"state": "unauthenticated", "accounts": []}
@@ -301,6 +304,8 @@ class Peer:
             message.get("params", {}),
         )
         if method == "initialize":
+            if self.settings.get("exit_on_initialize"):
+                raise SystemExit(3)
             self.result(
                 identifier,
                 protocolVersion=1,

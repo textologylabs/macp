@@ -139,4 +139,22 @@ Errors use these codes:
 | -32603 | An unexpected internal failure. The log names only the method. |
 | -32000 | A session failure. `data.reason` is the session reason and `data.detail` an owner-facing text. |
 
+### Failure reasons
+
+A blocked `session/check`, a -32000 error and a failed turn's `ended` event carry one of these reasons. The detail is a fixed text with the provider's label or tool name and never contains agent output, paths or ids.
+
+| Reason | When the connector uses it |
+|---|---|
+| `not-installed` | A launch component is missing or unusable at its recorded path, including a program removed after the component check, before the version check or the launch. |
+| `version-check-failed` | The CLI version command could not start, exited non-zero, printed more than 256 bytes or non-ASCII output, or did not match its pattern or a plain x.y.z version. |
+| `update-needed` | The CLI version is below `toolVersion.minimum`, the adapter reports a version other than `agentVersion`, the agent does not speak ACP protocol 1, or a saved session needs `session/load` and the agent does not offer it. |
+| `untested-version` | Reserved for an adapter version outside the tested range; not reported yet. |
+| `sign-in-needed` | The agent answered ACP `auth_required` (-32000), or the account check did not report a signed-in account. |
+| `login-mismatch` | The account check reported a credential kind that managed sessions cannot use. |
+| `agent-exited` | The agent closed its output (it exited) during setup or a turn while the connector was not closing it. The connector logs the exit status. |
+| `agent-refused` | The agent answered a request with a JSON-RPC error that has no specific meaning. The detail ends with the error number, for example "(error 1001)". |
+| `stream-invalid` | The agent sent data the connector cannot read, broke the mode guard, or the connection was lost while the connector was closing it. |
+| `launch-failed` | The operating system could not start a program that is still in place, or the connector could not stop an agent process. |
+| `native-missing`, `model-unavailable`, `folder-missing`, `unsupported`, `busy`, `timeout`, `interrupted` | As named: a saved session the agent cannot load (-32002 on `session/load`), a model the agent cannot select (-32602), a missing folder, an unsupported configuration, a turn already running, no answer in time, a cancelled turn. |
+
 Known gap: the protocol carries the agent-operations server only on `session/open` and `session/recover`. When the connector reconnects a lost agent process by itself, for example before a delivery, it reuses the server from the last of those requests for that session, so a credential the core has rotated since then does not reach the agent.

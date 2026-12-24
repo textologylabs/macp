@@ -864,13 +864,86 @@ def test_recovery_rechecks_downgraded_cli_before_descriptor(fixture):
 
 
 @pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        ('printf "unknown\\n"', "version-check-failed"),
+        ('printf "2.1.400 (Claude Code)\\n"; exit 3', "version-check-failed"),
+        ("printf '%0300d\\n' 0", "version-check-failed"),
+        ('printf "2.1.400\\377 (Claude Code)\\n"', "version-check-failed"),
+        ('printf "2.1.323 (Claude Code)\\n"', "update-needed"),
+    ],
+)
+def test_version_check_names_an_unreadable_answer_apart_from_an_old_version(
+    fixture, script, reason
+):
+    fixture.binary.write_text(f"#!/bin/sh\n{script}\n")
+
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            result = await driver.check()
+            assert (result["state"], result["reason"]) == ("blocked", reason)
+            assert result["detail"] == driver._details[reason]
+
+    run(exercise)
+
+
+def test_version_check_reports_a_removed_probe_program_as_not_installed(fixture, monkeypatch):
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            # Removed between the component check and the version probe.
+            monkeypatch.setattr(driver, "_missing", lambda: ())
+            fixture.binary.unlink()
+            result = await driver.check()
+            assert (result["state"], result["reason"]) == ("blocked", "not-installed")
+            assert host.launches == []
+
+    run(exercise)
+
+
+@pytest.mark.parametrize(
+    ("program", "reason"),
+    [("gone", "not-installed"), ("unrunnable", "launch-failed")],
+)
+def test_launch_failure_names_a_removed_program(fixture, monkeypatch, program, reason):
+    node = fixture.root / "fixture-node"
+    if program == "unrunnable":
+        node.write_bytes(b"\x00\x01\x02\x03")
+        node.chmod(0o700)
+
+    async def no_version():
+        return None
+
+    async def exercise():
+        async with fixture.run(node=node) as (driver, host):
+            monkeypatch.setattr(driver, "_missing", lambda: ())
+            monkeypatch.setattr(driver, "_version", no_version)
+            result = await driver.check()
+            assert (result["state"], result["reason"]) == ("blocked", reason)
+
+    run(exercise)
+
+
+def test_check_reports_an_agent_that_exits_before_initialize(fixture):
+    configure(fixture.root, exit_on_initialize=True)
+
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            result = await driver.check()
+            assert (result["state"], result["reason"]) == ("blocked", "agent-exited")
+            assert result["detail"] == driver._details["agent-exited"]
+
+    run(exercise)
+
+
+@pytest.mark.parametrize(
     ("label", "reason"),
     [
         ("malformed", "stream-invalid"),
         ("lone-surrogate", "stream-invalid"),
         ("oversized", "stream-invalid"),
-        ("exit", "stream-invalid"),
+        ("exit", "agent-exited"),
         ("prompt-auth", "sign-in-needed"),
+        ("prompt-refused", "agent-refused"),
         ("prompt-auth-notify", "sign-in-needed"),
         ("changed-mode", "stream-invalid"),
         ("unknown-update", "stream-invalid"),

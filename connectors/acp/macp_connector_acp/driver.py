@@ -54,12 +54,19 @@ def _details(settings: AcpSettings) -> dict[ReasonCode, str]:
     return {
         "not-installed": f"A configured {label} launch component is missing or unusable.",
         "update-needed": f"The installed versions do not support the required {label} protocol.",
+        "version-check-failed": f"The {tool} version check did not report a version.",
+        "untested-version": (
+            f"The installed {label} version has not been tested with MACP. "
+            "Install a tested version."
+        ),
         "sign-in-needed": sign_in or "Sign in to the agent tool, then try again.",
         "login-mismatch": mismatch
         or "The agent tool reported a credential that managed sessions cannot use.",
         "folder-missing": "The managed session folder is unavailable.",
         "unsupported": f"This session configuration is unavailable for managed {label}.",
         "launch-failed": f"The managed {label} session could not be started.",
+        "agent-exited": f"The {label} program stopped unexpectedly.",
+        "agent-refused": f"{tool} refused the request.",
         "stream-invalid": f"The managed {label} connection was lost or returned invalid data.",
         "native-missing": f"{tool} could not find the saved native session.",
         "model-unavailable": f"{tool} could not select the requested model.",
@@ -128,7 +135,7 @@ def _rpc_reason(error: RpcError, *, load: bool = False) -> ReasonCode:
         return "sign-in-needed"
     if load and error.code == -32002:
         return "native-missing"
-    return "launch-failed"
+    return "agent-refused"
 
 
 def _environment(
@@ -265,6 +272,15 @@ class _Connection:
     async def failed(self) -> None:
         if not self.closing and not self.auth_failure:
             self.host.log(f"{self.settings.label} stream closed unexpectedly", fields={})
+            if self.rpc.eof:
+                try:
+                    status = await asyncio.wait_for(self.rpc.process.wait(), 1)
+                except Exception:
+                    pass
+                else:
+                    self.host.log(
+                        f"{self.settings.label} program exited", fields={"exitStatus": status}
+                    )
         if turn := self.turn:
             try:
                 await self._end_lost_turn(turn)
@@ -275,7 +291,10 @@ class _Connection:
         if self.cancel_expired and self.auth_failure is None and not self.rpc.reap_failed:
             await turn.events.end("interrupted", reason="interrupted")
         else:
-            await turn.events.end("failed", reason=self.auth_failure or "stream-invalid")
+            await turn.events.end("failed", reason=self.auth_failure or self._lost_reason())
+
+    def _lost_reason(self) -> ReasonCode:
+        return "agent-exited" if self.rpc.eof and not self.closing else "stream-invalid"
 
     def _settle(self, turn: _Turn) -> None:
         if turn.cancel_timer is not None:
@@ -526,7 +545,7 @@ class _Connection:
         try:
             return await self.rpc.request(method, params, _SETUP_TIMEOUT)
         except StreamError:
-            raise self.fail("stream-invalid") from None
+            raise self.fail(self._lost_reason()) from None
         except asyncio.TimeoutError:
             raise self.fail("timeout") from None
 
@@ -572,6 +591,15 @@ class AcpDriver:
 
     def _fail(self, code: ReasonCode) -> AcpError:
         return AcpError(code, self._details[code])
+
+    def _refused(self, error: RpcError, *, load: bool = False) -> AcpError:
+        """The failure for a refused request. An unspecific refusal names its error number."""
+        code = _rpc_reason(error, load=load)
+        detail = self._details[code]
+        if code == "agent-refused":
+            numbered = f"{detail.removesuffix('.')} (error {error.code})."
+            detail = numbered if len(numbered) <= _MAX_DETAIL else detail
+        return AcpError(code, detail)
 
     def _resolve(self, name: str) -> Path | None:
         """An absolute program as given, or a bare name's recorded path. Never searches PATH."""
@@ -633,7 +661,8 @@ class AcpDriver:
         except asyncio.TimeoutError:
             raise self._fail("timeout") from None
         except (OSError, RuntimeError, ValueError, KeyError):
-            raise self._fail("launch-failed") from None
+            usable = _usable(program, os.X_OK)
+            raise self._fail("version-check-failed" if usable else "not-installed") from None
         self._validated_cli = (key, version)
         return version
 
@@ -653,16 +682,16 @@ class AcpDriver:
             while chunk := await child.read_stdout(256):
                 output.extend(chunk)
                 if len(output) > 256:
-                    raise self._fail("update-needed")
+                    raise self._fail("version-check-failed")
             try:
                 match = probe.pattern.fullmatch(output.decode("ascii"))
             except UnicodeDecodeError:
                 match = None
             if await child.wait() != 0 or match is None:
-                raise self._fail("update-needed")
+                raise self._fail("version-check-failed")
             version = match[1]
             if not isinstance(version, str) or VERSION.fullmatch(version) is None:
-                raise self._fail("update-needed")
+                raise self._fail("version-check-failed")
             release = tuple(int(part) for part in version.split("."))
             if probe.minimum is not None and release < probe.minimum:
                 raise self._fail("update-needed")
@@ -684,10 +713,10 @@ class AcpDriver:
 
     async def _connect(self, sid: str, cwd: Path | None = None) -> _Connection:
         connection = _Connection(self.host, self.settings, self._fail)
+        program = self._program()
+        if program is None:
+            raise self._fail("not-installed")
         try:
-            program = self._program()
-            if program is None:
-                raise self._fail("not-installed")
             scratch = self.host.scratch(sid)
             process = await self.host.launch(
                 sid,
@@ -699,7 +728,9 @@ class AcpDriver:
         except AdapterError:
             raise
         except (OSError, RuntimeError, ValueError, KeyError):
-            raise self._fail("launch-failed") from None
+            # A program removed or made unusable after the check is not installed.
+            usable = _usable(program, os.X_OK)
+            raise self._fail("launch-failed" if usable else "not-installed") from None
         connection.rpc = Rpc(process, connection.incoming, connection.failed)
         try:
             hello = await connection.request(
@@ -731,7 +762,7 @@ class AcpDriver:
         except BaseException as error:
             await connection.close()
             if isinstance(error, RpcError):
-                raise self._fail(_rpc_reason(error)) from None
+                raise self._refused(error) from None
             raise
 
     async def check(self) -> Check:
@@ -817,10 +848,9 @@ class AcpDriver:
         except BaseException as error:
             await connection.close()
             if isinstance(error, RpcError):
-                reason = _rpc_reason(error, load=native_id is not None)
                 if spec["model"] is not None and error.code == -32602:
-                    reason = "model-unavailable"
-                raise self._fail(reason) from None
+                    raise self._fail("model-unavailable") from None
+                raise self._refused(error, load=native_id is not None) from None
             if isinstance(error, (OSError, RuntimeError, ValueError, KeyError)):
                 raise self._fail("launch-failed") from None
             raise

@@ -1975,6 +1975,26 @@
     }
   },
   {
+    "name": "process-event-ended-agent-exited",
+    "schema": "process/session-event",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "session/event",
+      "params": {
+        "sessionId": "ses_0123456789abcdef0123456789abcdef",
+        "event": {
+          "deliveryId": "dlv-1",
+          "seq": 1,
+          "at": "2026-12-07T09:00:00.000Z",
+          "kind": "ended",
+          "outcome": "failed",
+          "reason": "agent-exited"
+        }
+      }
+    }
+  },
+  {
     "name": "process-event-unknown-kind",
     "schema": "process/session-event",
     "valid": false,
@@ -2144,6 +2164,23 @@
         "data": {
           "reason": "sign-in-needed",
           "detail": "Sign in to the agent tool."
+        }
+      }
+    }
+  },
+  {
+    "name": "process-error-session-failure-agent-refused",
+    "schema": "process/error-response",
+    "valid": true,
+    "value": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "error": {
+        "code": -32000,
+        "message": "Session failure",
+        "data": {
+          "reason": "agent-refused",
+          "detail": "Codex refused the request (error 1001)."
         }
       }
     }

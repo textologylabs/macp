@@ -2737,6 +2737,78 @@
     }
   },
   {
+    "name": "session-blocked-untested-version",
+    "schema": "session",
+    "valid": true,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "state": "blocked",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      },
+      "reason": "untested-version",
+      "detail": "The installed Claude Code ACP adapter version has not been tested with MACP. Install a tested version."
+    }
+  },
+  {
+    "name": "session-blocked-version-check-failed",
+    "schema": "session",
+    "valid": true,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "state": "blocked",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      },
+      "reason": "version-check-failed",
+      "detail": "The Claude Code version check did not report a version."
+    }
+  },
+  {
     "name": "session-start-dry-run",
     "schema": "session-start",
     "valid": true,

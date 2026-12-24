@@ -98,6 +98,8 @@ class Rpc:
         self._write_lock = asyncio.Lock()
         self._close_task: asyncio.Task[None] | None = None
         self.dead = False
+        # The agent closed its output: it exited, not a read failure.
+        self.eof = False
         self.reaped = asyncio.Event()
         self.reap_failed = False
         self._reader = asyncio.create_task(self._read())
@@ -237,6 +239,7 @@ class Rpc:
                     for line in parts[1:-1]:
                         await self._dispatch(_decode(line))
                     buffer = bytearray(parts[-1])
+            self.eof = True
         except (Exception, asyncio.CancelledError):
             # Failure details may contain peer content, including credentials.
             pass
