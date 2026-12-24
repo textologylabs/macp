@@ -35,6 +35,8 @@ def test_only_documented_prompt_budget_is_accepted(case, budget):
         ("kiro", ["--node", "/node", "--kiro", "/kiro"]),
         ("kiro", []),
         ("codex", ["--node", "/node", "--claude", "/claude"]),
+        ("codex", ["--node", "/node"]),
+        ("guide", ["--node", "/node", "--claude", "/claude", "--codex", "/codex"]),
     ],
 )
 def test_each_case_takes_exactly_its_provider_tools(case, tools):
@@ -46,6 +48,18 @@ def test_each_case_takes_exactly_its_provider_tools(case, tools):
 def test_persistence_flag_is_claude_only(case):
     with pytest.raises(SystemExit, match="2"):
         launcher._parse([case, "--budget", "1", *_tools(case), "--no-persist"])
+
+
+@pytest.mark.parametrize("case", ["guide", "kiro"])
+def test_outside_fence_flag_is_codex_only(case):
+    with pytest.raises(SystemExit, match="2"):
+        launcher._parse([case, "--budget", "1", *_tools(case), "--outside-fence"])
+
+
+def test_outside_fence_flag_is_off_by_default_for_codex():
+    command = ["codex", "--budget", "1", *_tools("codex")]
+    assert launcher._parse(command).outside_fence is False
+    assert launcher._parse([*command, "--outside-fence"]).outside_fence is True
 
 
 @pytest.mark.parametrize("case", ["full", "recover"])
@@ -81,6 +95,9 @@ def test_child_environment_is_constructed_from_an_allowlist(monkeypatch, tmp_pat
     assert env["MACP_ACP_LIVE_ENTRY"] == "/entry"
     assert env["TMPDIR"] == env["MACP_ACP_LIVE_TMP"] == str(tmp_path)
     assert env["MACP_ACP_LIVE_FENCED"] == "1"
+    assert "MACP_ACP_LIVE_OUTSIDE_FENCE" not in env
+    outside = launcher._child_environment(tmp_path, tmp_path / "r.jsonl", "codex", {}, True)
+    assert (outside["MACP_ACP_LIVE_FENCED"], outside["MACP_ACP_LIVE_OUTSIDE_FENCE"]) == ("0", "1")
 
 
 @pytest.fixture
@@ -147,6 +164,29 @@ def test_fence_requires_the_agent_tool_state_grants(layout, monkeypatch, provide
         launcher.require_fence(root, results, False, provider)
 
 
+def test_fence_outside_checks_only_the_layout_for_codex(layout, monkeypatch):
+    root, results = layout
+
+    def check(*_):
+        raise AssertionError("sandbox_check runs only inside the fence")
+
+    monkeypatch.setattr(launcher, "_check_operation", lambda: check)
+    monkeypatch.setenv("MACP_ACP_LIVE_FENCED", "0")
+    with pytest.raises(RuntimeError, match="fenced launcher"):
+        launcher.require_fence(root, results, False, "codex")
+    with pytest.raises(RuntimeError, match="outside the write fence"):
+        launcher.require_fence(root, results, False, "codex", outside=True)
+    monkeypatch.setenv("MACP_ACP_LIVE_OUTSIDE_FENCE", "1")
+    launcher.require_fence(root, results, False, "codex", outside=True)
+    with pytest.raises(RuntimeError, match="outside the write fence"):
+        launcher.require_fence(root, results, False, "claude", outside=True)
+    with pytest.raises(RuntimeError, match="launcher layout"):
+        launcher.require_fence(root, results.with_suffix(".txt"), False, "codex", outside=True)
+    monkeypatch.setattr(launcher.sys, "platform", "linux")
+    with pytest.raises(RuntimeError, match="fenced launcher"):
+        launcher.require_fence(root, results, False, "codex", outside=True)
+
+
 def test_profile_grants_tool_state_and_keeps_configuration(layout):
     root, results = layout
     profile = launcher._profile(root, results, None, "codex")
@@ -161,19 +201,24 @@ def test_profile_grants_tool_state_and_keeps_configuration(layout):
 
 def test_codex_entry_must_match_the_pinned_package(monkeypatch, tmp_path):
     package = tmp_path / "codex-acp"
-    (package / "bin").mkdir(parents=True)
-    (package / "bin" / "codex-acp.js").touch()
+    (package / "dist").mkdir(parents=True)
+    (package / "dist" / "index.js").touch()
     metadata = {
-        "name": "@zed-industries/codex-acp",
+        "name": "@agentclientprotocol/codex-acp",
         "version": launcher.CODEX_VERSION,
-        "bin": {"codex-acp": "bin/codex-acp.js"},
+        "bin": {"codex-acp": "dist/index.js"},
     }
     (package / "package.json").write_text(launcher.json.dumps(metadata))
     monkeypatch.setattr(launcher, "CODEX_PACKAGE", package.resolve())
-    assert launcher._codex_entry() == package.resolve() / "bin" / "codex-acp.js"
-    (package / "package.json").write_text(launcher.json.dumps({**metadata, "version": "0.0.1"}))
-    with pytest.raises(ValueError, match="pinned package"):
-        launcher._codex_entry()
+    assert launcher._codex_entry() == package.resolve() / "dist" / "index.js"
+    for changed in (
+        {"version": "0.0.1"},
+        {"name": "@zed-industries/codex-acp"},
+        {"bin": {"codex-acp": "bin/codex-acp.js"}},
+    ):
+        (package / "package.json").write_text(launcher.json.dumps({**metadata, **changed}))
+        with pytest.raises(ValueError, match="pinned package"):
+            launcher._codex_entry()
 
 
 def test_persistent_bucket_rejects_symlink_collision(layout, monkeypatch):
@@ -274,6 +319,34 @@ def test_main_passes_only_the_case_provider_tools(layout, monkeypatch):
 
     monkeypatch.setattr(launcher.subprocess, "run", run)
     assert launcher.main(["kiro", "--budget", "1", "--kiro", "/kiro"]) == 0
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_main_runs_codex_outside_the_fence_only_when_asked(layout, monkeypatch, outside):
+    python = launcher.TREE / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch(mode=0o700)
+    sandbox = launcher.TREE / "sandbox-exec"
+    sandbox.touch(mode=0o700)
+    monkeypatch.setattr(launcher, "SANDBOX_EXEC", sandbox)
+    monkeypatch.setattr(launcher, "_codex_entry", lambda: launcher.TREE / "entry.js")
+    monkeypatch.setattr(launcher, "_executable", lambda path: path)
+
+    def run(command, *, env, **options):
+        if outside:
+            assert command[0] == str(python) and str(sandbox) not in command
+        else:
+            assert command[:2] == [str(sandbox), "-p"] and command[3] == str(python)
+        assert command[-4:] == ["--acp-live-case", "codex", "--acp-live-budget", "1"]
+        assert env["MACP_ACP_LIVE_FENCED"] == ("0" if outside else "1")
+        assert env.get("MACP_ACP_LIVE_OUTSIDE_FENCE") == ("1" if outside else None)
+        assert (env["MACP_ACP_LIVE_NODE"], env["MACP_ACP_LIVE_CODEX"]) == ("/node", "/codex")
+        return launcher.subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launcher.subprocess, "run", run)
+    flags = ["--outside-fence"] if outside else []
+    command = ["codex", "--budget", "1", "--node", "/node", "--codex", "/codex", *flags]
+    assert launcher.main(command) == 0
 
 
 DARWIN_PROBE = """

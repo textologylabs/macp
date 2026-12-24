@@ -296,6 +296,7 @@ def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup
             for connector, level in (
                 ("macp.codex", "bypass"),
                 ("macp.codex", "allow-edits"),
+                ("macp.codex", "ask"),
                 ("macp.kiro", "allow-edits"),
                 ("macp.claude-code", "plan"),
             ):
@@ -321,10 +322,10 @@ def test_session_start_takes_only_a_level_the_provider_declares(workspace, setup
             status, result = client.call(
                 "POST",
                 _START,
-                dict(request, connector="macp.codex", permissions="ask", dryRun=True),
+                dict(request, connector="macp.codex", permissions="read-only", dryRun=True),
             )
             assert status == 200
-            # Codex runs in its own approval preset, which runs commands without asking.
+            # Codex runs commands in its read-only sandbox without asking.
             assert {item["code"] for item in result["warnings"]} == {
                 "permission-preset",
                 "runs-commands",

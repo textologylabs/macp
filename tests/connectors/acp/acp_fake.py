@@ -18,6 +18,7 @@ CONFIG = ".acp-fake.json"
 WIRE = ".acp-fake-wire.jsonl"
 DESCENDANT_LOCK = ".acp-fake-descendant"
 # The session modes the fake agent lists; session/new and session/load honour any of them.
+# A configured "modes" list replaces them for session/new and session/load.
 MODES = ("default", "acceptEdits", "plan")
 IGNORE_CANCEL = {"cancel-ignore", "no-deny-ignore", "auth-loss-ignore"}
 TWO_PERMISSIONS = {"two-permissions", "withdraw-pending", "withdraw-decided"}
@@ -301,11 +302,13 @@ class Peer:
             self.finish()
 
     @staticmethod
-    def mode(mode: str) -> dict:
+    def mode(mode: str, listed: tuple[str, ...] | list[str] = MODES) -> dict:
         return {
             "modes": {
                 "currentModeId": mode,
-                "availableModes": [{"id": name, "name": name, "description": ""} for name in MODES],
+                "availableModes": [
+                    {"id": name, "name": name, "description": ""} for name in listed
+                ],
             }
         }
 
@@ -321,7 +324,10 @@ class Peer:
             self.result(
                 identifier,
                 protocolVersion=1,
-                agentInfo={"name": "fixture", "version": "0.109.0"},
+                agentInfo={
+                    "name": "fixture",
+                    "version": self.settings.get("agent_version", "0.109.0"),
+                },
                 authMethods=[],
                 agentCapabilities={"loadSession": True, "sessionCapabilities": {"list": {}}},
             )
@@ -352,16 +358,17 @@ class Peer:
                     )
                     self.text("replayed assistant")
             mode = self.settings.get("mode", "default")
+            listed = self.settings.get("modes", MODES)
             if not self.settings.get("ignore_mode_request"):
                 for option in params.get("configOptions", []):
-                    if option.get("configId") == "mode" and option.get("value") in MODES:
+                    if option.get("configId") == "mode" and option.get("value") in listed:
                         mode = option["value"]
             reported_id = (
                 self.settings.get("load_id", self.native_id)
                 if method == "session/load"
                 else self.native_id
             )
-            modes = {} if self.settings.get("no_modes") else self.mode(mode)
+            modes = {} if self.settings.get("no_modes") else self.mode(mode, listed)
             self.result(identifier, sessionId=reported_id, **modes)
         elif method in {"session/set_mode", "session/set_config_option"}:
             requested = params.get("modeId") if method == "session/set_mode" else "default"

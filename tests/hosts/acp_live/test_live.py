@@ -61,6 +61,9 @@ _READY_PROMPT = (
     "Use no tools. Reply with only the word READY, without quotes, markdown, or other text."
 )
 _SIGN_IN = {"sign-in-needed", "login-mismatch"}
+# Session-update kinds the evidence may name: short lowercase labels, never provider text.
+_UPDATE_KIND = re.compile(r"[a-z_]{1,48}")
+_MAX_UPDATE_KINDS = 16
 
 
 @dataclass(frozen=True)
@@ -99,8 +102,8 @@ def program_wrappers(root, launch):
     supplied installation through the tap; the manifest's arguments follow it. For Claude
     and Codex that is the interpreter, `node`, and the harness-local adapter entry is
     recorded as it is, so the connector starts `node <entry>` as on a real install. Kiro's
-    wrapper runs the supplied `kiro-cli`. Claude Code's CLI, which the version check and the
-    adapter start themselves, is recorded as supplied, outside the tap.
+    wrapper runs the supplied `kiro-cli`. Claude Code's and Codex's CLIs, which the version
+    check and the adapter start themselves, are recorded as supplied, outside the tap.
     """
     tools = launch.tools
     folder = root / "bin"
@@ -114,6 +117,8 @@ def program_wrappers(root, launch):
     }
     if launch.provider == "claude":
         programs["claude"] = tools["claude"]
+    else:
+        programs["codex"] = tools["codex"]
     return programs
 
 
@@ -305,6 +310,7 @@ class Capture:
         self.exits = {}
         self.refusals = []
         self.replies = {}
+        self.update_kinds = set()
         self.connectors = []
         self.providers = []
         self.bindings = []
@@ -391,6 +397,14 @@ class Capture:
         method, params = entry.get("method"), _object(entry.get("params"))
         if method is None and isinstance(entry.get("reply"), str):
             self.replies.setdefault(entry["reply"], []).append(entry)
+        kind = entry.get("update")
+        if (
+            method == "session/update"
+            and isinstance(kind, str)
+            and _UPDATE_KIND.fullmatch(kind) is not None
+            and len(self.update_kinds) < _MAX_UPDATE_KINDS
+        ):
+            self.update_kinds.add(kind)
         pending = self.pending
         if pending is not None and method == "session/request_permission":
             call = _object(params.get("toolCall"))
@@ -499,6 +513,8 @@ class Harness:
         registry.record_programs(self.store, self.manifest, self.programs)
         service.ensure_direct_endpoint("worker", "direct", "topic", guided=True)
         claude = self.launch.provider == "claude"
+        # Codex opens at its most restrictive level, so the probe edits nothing.
+        level = "read-only" if self.launch.provider == "codex" else "ask"
         session = self.runtime.call(
             lambda manager: manager.create(
                 self.owner,
@@ -509,6 +525,7 @@ class Harness:
                 connector=self.provider_id,
                 driver_version=_ADAPTER_VERSION if claude else None,
                 declared_capabilities={"guide.plan": True} if claude else None,
+                permissions=level,
             )
         )
         self.session_id, self.native_id = session["id"], session["native_id"]
@@ -517,6 +534,8 @@ class Harness:
         self.connector(agent=opened)
         if not required:
             return session
+        if not opened:
+            self.log("open", ready=False, reason=session["reason"])
         _require(opened, "Managed ACP session did not open")
         self.log("open", ready=True)
         return session
@@ -965,6 +984,11 @@ class Harness:
                 outcome = "auth-needed"
             else:
                 outcome = "open-failed"
+        # Codes only: the prompt reply's JSON-RPC error number and the update kinds seen.
+        prompted = replies.get("session/prompt", [])
+        error = prompted[-1].get("error") if prompted else None
+        observations["promptError"] = error if isinstance(error, int) else None
+        observations["updateKinds"] = sorted(self.capture.update_kinds)
         self.log("codex-probe", outcome=outcome, **observations)
 
 
@@ -978,10 +1002,11 @@ def live(request, monkeypatch):
     _require(provider == CASE_PROVIDERS.get(case), "Use the fenced ACP live launcher")
     tools = [*PROVIDER_TOOLS[provider], *(["entry"] if provider != "kiro" else [])]
     values = [os.environ.get(f"MACP_ACP_LIVE_{key.upper()}") for key in ("tmp", "results", *tools)]
-    _require(
-        all(values) and os.environ.get("MACP_ACP_LIVE_FENCED") == "1",
-        "Use the fenced ACP live launcher",
+    fenced = os.environ.get("MACP_ACP_LIVE_FENCED") == "1"
+    outside = (
+        not fenced and provider == "codex" and os.environ.get("MACP_ACP_LIVE_OUTSIDE_FENCE") == "1"
     )
+    _require(all(values) and (fenced or outside), "Use the fenced ACP live launcher")
     root, results, *paths = (Path(value) for value in values)
     _require(
         root.is_absolute()
@@ -996,7 +1021,7 @@ def live(request, monkeypatch):
         "ACP live launch paths did not meet the in-worktree bounds",
     )
     persist = case in {"full", "recover"} and not request.config.getoption("--no-persist")
-    require_fence(root, results, persist, provider)
+    require_fence(root, results, persist, provider, outside)
     with results.open("x", encoding="utf-8"):
         pass
     tap = root / "tap"
@@ -1010,6 +1035,7 @@ def live(request, monkeypatch):
         provider=provider,
         budget=budget,
         persist=persist if provider == "claude" else None,
+        fenced=fenced,
     )
     try:
         yield harness

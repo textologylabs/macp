@@ -134,11 +134,27 @@ def test_claude_provider_package_opens_and_answers_through_the_connector(root, m
     assert live.programs["claude-agent-acp"] == entry
 
 
+def _codex(root):
+    """A Codex CLI that reports a version the manifest accepts."""
+    return _script(root / "codex", 'printf "codex-cli 0.172.0\\n"')
+
+
+def _codex_agent(root):
+    """Make the scripted agent, which reads its settings beside its entry, report the tested
+    adapter version and Codex's modes."""
+    modes = ["read-only", "workspace-write", "agent", "agent-full-access"]
+    settings = {"agent_version": "2.18.0", "modes": modes}
+    (root / ".acp-fake.json").write_text(json.dumps(settings))
+
+
 def test_codex_probe_records_a_turn(root, monkeypatch):
-    tools = {"node": Path(sys.executable), "entry": _entry(root, "codex-acp.js")}
+    _codex_agent(root)
+    codex = _codex(root)
+    tools = {"node": Path(sys.executable), "entry": _entry(root, "codex-acp.js"), "codex": codex}
     live = _harness(root, monkeypatch, "codex", tools)
     with Service(live.workspace, sessions=live.config) as service:
-        live.probe(live.open(service, required=False))
+        session = live.open(service, required=False)
+        live.probe(session)
     probe = _evidence(live)["codex-probe"]
     assert probe["outcome"] == "turn-answered"
     assert (probe["spawned"], probe["initialize"], probe["sessionNew"]) == (
@@ -146,20 +162,30 @@ def test_codex_probe_records_a_turn(root, monkeypatch):
         "answered",
         "answered",
     )
+    assert probe["promptError"] is None
+    assert "agent_message_chunk" in probe["updateKinds"]
+    assert probe["updateKinds"] == sorted(probe["updateKinds"])
+    # The probe opens Codex at its most restrictive level.
+    assert session["permissions"] == "read-only"
     assert live.expected_prompts == live.capture.prompts == 1
     assert _packaged_settings(live) == _repository_settings("codex")
-    assert set(live.programs) == {"codex-acp", "node"}
+    # The Codex CLI is recorded as supplied, outside the tap.
+    assert set(live.programs) == {"codex-acp", "node", "codex"}
+    assert live.programs["codex"] == codex
 
 
 def test_codex_probe_records_an_adapter_that_stops_before_initialize(root, monkeypatch):
     entry = root / "codex-acp.js"
     entry.write_text("raise SystemExit(3)\n")
     entry.chmod(0o700)
-    live = _harness(root, monkeypatch, "codex", {"node": Path(sys.executable), "entry": entry})
+    tools = {"node": Path(sys.executable), "entry": entry, "codex": _codex(root)}
+    live = _harness(root, monkeypatch, "codex", tools)
     with Service(live.workspace, sessions=live.config) as service:
         live.probe(live.open(service, required=False))
     evidence = _evidence(live)
     assert evidence["codex-probe"]["outcome"] == "adapter-stopped-before-initialize"
     assert evidence["codex-probe"]["openReason"] is not None
+    assert evidence["codex-probe"]["promptError"] is None
+    assert evidence["codex-probe"]["updateKinds"] == []
     assert evidence["connector"]["hostLaunched"] is True
     assert live.expected_prompts == live.capture.prompts == 0

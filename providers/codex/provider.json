@@ -17,7 +17,39 @@
       "command": [
         "node",
         "{program:codex-acp}"
-      ]
+      ],
+      "environment": {
+        "CODEX_PATH": "{program:codex}"
+      },
+      "toolVersion": {
+        "command": [
+          "codex",
+          "--version"
+        ],
+        "pattern": "codex-cli ([0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5})\\s*",
+        "minimum": "0.166.0"
+      },
+      "agentVersion": {
+        "minimum": "2.18.0",
+        "maximum": "2.18.0"
+      },
+      "permissionLevels": {
+        "read-only": {
+          "mode": "read-only"
+        },
+        "workspace": {
+          "mode": "workspace-write"
+        },
+        "auto": {
+          "mode": "agent"
+        },
+        "full-access": {
+          "mode": "agent-full-access"
+        }
+      },
+      "usageSource": "codex-acp",
+      "label": "Codex ACP",
+      "tool": "Codex"
     }
   },
   "requires": {
@@ -25,19 +57,59 @@
     "programs": [
       "codex-acp",
       "node"
-    ]
+    ],
+    "versions": {
+      "codex-acp": {
+        "package": "@agentclientprotocol/codex-acp",
+        "minimum": "2.18.0",
+        "maximum": "2.18.0"
+      }
+    }
   },
-  "capabilities": {},
+  "capabilities": {
+    "keepalive": {
+      "major": 1,
+      "minor": 0
+    }
+  },
   "permissionLevels": [
     {
-      "id": "ask",
-      "label": "Codex settings",
-      "description": "Codex follows its own approval settings. By default it edits files and runs commands in the working folder without asking.",
+      "id": "read-only",
+      "label": "Read only",
+      "description": "Codex reads files and runs commands in a read-only sandbox without asking. It asks before it edits files, uses the network or needs more access.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    },
+    {
+      "id": "workspace",
+      "label": "Workspace",
+      "description": "Codex edits files and runs commands in its folder without asking. It asks before it writes outside the folder or uses the network.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    },
+    {
+      "id": "auto",
+      "label": "Auto review",
+      "description": "Codex runs what its own review finds safe without asking, including commands, and asks about the rest.",
+      "approves": [],
+      "changeable": true,
+      "runsCommandsWithoutAsking": true
+    },
+    {
+      "id": "full-access",
+      "label": "Full access",
+      "description": "Codex runs every command and edits any file without asking, with network access.",
       "approves": [],
       "changeable": true,
       "runsCommandsWithoutAsking": true
     }
   ],
+  "keepalive": {
+    "intervalSeconds": 300,
+    "onIdle": "away"
+  },
   "setup": [
     {
       "kind": "install",
@@ -51,7 +123,7 @@
     },
     {
       "kind": "install",
-      "url": "https://github.com/agentclientprotocol/codex-acp",
+      "url": "https://github.com/agentclientprotocol/codex-acp#installation",
       "program": "codex-acp",
       "label": "Codex ACP adapter"
     },

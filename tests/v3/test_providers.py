@@ -109,7 +109,7 @@ def test_builtin_packs_declare_their_permission_levels():
     }
     assert levels == {
         "macp.claude-code": ["ask", "allow-edits", "auto", "bypass"],
-        "macp.codex": ["ask"],
+        "macp.codex": ["read-only", "workspace", "auto", "full-access"],
         "macp.kiro": ["ask", "trust-all"],
     }
     # MACP cannot classify Codex edits yet, so Codex offers no level that approves them.
@@ -124,7 +124,7 @@ def test_builtin_packs_declare_their_permission_levels():
     }
     assert runs_commands == {
         "macp.claude-code": {"ask": False, "allow-edits": True, "auto": True, "bypass": True},
-        "macp.codex": {"ask": True},
+        "macp.codex": {"read-only": True, "workspace": True, "auto": True, "full-access": True},
         "macp.kiro": {"ask": False, "trust-all": True},
     }
     for provider_id in _BUILTIN:
@@ -141,6 +141,13 @@ def test_builtin_packs_declare_their_permission_levels():
         "auto": {"mode": "auto"},
         "bypass": {"mode": "bypassPermissions"},
     }
+    codex = _fixture("macp.codex")
+    assert codex["connector"]["settings"]["permissionLevels"] == {
+        "read-only": {"mode": "read-only"},
+        "workspace": {"mode": "workspace-write"},
+        "auto": {"mode": "agent"},
+        "full-access": {"mode": "agent-full-access"},
+    }
     options = claude["connector"]["settings"]["sessionMeta"]["claudeCode"]["options"]
     assert options["allowDangerouslySkipPermissions"] is True
     assert registry.approves(_fixture("macp.kiro"), "trust-all") == {"command", "edit", "other"}
@@ -153,7 +160,7 @@ def test_builtin_packs_declare_keepalive():
     }
     assert policies == {
         "macp.claude-code": {"intervalSeconds": 300, "onIdle": "away"},
-        "macp.codex": None,
+        "macp.codex": {"intervalSeconds": 300, "onIdle": "away"},
         "macp.kiro": {"intervalSeconds": 300, "onIdle": "away"},
     }
     for provider_id in _BUILTIN:
@@ -450,7 +457,8 @@ def test_a_pack_without_levels_offers_the_fallback_levels(tmp_path):
 
 
 def test_keepalive_policy_needs_the_capability(tmp_path):
-    manifest = _fixture("macp.codex")
+    manifest = {key: value for key, value in _fixture("macp.codex").items() if key != "keepalive"}
+    manifest["capabilities"] = {}
     assert registry.keepalive_policy(manifest) is None
     assert registry.keepalive_policy(None) is None
     policy = {"intervalSeconds": 60, "onIdle": "reload"}

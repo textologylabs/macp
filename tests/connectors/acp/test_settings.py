@@ -96,6 +96,26 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
     assert settings.command and all(settings.command)
 
 
+def test_codex_settings_run_the_recorded_cli_through_the_adapter():
+    manifest = json.loads((_ROOT / "providers" / "codex" / "provider.json").read_bytes())
+    settings = parse_settings(manifest["connector"]["settings"])
+    assert settings.command == ("node", "{program:codex-acp}")
+    assert settings.environment == {"CODEX_PATH": "{program:codex}"}
+    assert settings.tool_version is not None
+    match = settings.tool_version.pattern.fullmatch("codex-cli 0.172.0\n")
+    assert match is not None and match[1] == "0.172.0"
+    assert settings.tool_version.minimum == (0, 166, 0)
+    assert settings.agent_version == AgentVersion((2, 18, 0), (2, 18, 0))
+    assert set(settings.references()) == {"node", "codex-acp", "codex"}
+    assert settings.level_modes == {
+        "read-only": "read-only",
+        "workspace": "workspace-write",
+        "auto": "agent",
+        "full-access": "agent-full-access",
+    }
+    assert settings.auth is None and settings.initial_mode is None and not settings.actions
+
+
 @pytest.mark.parametrize(
     ("settings", "name"),
     [

@@ -1,4 +1,8 @@
-"""Launch one opt-in ACP live case under a Darwin filesystem write fence."""
+"""Launch one opt-in ACP live case under a Darwin filesystem write fence.
+
+The Codex case alone can run outside the fence with --outside-fence, off by default, to tell a
+fence problem from an adapter problem.
+"""
 
 import argparse
 import ctypes
@@ -31,11 +35,11 @@ CASE_BUDGETS = {
 }
 CASE_PROVIDERS = {case: "claude" for case in CASE_BUDGETS} | {"kiro": "kiro", "codex": "codex"}
 # The executables each provider's launch needs, as launcher options.
-PROVIDER_TOOLS = {"claude": ("node", "claude"), "kiro": ("kiro",), "codex": ("node",)}
+PROVIDER_TOOLS = {"claude": ("node", "claude"), "kiro": ("kiro",), "codex": ("node", "codex")}
 PERSISTENT_CASES = {"full", "recover"}
 PACKAGE = HERE / "node_modules" / "@agentclientprotocol" / "claude-agent-acp"
-CODEX_PACKAGE = HERE / "node_modules" / "@zed-industries" / "codex-acp"
-CODEX_VERSION = "0.16.0"
+CODEX_PACKAGE = HERE / "node_modules" / "@agentclientprotocol" / "codex-acp"
+CODEX_VERSION = "2.18.0"
 TRANSCRIPT_NAME = "01234567-89ab-cdef-0123-456789abcdef.jsonl"
 
 
@@ -146,10 +150,17 @@ def _check_operation():
     return operation
 
 
-def require_fence(run_root: Path, results: Path, persist: bool, provider: str = "claude") -> None:
-    """Fail closed before the fixture creates a result, store, or vendor process."""
-    if sys.platform != "darwin" or os.environ.get("MACP_ACP_LIVE_FENCED") != "1":
+def require_fence(
+    run_root: Path, results: Path, persist: bool, provider: str = "claude", outside: bool = False
+) -> None:
+    """Fail closed before the fixture creates a result, store, or vendor process.
+
+    Outside the fence, only the Codex case runs, and only the layout is checked.
+    """
+    if sys.platform != "darwin" or (not outside and os.environ.get("MACP_ACP_LIVE_FENCED") != "1"):
         raise RuntimeError("The ACP live test requires the Darwin fenced launcher")
+    if outside and (provider != "codex" or os.environ.get("MACP_ACP_LIVE_OUTSIDE_FENCE") != "1"):
+        raise RuntimeError("Only the launcher's Codex case runs outside the write fence")
     if (
         run_root.parent != TREE
         or not run_root.name.startswith(".live-")
@@ -161,6 +172,8 @@ def require_fence(run_root: Path, results: Path, persist: bool, provider: str = 
         or results.exists()
     ):
         raise RuntimeError("The ACP live paths are outside the launcher layout")
+    if outside:
+        return
 
     # The path filter checks existing vnodes. Missing paths report denial even
     # outside the sandbox, so probe existing parents as well as sensitive files.
@@ -226,15 +239,15 @@ def _entry() -> Path:
 
 
 def _codex_entry() -> Path:
-    entry = CODEX_PACKAGE / "bin" / "codex-acp.js"
+    entry = CODEX_PACKAGE / "dist" / "index.js"
     metadata = CODEX_PACKAGE / "package.json"
     if not entry.is_file() or entry.resolve() != entry or metadata.resolve() != metadata:
         raise ValueError("Install the pinned Codex ACP adapter into the worktree with npm ci")
     package = json.loads(metadata.read_text(encoding="utf-8"))
     if (
-        package.get("name") != "@zed-industries/codex-acp"
+        package.get("name") != "@agentclientprotocol/codex-acp"
         or package.get("version") != CODEX_VERSION
-        or package.get("bin") != {"codex-acp": "bin/codex-acp.js"}
+        or package.get("bin") != {"codex-acp": "dist/index.js"}
     ):
         raise ValueError("The installed Codex ACP adapter does not match the pinned package")
     return entry
@@ -247,7 +260,9 @@ def _parse(argv):
     parser.add_argument("--node", type=Path)
     parser.add_argument("--claude", type=Path)
     parser.add_argument("--kiro", type=Path)
+    parser.add_argument("--codex", type=Path)
     parser.add_argument("--no-persist", action="store_true")
+    parser.add_argument("--outside-fence", action="store_true")
     args = parser.parse_args(argv)
     if args.budget != CASE_BUDGETS[args.case]:
         parser.error(f"{args.case} requires --budget {CASE_BUDGETS[args.case]}")
@@ -256,8 +271,10 @@ def _parse(argv):
     provider = CASE_PROVIDERS[args.case]
     if args.no_persist and provider != "claude":
         parser.error("--no-persist applies to the Claude cases only")
+    if args.outside_fence and args.case != "codex":
+        parser.error("--outside-fence applies to the codex case only")
     tools = PROVIDER_TOOLS[provider]
-    for tool in ("node", "claude", "kiro"):
+    for tool in ("node", "claude", "kiro", "codex"):
         given = getattr(args, tool) is not None
         if given != (tool in tools):
             needed = " ".join(f"--{name}" for name in tools)
@@ -265,9 +282,10 @@ def _parse(argv):
     return args
 
 
-def _child_environment(root, results, provider, tools):
+def _child_environment(root, results, provider, tools, outside=False):
     home = _home()
     name = pwd.getpwuid(os.geteuid()).pw_name
+    fence = {"MACP_ACP_LIVE_FENCED": "0", "MACP_ACP_LIVE_OUTSIDE_FENCE": "1"} if outside else {}
     return {
         "HOME": str(home),
         "USER": name,
@@ -281,6 +299,7 @@ def _child_environment(root, results, provider, tools):
         "MACP_ACP_LIVE_FENCED": "1",
         "MACP_ACP_LIVE_PROVIDER": provider,
         **{f"MACP_ACP_LIVE_{name.upper()}": str(path) for name, path in tools.items()},
+        **fence,
     }
 
 
@@ -312,10 +331,12 @@ def main(argv=None) -> int:
             bucket = _bucket(root) if args.case in PERSISTENT_CASES else None
             if bucket is not None and os.path.lexists(bucket):
                 raise ValueError("The fresh Claude transcript bucket already exists")
+            # Outside the fence, only the Codex case runs, without sandbox-exec.
+            fence = []
+            if not args.outside_fence:
+                fence = [str(SANDBOX_EXEC), "-p", _profile(root, results, bucket, provider)]
             command = [
-                str(SANDBOX_EXEC),
-                "-p",
-                _profile(root, results, bucket, provider),
+                *fence,
                 str(python),
                 "-B",
                 "-m",
@@ -337,7 +358,7 @@ def main(argv=None) -> int:
             status = subprocess.run(
                 command,
                 cwd=TREE,
-                env=_child_environment(root, results, provider, tools),
+                env=_child_environment(root, results, provider, tools, args.outside_fence),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
