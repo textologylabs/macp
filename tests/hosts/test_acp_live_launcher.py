@@ -221,6 +221,22 @@ def test_codex_entry_must_match_the_pinned_package(monkeypatch, tmp_path):
             launcher._codex_entry()
 
 
+def test_harness_pins_each_adapter_inside_its_shipped_tested_range():
+    # The live cases must run the adapter version the shipped manifest accepts, or the
+    # connector refuses it with update-needed or untested-version before any turn.
+    pins = launcher.json.loads((launcher.HERE / "package.json").read_text())["dependencies"]
+    providers = launcher.HERE.parents[2] / "providers"
+    checked = {}
+    for folder in ("claude-code", "codex"):
+        manifest = launcher.json.loads((providers / folder / "provider.json").read_text())
+        for tested in manifest["requires"]["versions"].values():
+            checked[tested["package"]] = pins[tested["package"]]
+            release = [tuple(map(int, tested[end].split("."))) for end in ("minimum", "maximum")]
+            pinned = tuple(map(int, pins[tested["package"]].split(".")))
+            assert release[0] <= pinned <= release[1]
+    assert checked["@agentclientprotocol/codex-acp"] == launcher.CODEX_VERSION
+
+
 def test_persistent_bucket_rejects_symlink_collision(layout, monkeypatch):
     monkeypatch.setattr(launcher, "_check_operation", lambda: lambda *_: True)
     root, results = layout
