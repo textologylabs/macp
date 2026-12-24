@@ -95,6 +95,10 @@ class ActionRule:
     path: str | None = None
     strings: tuple[str, ...] = ()
     flags: tuple[str, ...] = ()
+    # Command fields that may carry a string or number and do not change what runs.
+    extras: tuple[str, ...] = ()
+    # Where a command without the cwd field runs: the session folder, or unknown.
+    cwd_fallback: Literal["session"] | None = None
 
 
 @dataclass(frozen=True)
@@ -349,10 +353,20 @@ def _action(value: object) -> ActionRule:
     entry = _object(value, "actions")
     action = entry.get("action")
     if action == "command":
+        command = _text(entry.get("command"), "actions")
+        cwd = _text(entry.get("cwd"), "actions")
+        extras = _texts(entry.get("extras", []), "actions")
+        if {command, cwd} & set(extras):
+            raise SettingsError("actions")
+        fallback = entry.get("cwdFallback")
+        if fallback not in (None, "session"):
+            raise SettingsError("actions")
         return ActionRule(
             "command",
-            command=_text(entry.get("command"), "actions"),
-            cwd=_text(entry.get("cwd"), "actions"),
+            command=command,
+            cwd=cwd,
+            extras=extras,
+            cwd_fallback="session" if fallback == "session" else None,
         )
     if action == "edit":
         return ActionRule(

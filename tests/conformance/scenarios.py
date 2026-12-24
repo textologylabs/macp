@@ -330,7 +330,8 @@ async def S16_permission_allow_and_deny(case):
         assert settled["id"] == started["id"]
         assert settled["title"] == started["title"]
         if case.peer.permission_activity_has_detail:
-            assert settled["detail"] == {**started["detail"], "result": expected}
+            result = {"result": expected} if case.peer.permission_activity_detail_result else {}
+            assert settled["detail"] == {**started["detail"], **result}
         else:
             assert "detail" not in started and "detail" not in settled
         assert case.session(session)["state"] == "ready"

@@ -22,6 +22,7 @@ from macp_connector_acp.settings import parse_settings
 from macpd.agentops import private
 from macpd.agentops.credentials import TOKEN_ENV
 from macpd.api import Service, bootstrap_workspace
+from macpd.ledger import views
 from macpd.sessions.manager import SessionManager
 from macpd.sessions.runtime import SessionConfig
 from macpd.store.wire import WireError
@@ -287,6 +288,38 @@ def test_reused_acp_process_binds_each_guide_to_its_live_delivery(managed, bindi
         with store.condition, pytest.raises(WireError) as reaped:
             private.begin(store, credentials, token)
         assert reaped.value.code == "unauthorized"
+
+
+def test_remembered_claude_bash_card_approves_the_identical_next_call(managed):
+    project, workspace, config = managed
+    configure(project, scenario="real-shape")
+    with Service(workspace, sessions=config) as service:
+        store = service._store
+        runtime, owner, _ = _open(service, workspace, project)
+        message = _post(store, runtime, owner, 0)
+        _, card = _wait(store, message, terminal=False)
+        with store.condition:
+            (request,) = views.permission_requests(store, owner)["requests"]
+        assert request["id"] == card
+        assert request["action"] == {"kind": "command"}
+        assert request["summary"] == "mkdir -p probe"
+        assert request["detail"]["command"] == "mkdir -p probe"
+        assert Path(request["detail"]["cwd"]).resolve() == project.resolve()
+        assert request["suggestedRule"] == {
+            "kind": "command",
+            "command": "mkdir -p probe",
+            "cwd": str(project.resolve()),
+        }
+        runtime.call(lambda manager: manager.decide(owner, card, "allow", remember=True))
+        _closing_reply(store, _wait(store, message, terminal=True))
+        message = _post(store, runtime, owner, 1)
+        _closing_reply(store, _wait(store, message, terminal=True))
+        with store.condition:
+            rows = store.rows("SELECT state, rule FROM permission_requests ORDER BY created")
+        assert [row["state"] for row in rows] == ["allowed", "allowed"]
+        # The remembered rule settled the second call without a card.
+        assert rows[0]["rule"] is not None and rows[1]["rule"] == rows[0]["rule"]
+        runtime.call(lambda manager: manager.shutdown())
 
 
 def _has_group(pid):

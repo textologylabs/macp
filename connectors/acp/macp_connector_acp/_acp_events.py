@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any, Literal, TypedDict
 
 from macpd.sessions.adapter import (
@@ -211,18 +211,35 @@ def _text(value: str) -> bool:
     return bool(value.strip()) and "\0" not in value
 
 
+def _extra(value: object) -> bool:
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
+
 def _classify(
     tool: str,
     value: dict[str, Any],
     actions: Mapping[str, ActionRule],
+    folder: Path | None = None,
 ) -> tuple[ActionKind, ActionDetail]:
     rule = actions.get(tool)
     # The shell can change directories across calls; the session folder
-    # cannot corroborate a missing native working directory.
+    # stands in for a missing native working directory only when the rule
+    # says the agent returns there after each command.
     if rule is not None and rule.action == "command":
         assert rule.command is not None and rule.cwd is not None
-        if set(value) <= {rule.command, rule.cwd}:
-            command, directory = value.get(rule.command), value.get(rule.cwd)
+        extras = set(rule.extras)
+        if set(value) <= {rule.command, rule.cwd} | extras and all(
+            _extra(value[name]) for name in extras & set(value)
+        ):
+            command = value.get(rule.command)
+            directory = value.get(rule.cwd)
+            if (
+                rule.cwd not in value
+                and rule.cwd_fallback == "session"
+                and folder is not None
+                and folder.is_absolute()
+            ):
+                directory = str(folder)
             if (
                 isinstance(command, str)
                 and _text(command)
@@ -269,12 +286,14 @@ class AcpTurn:
         *,
         service_enabled: bool,
         settings: AcpSettings,
+        folder: Path | None = None,
     ) -> None:
         self.delivery = delivery
         self.sink = sink
         self.now = now
         self.service_enabled = service_enabled
         self.settings = settings
+        self.folder = folder
         allowed = delivery["frame"].get("allowed")
         self._guide_granted = isinstance(allowed, (list, tuple)) and "start_guide" in allowed
         self.sequence = 0
@@ -286,6 +305,8 @@ class AcpTurn:
         self._unfinished_service_tools: set[str] = set()
         self._pending: set[asyncio.Future[PermissionResult]] = set()
         self._external_cards: set[str] = set()
+        # Calls whose card ended in reject because the owner denied it or it expired.
+        self._denied: set[str] = set()
         self._early_usage: dict[UsageScope, RawUsage] = {}
 
     def _envelope(self) -> EventEnvelope:
@@ -401,8 +422,17 @@ class AcpTurn:
             event["title"] = title
         if tool_kind is not None:
             event["tool_kind"] = tool_kind
+        rule = self.settings.actions.get(self._tools[call_id].name or "")
+        raw = update.get("rawInput")
+        if rule is not None and rule.action == "command" and isinstance(raw, dict):
+            assert rule.command is not None
+            command = raw.get(rule.command)
+            if isinstance(command, str) and _text(command):
+                event["detail"] = {"command": command}
         if status is not None:
             event["status"] = _TOOL_STATUS[status]
+            if status in {"failed", "cancelled"} and call_id in self._denied:
+                event["status"] = "denied"
         await self.sink(event)
 
     async def _usage_update(self, update: dict[str, Any]) -> None:
@@ -494,7 +524,9 @@ class AcpTurn:
         raw = frame.get("rawInput")
         tool_input = raw if isinstance(raw, dict) else {}
         actions = self.settings.actions
-        action, detail = _classify(tool, tool_input, actions) if valid else ("other", {})
+        action, detail = (
+            _classify(tool, tool_input, actions, self.folder) if valid else ("other", {})
+        )
         title = frame.get("title")
         if title is not None and not isinstance(title, str):
             raise AcpStreamError("Invalid ACP permission title")
@@ -511,6 +543,8 @@ class AcpTurn:
             approved = self.now() < expires_at and decision["decision"] == "allow"
             if approved and bundled:
                 self._service_approvals[call_id] = allow
+            if not approved:
+                self._denied.add(call_id)
             result.set_result(_selected(allow if approved else reject))
 
         envelope = self._envelope()
@@ -535,7 +569,14 @@ class AcpTurn:
             "expires_at": expires_at,
             "settle": settle,
         }
-        if isinstance(raw, dict):
+        if action == "command" and rule is not None:
+            # Only the mapped values, so native field names stay in the connector.
+            assert rule.cwd is not None
+            normalised: dict[str, object] = {"command": detail["command"]}
+            if rule.cwd in tool_input:
+                normalised["cwd"] = tool_input[rule.cwd]
+            event["tool_input"] = normalised
+        elif isinstance(raw, dict):
             event["tool_input"] = raw
         await self.sink(event)
         return result

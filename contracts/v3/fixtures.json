@@ -3283,6 +3283,94 @@
     }
   },
   {
+    "name": "turn-event-permission-denied",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 2,
+      "at": "2026-12-04T16:32:00Z",
+      "kind": "permission",
+      "permission": {
+        "id": "perm-1",
+        "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deliveryId": "del-1",
+        "conversationId": "direct-1",
+        "toolCallId": "call-1",
+        "tool": "Terminal",
+        "summary": "Show the working tree status.",
+        "action": {
+          "kind": "command"
+        },
+        "detail": {
+          "command": "git status",
+          "cwd": "/work"
+        },
+        "state": "denied",
+        "createdAt": "2026-12-04T16:31:00Z",
+        "expiresAt": "2026-12-04T17:01:00Z",
+        "suggestedRule": {
+          "kind": "command",
+          "command": "git status",
+          "cwd": "/work"
+        }
+      }
+    }
+  },
+  {
+    "name": "turn-event-permission-unknown-state",
+    "schema": "turn-event",
+    "valid": false,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 2,
+      "at": "2026-12-04T16:32:00Z",
+      "kind": "permission",
+      "permission": {
+        "id": "perm-1",
+        "sessionId": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deliveryId": "del-1",
+        "conversationId": "direct-1",
+        "toolCallId": "call-1",
+        "tool": "Terminal",
+        "summary": "Show the working tree status.",
+        "action": {
+          "kind": "command"
+        },
+        "detail": {
+          "command": "git status",
+          "cwd": "/work"
+        },
+        "state": "unknown",
+        "createdAt": "2026-12-04T16:31:00Z",
+        "expiresAt": "2026-12-04T17:01:00Z",
+        "suggestedRule": {
+          "kind": "command",
+          "command": "git status",
+          "cwd": "/work"
+        }
+      }
+    }
+  },
+  {
+    "name": "turn-event-activity-denied",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 3,
+      "at": "2026-12-04T16:32:00Z",
+      "kind": "activity",
+      "activity": {
+        "id": "call-1",
+        "kind": "execute",
+        "title": "git status",
+        "status": "denied",
+        "origin": "external"
+      }
+    }
+  },
+  {
     "name": "turn-event-nullable-figures",
     "schema": "turn-event",
     "valid": true,

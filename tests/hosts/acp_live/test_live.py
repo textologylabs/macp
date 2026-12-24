@@ -457,6 +457,15 @@ class Capture:
                 pending.choices.append((outcome.get("outcome"), outcome.get("optionId")))
 
 
+def _card_action(card):
+    """The decided card's action kind, one of a fixed set, never the card's own text."""
+    try:
+        action = json.loads(card["input"])["action"]["kind"]
+    except (TypeError, ValueError, KeyError):
+        return "other"
+    return action if action in {"command", "edit"} else "other"
+
+
 class Harness:
     def __init__(self, root, results, launch, capture):
         self.root = root
@@ -719,6 +728,8 @@ class Harness:
             self.log(
                 step,
                 commandExact=True,
+                cardAction=_card_action(card),
+                ruleOffered=card["suggested_rule"] is not None,
                 option=option if right_option else None,
                 ownerDecision=decision if right_decision else None,
                 nativeStatus=pending.status,

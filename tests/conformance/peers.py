@@ -117,6 +117,7 @@ class ScriptedManagedPeer:
     usage_source = "scripted-native"
     permission_activity_status = {"allow": "completed", "deny": "denied"}
     permission_activity_has_detail = True
+    permission_activity_detail_result = True
     declares = {
         "deliver.wake": "idle",
         "turn.stop": True,

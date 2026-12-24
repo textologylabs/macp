@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from test_kernel import Client, error, history, post
 
 from macpd.api import bootstrap_workspace, start_service
+from macpd.ledger import views
 
 _CONTRACTS = Path(__file__).resolve().parents[2] / "contracts/v3/schemas"
 _SESSION = "ses_" + "1" * 32
@@ -103,11 +104,34 @@ def _seed(service, workspace, message_id):
             _AT,
             _AT,
         )
-        store.run(
-            """INSERT INTO turn_events(delivery, seq, at, kind, payload)
-               VALUES ('delivery', 1, ?, 'permission', '{}')""",
-            _AT,
-        )
+        card = {
+            "id": "permission",
+            "sessionId": _SESSION,
+            "deliveryId": "delivery",
+            "conversationId": workspace.room_id,
+            "toolCallId": "permission",
+            "tool": "Shell",
+            "summary": "Check worktree",
+            "state": "pending",
+            "createdAt": _AT,
+            "expiresAt": _FUTURE,
+            "action": {"kind": "command", "ignored": "PRIVATE"},
+            "detail": {"command": "git status", "cwd": "/private/session", "ignored": "PRIVATE"},
+            "toolInput": {"secret": "PRIVATE"},
+            "suggestedRule": {
+                "kind": "command",
+                "command": "git status",
+                "cwd": "/private/session",
+            },
+        }
+        for seq, state in ((1, "pending"), (104, "denied")):
+            store.run(
+                """INSERT INTO turn_events(delivery, seq, at, kind, payload)
+                   VALUES ('delivery', ?, ?, 'permission', ?)""",
+                seq,
+                _AT,
+                json.dumps({**card, "state": state}),
+            )
         store.run(
             """INSERT INTO turn_events(delivery, seq, at, kind, payload)
                VALUES ('delivery', 2, ?, 'activity', ?)""",
@@ -119,7 +143,7 @@ def _seed(service, workspace, message_id):
                     "title": "Run PRIVATE from /private/session",
                     "status": "completed",
                     "origin": "external",
-                    "detail": {"command": "PRIVATE"},
+                    "detail": {"command": "git status\n\t--short"},
                     "verifiedEffect": {"summary": "PRIVATE path was written"},
                     "secret": "PRIVATE",
                 }
@@ -345,14 +369,15 @@ def test_ledger_views_check_actor_entitlement_and_redact_payloads(workspace):
         ):
             error(owner.call("GET", route), 400, "invalid_request")
 
-        first = _get(owner, activity + "?after=0")
+        first = _get(recipient, activity + "?after=0")
         assert _get(recipient, activity) == first
         assert [event["seq"] for event in first["events"]] == list(range(2, 102))
         assert first["done"] is False
         for event in first["events"]:
             _valid("turn-event", event)
         assert "PRIVATE" not in json.dumps(first)
-        assert first["events"][0]["activity"] == {
+        assert "permission" not in {event["kind"] for event in first["events"]}
+        tool_activity = {
             "id": "tool",
             "kind": "command",
             "title": "Command",
@@ -360,16 +385,27 @@ def test_ledger_views_check_actor_entitlement_and_redact_payloads(workspace):
             "origin": "external",
             "verifiedEffect": {"summary": "The service verified a side effect."},
         }
+        assert first["events"][0]["activity"] == tool_activity
+        owned = _get(owner, activity + "?after=0")
+        assert [event["seq"] for event in owned["events"]] == list(range(1, 101))
+        for event in owned["events"]:
+            _valid("turn-event", event)
+        assert "PRIVATE" not in json.dumps(owned)
+        assert owned["events"][0]["permission"] == {**permission, "state": "pending"}
+        assert owned["events"][1]["activity"] == {**tool_activity, "title": "git status --short"}
         store = service._store
         with store.condition, store.write():
             store.run(
                 "UPDATE deliveries SET state = 'failed', failure = 'no-reply' WHERE id = 'delivery'"
             )
         assert _get(owner, activity + "?after=0")["done"] is False
-        final = _get(owner, activity + "?after=101")
+        final = _get(recipient, activity + "?after=101")
         assert [event["seq"] for event in final["events"]] == [102, 103]
         assert final["done"] is True
-        assert _get(owner, activity + "?after=103") == {"events": [], "done": True}
+        owned = _get(owner, activity + "?after=101")
+        assert [event["seq"] for event in owned["events"]] == [102, 103, 104]
+        assert owned["events"][-1]["permission"] == {**permission, "state": "denied"}
+        assert _get(owner, activity + "?after=104") == {"events": [], "done": True}
         service.set_membership(workspace.agents[0].endpoint_id, workspace.room_id, active=False)
         for route in (deliveries, activity):
             error(recipient.call("GET", route), 404, "not_found")
@@ -385,3 +421,43 @@ def test_ledger_views_check_actor_entitlement_and_redact_payloads(workspace):
         assert _get(owner, "/v3/sessions") == {"sessions": []}
         for route in (detail, rules, deliveries, activity):
             error(owner.call("GET", route), 404, "not_found")
+
+
+def test_command_title_is_one_redacted_bounded_line():
+    token = "A" * 43
+    assert views._command_title("git status\n\t--short\x00\x9b end ") == "git status --short end"
+    assert views._command_title(f"curl -H {token} x") == "curl -H [redacted] x"
+    long = views._command_title("x" * 200)
+    assert long == "x" * 120 + "…"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "bad id"},
+        {"sessionId": "session"},
+        {"toolCallId": None},
+        {"state": "unknown"},
+        {"summary": ""},
+        {"expiresAt": 3},
+    ],
+)
+def test_malformed_permission_event_is_not_served(change):
+    card = {
+        "id": "permission",
+        "sessionId": _SESSION,
+        "deliveryId": "delivery",
+        "conversationId": "room",
+        "toolCallId": "call",
+        "tool": "Shell",
+        "summary": "Check worktree",
+        "state": "denied",
+        "createdAt": _AT,
+        "expiresAt": _FUTURE,
+        "action": {"kind": "edit"},
+        "detail": {"path": "/one"},
+        "suggestedRule": {"kind": "command", "command": "ls", "cwd": "/one"},
+    }
+    viewed = views._permission_view(card)
+    assert viewed is not None and "suggestedRule" not in viewed
+    assert views._permission_view({**card, **change}) is None

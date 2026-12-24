@@ -21,7 +21,8 @@
       "environment": {
         "CLAUDE_CODE_TMPDIR": "{scratch}",
         "CLAUDE_AGENT_ACP_PROTOCOL": "v1",
-        "CLAUDE_CODE_EXECUTABLE": "{program:claude}"
+        "CLAUDE_CODE_EXECUTABLE": "{program:claude}",
+        "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"
       },
       "toolVersion": {
         "command": [
@@ -106,7 +107,13 @@
         "Bash": {
           "action": "command",
           "command": "command",
-          "cwd": "cwd"
+          "cwd": "cwd",
+          "extras": [
+            "description",
+            "command_description",
+            "timeout"
+          ],
+          "cwdFallback": "session"
         },
         "Write": {
           "action": "edit",

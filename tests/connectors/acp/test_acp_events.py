@@ -21,7 +21,7 @@ CANCELLED = {"outcome": {"outcome": "cancelled"}}
 
 
 class Turn:
-    def __init__(self, *, service_enabled=True, grant=True):
+    def __init__(self, *, service_enabled=True, grant=True, settings=SETTINGS, folder=None):
         self.events = []
         self.now = NOW
         self.cancelled = 0
@@ -35,7 +35,8 @@ class Turn:
             self.sink,
             lambda: self.now,
             service_enabled=service_enabled,
-            settings=SETTINGS,
+            settings=settings,
+            folder=folder,
         )
 
     async def sink(self, event):
@@ -244,7 +245,7 @@ def test_cards_use_native_structured_input_and_never_wait_for_the_owner(tool, ra
         card = f.events[-1]
         assert card["action"] == action
         assert card["detail"] == detail
-        assert card["tool_input"] is raw
+        assert card["tool_input"] == raw
         assert not pending.done()
         await f.update("agent_message_chunk", content={"type": "text", "text": "evidence"})
         assert f.kinds() == ["accepted", "activity", "permission", "text"]
@@ -331,18 +332,138 @@ def test_only_native_service_completion_confirms_a_sent_allow_once(status, unfin
     asyncio.run(run())
 
 
-def test_nonrememberable_bash_card_still_shows_exact_native_command():
+def test_claude_bash_card_takes_the_session_folder(tmp_path):
     async def run():
-        f = Turn()
+        f = Turn(folder=tmp_path)
         await f.tool("Bash", title="Shell")
         command = "printf 'one  two\n'"
         raw = {"command": command, "description": "A vague description", "timeout": 500}
         await f.permission(rawInput=raw, title="Run command")
         card = f.events[-1]
-        assert card["action"] == "other"
+        assert card["action"] == "command"
         assert card["summary"] == command
+        assert card["detail"] == {"command": command, "cwd": str(tmp_path)}
+        assert card["tool_input"] == {"command": command}
+
+    asyncio.run(run())
+
+
+def test_native_cwd_stays_in_the_normalised_tool_input(tmp_path):
+    async def run():
+        f = Turn(folder=tmp_path)
+        await f.tool("Bash")
+        raw = {"command": "pwd", "cwd": "/one", "command_description": "Where"}
+        await f.permission(rawInput=raw)
+        card = f.events[-1]
+        assert card["detail"] == {"command": "pwd", "cwd": "/one"}
+        assert card["tool_input"] == {"command": "pwd", "cwd": "/one"}
+
+    asyncio.run(run())
+
+
+def _without_fallback():
+    settings = claude_settings(
+        Path("/fixture/node"), Path("/fixture/entry"), Path("/fixture/claude")
+    )
+    bash = dict(settings["actions"]["Bash"])
+    del bash["cwdFallback"]
+    return parse_settings({**settings, "actions": {**settings["actions"], "Bash": bash}})
+
+
+@pytest.mark.parametrize(
+    "raw, settings, folder",
+    [
+        ({"command": "pwd", "run_in_background": True}, SETTINGS, True),
+        ({"command": "pwd", "cwd": "relative"}, SETTINGS, True),
+        ({"command": "pwd", "cwd": None}, SETTINGS, True),
+        ({"command": "pwd", "timeout": True}, SETTINGS, True),
+        ({"command": "pwd", "description": ["list"]}, SETTINGS, True),
+        ({"command": " ", "description": "Blank"}, SETTINGS, True),
+        ({"command": "pwd", "description": "Where"}, _without_fallback(), True),
+        ({"command": "pwd", "description": "Where"}, SETTINGS, False),
+    ],
+)
+def test_unclassifiable_bash_card_stays_other_with_its_native_input(
+    tmp_path, raw, settings, folder
+):
+    async def run():
+        f = Turn(settings=settings, folder=tmp_path if folder else None)
+        await f.tool("Bash")
+        await f.permission(rawInput=raw)
+        card = f.events[-1]
+        assert card["action"] == "other"
         assert card["detail"] == {}
         assert card["tool_input"] is raw
+
+    asyncio.run(run())
+
+
+def test_relative_session_folder_is_no_fallback():
+    async def run():
+        f = Turn(folder=Path("relative"))
+        await f.tool("Bash")
+        await f.permission(rawInput={"command": "pwd"})
+        assert f.events[-1]["action"] == "other"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+@pytest.mark.parametrize("expire", [False, True])
+def test_denied_or_expired_card_reports_the_tool_denied(status, expire):
+    async def run():
+        f = Turn()
+        await f.tool("Bash")
+        pending = await f.permission(rawInput={"command": "pwd"})
+        if expire:
+            f.now += timedelta(minutes=31)
+            await f.events[-1]["settle"]({"decision": "allow"})
+        else:
+            await f.events[-1]["settle"]({"decision": "deny"})
+        assert pending.result() == {"outcome": {"outcome": "selected", "optionId": "no"}}
+        await f.update("tool_call_update", toolCallId="tool-1", status=status)
+        assert f.events[-1]["status"] == "denied"
+
+    asyncio.run(run())
+
+
+def test_allowed_card_then_failure_stays_failed():
+    async def run():
+        f = Turn()
+        await f.tool("Bash")
+        await f.permission(rawInput={"command": "pwd"})
+        await f.events[-1]["settle"]({"decision": "allow"})
+        await f.update("tool_call_update", toolCallId="tool-1", status="failed")
+        assert f.events[-1]["status"] == "failed"
+
+    asyncio.run(run())
+
+
+def test_withdrawn_card_then_cancellation_stays_failed():
+    async def run():
+        f = Turn()
+        await f.tool("Bash")
+        await f.permission(rawInput={"command": "pwd"})
+        await f.events[-1]["settle"](None)
+        await f.update("tool_call_update", toolCallId="tool-1", status="cancelled")
+        assert f.events[-1]["status"] == "failed"
+
+    asyncio.run(run())
+
+
+def test_command_tool_activity_carries_its_command():
+    async def run():
+        f = Turn()
+        await f.tool("Bash", rawInput={"command": "ls -la", "description": "List"})
+        assert f.events[-1]["detail"] == {"command": "ls -la"}
+        await f.update(
+            "tool_call_update", toolCallId="tool-1", status="completed", rawInput={"command": ""}
+        )
+        assert "detail" not in f.events[-1]
+        await f.update("tool_call", toolCallId="tool-2", name="Read", rawInput={"command": "x"})
+        assert "detail" not in f.events[-1]
+        await f.update("tool_call", toolCallId="tool-3", name="Bash", rawInput="ls")
+        assert "detail" not in f.events[-1]
 
     asyncio.run(run())
 

@@ -214,7 +214,8 @@
         },
         "title": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "A generic title by tool kind. For the session owner, a command's title is its command on one line, redacted, at most 120 characters followed by an ellipsis."
         },
         "detail": {
           "type": "object"
@@ -225,7 +226,8 @@
             "completed",
             "failed",
             "denied"
-          ]
+          ],
+          "description": "The native result. denied means the owner refused the call or its permission card expired."
         },
         "origin": {
           "enum": [
@@ -442,7 +444,8 @@
             }
           }
         }
-      ]
+      ],
+      "description": "A permission card at one state change. The activity route returns these events only to the session owner, one for each state the card reaches."
     },
     "usage": {
       "type": "object",

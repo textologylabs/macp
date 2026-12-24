@@ -56,6 +56,7 @@ LAUNCH_ENV = {
     "CLAUDE_CODE_TMPDIR",
     "CLAUDE_CODE_EXECUTABLE",
     "CLAUDE_AGENT_ACP_PROTOCOL",
+    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
 } | STARTUP_ENV
 
 
@@ -139,12 +140,19 @@ class Peer:
         self.result(self.prompt_id, stopReason=stop, **data)
         self.prompt_id = None
 
-    def tool(self, name: str, call_id: str, options: list[dict] | None = None) -> None:
-        input_data = (
-            {"command": "mkdir fixture-only", "cwd": str(self.folder)}
-            if name == "Bash"
-            else {"kind": "drill", "plan": "Fixture plan"}
-        )
+    def tool(
+        self,
+        name: str,
+        call_id: str,
+        options: list[dict] | None = None,
+        input_data: dict | None = None,
+    ) -> None:
+        if input_data is None:
+            input_data = (
+                {"command": "mkdir fixture-only", "cwd": str(self.folder)}
+                if name == "Bash"
+                else {"kind": "drill", "plan": "Fixture plan"}
+            )
         tool = {
             "name": name,
             "toolCallId": call_id,
@@ -243,6 +251,10 @@ class Peer:
                 self.withdraw_permission(first_id)
                 self.requests.pop(first_id)
                 self.update("tool_call_update", toolCallId="tool-1", status="failed")
+        elif self.scenario == "real-shape":
+            # Claude Code's Bash input names no working directory.
+            raw = {"command": "mkdir -p probe", "description": "Make a folder"}
+            self.tool("Bash", "tool-1", [ALWAYS, DENY, ALLOW], raw)
         elif self.scenario in {"cancel-after", "cancel-ignore", "held"}:
             self.text("partial")
             self.update(

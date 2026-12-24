@@ -271,7 +271,7 @@
         },
         "toolInput": {
           "type": "object",
-          "description": "Original native tool input, kept only as transient evidence."
+          "description": "Native tool input, kept only as transient evidence. A call classified as a command carries only its command and, when the native call named one, its working directory."
         }
       },
       "required": [

@@ -94,10 +94,12 @@ class ScriptedAcpPeer:
     driver_version = "0.109.0"
     # AcpTurn accepts on substantive output or prompt completion, with no acceptance-only update.
     accepts_before_read = False
-    # AcpTurn labels usage itself and projects tool status without raw tool input or output detail.
+    # AcpTurn labels usage itself and projects tool status without raw output. A command
+    # tool's detail carries only its command, and the denial is the tool's status.
     usage_source = "claude-agent-acp"
-    permission_activity_status = {"allow": "completed", "deny": "failed"}
-    permission_activity_has_detail = False
+    permission_activity_status = {"allow": "completed", "deny": "denied"}
+    permission_activity_has_detail = True
+    permission_activity_detail_result = False
     declares = session_routes._DECLARES
     host_type = ConformanceAcpHost
 

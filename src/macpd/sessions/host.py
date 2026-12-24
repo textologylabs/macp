@@ -46,6 +46,11 @@ def _redact(text: str) -> str:
     return _EMAIL.sub("[redacted]", _TOKEN.sub("[redacted]", text))
 
 
+def redact_text(text: str) -> str:
+    """Replace email addresses and credential-shaped tokens in ``text`` with "[redacted]"."""
+    return _redact(text)
+
+
 def _safe(value: object) -> object:
     if isinstance(value, Mapping):
         return {

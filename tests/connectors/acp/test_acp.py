@@ -300,12 +300,14 @@ def test_check_open_deliver_close_with_exact_child_launch(fixture):
                     "CLAUDE_CODE_TMPDIR",
                     "CLAUDE_CODE_EXECUTABLE",
                     "CLAUDE_AGENT_ACP_PROTOCOL",
+                    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
                 }
                 assert env["HOME"] == fixture.account["HOME"]
                 assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
                 assert env["USER"] == env["LOGNAME"] == "fixture-user"
                 assert env["CLAUDE_CODE_EXECUTABLE"] == str(fixture.binary)
                 assert env["CLAUDE_AGENT_ACP_PROTOCOL"] == "v1"
+                assert env["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"] == "1"
                 assert env["CLAUDE_CODE_TMPDIR"] == env["TMPDIR"]
                 child_temp = Path(env["TMPDIR"])
                 assert child_temp.is_relative_to(host.scratch(sid))
@@ -529,8 +531,8 @@ def test_usage_and_activity_share_serial_prompt_stream(fixture):
             {"outcome": "selected", "optionId": "one-yes"},
             "completed",
         ),
-        ({"decision": "deny"}, False, {"outcome": "selected", "optionId": "one-no"}, "failed"),
-        ({"decision": "allow"}, True, {"outcome": "selected", "optionId": "one-no"}, "failed"),
+        ({"decision": "deny"}, False, {"outcome": "selected", "optionId": "one-no"}, "denied"),
+        ({"decision": "allow"}, True, {"outcome": "selected", "optionId": "one-no"}, "denied"),
         (None, False, {"outcome": "cancelled"}, "failed"),
     ],
 )
@@ -567,7 +569,7 @@ def test_two_permissions_can_settle_in_reverse_order(fixture):
             assert first["id"] != second["id"]
             await second["settle"]({"decision": "deny"})
             rejected = await events.next("activity")
-            assert (rejected["id"], rejected["status"]) == ("tool-2", "failed")
+            assert (rejected["id"], rejected["status"]) == ("tool-2", "denied")
             await first["settle"]({"decision": "allow"})
             assert (await events.next("ended"))["outcome"] == "completed"
             assert outcomes(fixture.workspace) == [
@@ -577,7 +579,7 @@ def test_two_permissions_can_settle_in_reverse_order(fixture):
             assert [
                 event["id"]
                 for event in events.kind("activity")
-                if (event["status"] in {"completed", "failed"})
+                if (event["status"] in {"completed", "denied"})
             ] == ["tool-2", "tool-1"]
             assert_sequences(events)
 

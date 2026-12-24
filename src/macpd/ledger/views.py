@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from macpd.sessions.host import redact_text
 from macpd.store.wire import IDENTIFIER, MAX_INTEGER, WireError, missing, utc_now
 
 from . import _known_reason, terminal_deliveries, timestamp, transitions
@@ -29,6 +32,9 @@ _ACTIVITY_TITLES = {
     "fetch": "Fetch",
     "think": "Reasoning",
 }
+_COMMAND_TITLE = 120
+_SESSION_ID = re.compile(r"ses_[0-9a-f]{32}")
+_PERMISSION_STATES = frozenset({"pending", "allowed", "denied", "expired", "cancelled"})
 _ITEM_AUTHORITY = """
 SELECT i.ordinal, i.message, i.recipient_epoch, i.request, o.epoch, q.requester_epoch,
        q.id AS request_id
@@ -38,7 +44,7 @@ LEFT JOIN request_details AS q ON q.message = o.message AND q.recipient = o.reci
 WHERE i.delivery = ?
 """
 _DELIVERY_ROWS = """
-SELECT d.*, s.endpoint AS recipient, s.conversation
+SELECT d.*, s.endpoint AS recipient, s.conversation, s.owner AS session_owner
 FROM deliveries AS d JOIN sessions AS s ON s.id = d.session
 """
 
@@ -365,12 +371,47 @@ def deliveries(store: Store, principal: Principal, message_id: str) -> Object:
     return dict(deliveries=projected)
 
 
-def _public_event(row: Row) -> Object | None:
+def _command_title(command: str) -> str:
+    """The command on one line, redacted, cut to a bounded length."""
+    line = "".join(
+        " " if char.isspace() or ord(char) < 32 or 127 <= ord(char) <= 159 else char
+        for char in command
+    )
+    line = redact_text(" ".join(line.split()))
+    return line if len(line) <= _COMMAND_TITLE else line[:_COMMAND_TITLE] + "\u2026"
+
+
+def _permission_view(payload: Object) -> Object | None:
+    """Project a stored permission turn event, or None when it is malformed."""
+    request = _permission_fields(payload)
+    if (
+        not all(
+            isinstance(request.get(key), str) and IDENTIFIER.fullmatch(request[key])
+            for key in ("id", "deliveryId", "conversationId", "toolCallId")
+        )
+        or not isinstance(request["sessionId"], str)
+        or not _SESSION_ID.fullmatch(request["sessionId"])
+        or request["state"] not in _PERMISSION_STATES
+        or not all(
+            isinstance(request.get(key), str) and request[key]
+            for key in ("tool", "summary", "createdAt", "expiresAt")
+        )
+    ):
+        return None
+    return request
+
+
+def _public_event(row: Row, owner: bool = False) -> Object | None:
     kind = row["kind"]
-    if kind not in {"text", "activity"}:
+    if kind not in {"text", "activity", "permission"}:
         return None
     payload = _object(row["payload"])
-    if kind == "text":
+    if kind == "permission":
+        # Permission cards name commands and paths: only the session owner sees them.
+        value = _permission_view(payload) if owner else None
+        if value is None or value["deliveryId"] != row["delivery"]:
+            return None
+    elif kind == "text":
         value = _strings(payload, "block")
         if not value:
             return None
@@ -387,7 +428,12 @@ def _public_event(row: Row) -> Object | None:
         tool_kind = payload.get("kind")
         if not isinstance(tool_kind, str) or tool_kind not in _ACTIVITY_TITLES:
             tool_kind = "other"
-        value.update(kind=tool_kind, title=_ACTIVITY_TITLES.get(tool_kind, "Tool activity"))
+        title = _ACTIVITY_TITLES.get(tool_kind, "Tool activity")
+        detail = payload.get("detail")
+        command = detail.get("command") if isinstance(detail, dict) else None
+        if owner and tool_kind in {"command", "execute"} and isinstance(command, str):
+            title = _command_title(command) or title
+        value.update(kind=tool_kind, title=title)
         effect = payload.get("verifiedEffect")
         if isinstance(effect, dict) and _strings(effect, "summary"):
             value["verifiedEffect"] = {"summary": "The service verified a side effect."}
@@ -403,14 +449,20 @@ def activity(store: Store, principal: Principal, delivery_id: str, after: int) -
     items = _items(store, row)
     if not items or not all(_visible_item(store, principal, row, item) for item in items):
         raise missing()
+    owner = (
+        principal.owner
+        and principal.scope is None
+        and principal.endpoint_id == row["session_owner"]
+    )
     scanned = store.database.execute(
         """SELECT delivery, seq, at, kind, payload FROM turn_events
-           WHERE delivery = ? AND seq > ? AND kind IN ('text', 'activity') ORDER BY seq""",
+           WHERE delivery = ? AND seq > ? AND kind IN ('text', 'activity', 'permission')
+           ORDER BY seq""",
         (delivery_id, after),
     )
     events: list[Object] = []
     for item in scanned:
-        event = _public_event(item)
+        event = _public_event(item, owner)
         if event is not None:
             if len(events) == _ACTIVITY_PAGE_SIZE:
                 return dict(events=events, done=False)
@@ -462,28 +514,48 @@ def permission_requests(store: Store, principal: Principal) -> Object:
 
 def permission_request_view(row: Row) -> Object:
     """Project a permission row already scoped to its owner and conversation."""
-    inputs = _object(row["input"])
-    action_fields = inputs.get("action")
+    return _permission_fields(
+        dict(
+            _object(row["input"]),
+            id=row["id"],
+            sessionId=row["session"],
+            deliveryId=row["delivery"],
+            conversationId=row["conversation"],
+            toolCallId=row["tool_call"],
+            tool=row["tool"],
+            summary=row["summary"],
+            state=row["state"],
+            createdAt=row["created"],
+            expiresAt=row["expires"],
+            suggestedRule=_object(row["suggested_rule"]),
+        )
+    )
+
+
+def _permission_fields(source: Mapping[str, object]) -> Object:
+    """The public card fields of a permission row or its stored turn event."""
+    action_fields = source.get("action")
     action = action_fields.get("kind") if isinstance(action_fields, dict) else None
     if action not in ("command", "edit", "other"):
         action = "other"
-    detail = inputs.get("detail")
+    detail = source.get("detail")
     detail = _strings(detail, "command", "path", "cwd") if isinstance(detail, dict) else {}
     request = dict(
-        id=row["id"],
-        sessionId=row["session"],
-        deliveryId=row["delivery"],
-        conversationId=row["conversation"],
-        toolCallId=row["tool_call"],
-        tool=row["tool"],
-        summary=row["summary"],
+        id=source.get("id"),
+        sessionId=source.get("sessionId"),
+        deliveryId=source.get("deliveryId"),
+        conversationId=source.get("conversationId"),
+        toolCallId=source.get("toolCallId"),
+        tool=source.get("tool"),
+        summary=source.get("summary"),
         action=dict(kind=action),
         detail=detail,
-        state=row["state"],
-        createdAt=row["created"],
-        expiresAt=row["expires"],
+        state=source.get("state"),
+        createdAt=source.get("createdAt"),
+        expiresAt=source.get("expiresAt"),
     )
-    suggestion = _rule(_object(row["suggested_rule"]))
+    suggested = source.get("suggestedRule")
+    suggestion = _rule(suggested) if isinstance(suggested, dict) else {}
     if suggestion.get("kind") == action:
         request["suggestedRule"] = suggestion
     return request

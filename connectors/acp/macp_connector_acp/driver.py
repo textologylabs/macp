@@ -890,6 +890,7 @@ class AcpDriver:
                 self.host.now,
                 service_enabled=connection.service_enabled,
                 settings=self.settings,
+                folder=spec["folder"],
             ),
         )
         if connection.rpc.dead or connection.closing:

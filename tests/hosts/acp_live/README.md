@@ -88,7 +88,8 @@ The launcher reports a separate redacted results file at `tests/hosts/acp_live/.
 | --- | --- |
 | `start` | The case, provider, budget and, for Claude, whether native persistence is on. |
 | `connector` | Whether the process host launched the connector program (`hostLaunched`), whether it is a separate process (`separateProcess`) below the service (`connectorUnderService`), whether the agent started (`agentStarted`) below that connector (`agentUnderConnector`), and whether the agent's `TMPDIR` is the session folder inside the connector's scratch (`agentScratchInConnector`). |
-| `open`, `guide`, `seed`, `deny`, `allow`, `cancel`, `after-cancel`, `recover`, `timeout` | The Claude checks of each step. |
+| `open`, `guide`, `seed`, `cancel`, `after-cancel`, `recover` | The Claude checks of each step. |
+| `deny`, `allow`, `timeout` | The Claude checks of each step. Once the owner decided the Bash card, also the card's action kind (`cardAction`: `command`, `edit` or `other`) and whether it offered a rule to remember (`ruleOffered`). A Claude Bash call is expected to give `command` with a rule offered. |
 | `kiro` | Whether the turn answered `READY`. |
 | `modes` | `available`, and when modes are listed: their count, whether the current mode is listed, and whether the switch, its confirmation and the switch back succeeded. A connector error gives its reason code. |
 | `codex-probe` | `outcome`, whether the tap started the adapter, whether `initialize` and `session/new` were answered or rejected, the number of advertised authentication methods, the `session/new` error code, the session's reason code when it did not open and the delivery failure when the turn failed. |

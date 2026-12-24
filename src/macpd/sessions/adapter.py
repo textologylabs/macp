@@ -253,6 +253,8 @@ class SettlePermission(Protocol):
 class PermissionCall(TypedDict, total=False):
     tool_call_id: str
     # This evidence comes from the native tool call, never the card's display fields.
+    # A call classified as a command carries only its command and, when the native
+    # call named one, its working directory.
     tool_input: Mapping[str, object]
 
 

@@ -30,6 +30,9 @@ _AUTH = {
 }
 
 
+_COMMAND_RULE = {"action": "command", "command": "command", "cwd": "cwd"}
+
+
 def test_parse_accepts_claude_and_empty_settings():
     node, entry, claude = Path("/fixture/node"), Path("/fixture/entry"), Path("/fixture/claude")
     settings = parse_settings(claude_settings(node, entry, claude))
@@ -38,6 +41,11 @@ def test_parse_accepts_claude_and_empty_settings():
     assert settings.tool_version is not None and settings.tool_version.minimum == (2, 1, 324)
     assert settings.auth is not None and settings.auth.accepted_plans.fullmatch("Claude Max")
     assert set(settings.actions) == {"Bash", "Write", "Edit"}
+    bash = settings.actions["Bash"]
+    assert bash.extras == ("description", "command_description", "timeout")
+    assert bash.cwd_fallback == "session"
+    plain = parse_settings({"actions": {"Tool": _COMMAND_RULE}}).actions["Tool"]
+    assert (plain.extras, plain.cwd_fallback) == ((), None)
     assert (settings.label, settings.tool) == ("Claude ACP", "Claude Code")
     assert parse_settings({}) == parse_settings(None) == AcpSettings()
     assert parse_settings({"futureMember": _SECRET}) == AcpSettings()
@@ -112,6 +120,12 @@ def test_builtin_provider_settings_parse_with_a_launch_command(folder):
         ),
         ({"clientCapabilities": {"fs": {"readTextFile": True}}}, "clientCapabilities"),
         ({"actions": {"Tool": {"action": _SECRET}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "extras": _SECRET}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "extras": [_SECRET, 1]}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "extras": ["command"]}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "extras": ["cwd"]}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "cwdFallback": _SECRET}}}, "actions"),
+        ({"actions": {"Tool": {**_COMMAND_RULE, "cwdFallback": True}}}, "actions"),
         ({"auth": {**_AUTH, "login": "x" * 257}}, "auth.login"),
         ({"auth": {**_AUTH, "signInDetail": "x" * 513}}, "auth.signInDetail"),
         ({"auth": {**_AUTH, "mismatchDetail": "x" * 513}}, "auth.mismatchDetail"),
