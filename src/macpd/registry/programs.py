@@ -6,6 +6,11 @@ records the canonical path, file identity and origin. Nothing is looked up on ``
 time: the connector receives only recorded paths, and each record is checked again at every use.
 A record that fails its check at a start is left out until the owner next lists providers,
 which detects the program again.
+
+A file's identity is evidence that survives a restart: its inode, size, modification time and
+owner. The volume's device number is left out, because macOS can renumber a volume at a
+restart. Records written before this hold ``<device>:<inode>``; they still name their file
+when the inode matches, and are re-recorded with the full identity on first use.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 import grp
 import os
 import pwd
+import re
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -26,6 +32,9 @@ from .manifests import _versioned_install
 # Where a record came from: the owner's provider listing found it, or an explicit install gave it.
 DETECTED = "detected"
 INSTALLED = "installed"
+
+# The identity an earlier version recorded: device number and inode.
+_EARLIER_IDENTITY = re.compile(r"[0-9]+:([0-9]+)")
 
 # Package-manager trees under a ``<prefix>/bin`` folder's prefix that its links may point into:
 # npm global packages, and Homebrew formulae and casks.
@@ -41,7 +50,19 @@ def program_names(manifest: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def _identity(info: os.stat_result) -> str:
-    return f"{info.st_dev}:{info.st_ino}"
+    return f"{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_uid}:{info.st_gid}"
+
+
+def _same_file(identity: str, info: os.stat_result) -> bool:
+    """Whether a recorded identity still names this file.
+
+    An identity in the earlier format is compared by inode alone: its device number may have
+    changed at a restart, and the canonical path already names the volume.
+    """
+    if identity == _identity(info):
+        return True
+    earlier = _EARLIER_IDENTITY.fullmatch(identity)
+    return earlier is not None and int(earlier[1]) == info.st_ino
 
 
 def _sole_member(gid: int) -> bool:
@@ -68,7 +89,8 @@ def check_program(path: Path, identity: str | None = None) -> tuple[str | None, 
     nor others. Its folder must be owned by the service user or root and not writable by
     others; a group-writable folder is accepted only when the service user is the group's
     only member other than root. When ``identity`` is given, it must still be the same file.
-    Exactly one of the two results is None, and a reason never names the path.
+    The identity returned is always in the current format. Exactly one of the two results is
+    None, and a reason never names the path.
     """
     if not path.is_absolute():
         return None, "not-absolute"
@@ -95,7 +117,7 @@ def check_program(path: Path, identity: str | None = None) -> tuple[str | None, 
         return None, "folder-writable"
     if folder.st_mode & 0o020 and not _sole_member(folder.st_gid):
         return None, "folder-shared-group"
-    if identity is not None and identity != current:
+    if identity is not None and not _same_file(identity, info):
         return None, "changed"
     return current, None
 
@@ -215,12 +237,13 @@ def refresh_programs(
             "SELECT name, path, identity, origin FROM provider_programs WHERE provider = ?",
             manifest["id"],
         )
+        # A kept install takes its identity in the current format.
         kept = {
-            row["name"]: (Path(row["path"]), row["identity"], INSTALLED)
+            row["name"]: (Path(row["path"]), identity, INSTALLED)
             for row in rows
             if row["origin"] == INSTALLED
             and row["name"] in program_names(manifest)
-            and _valid(Path(row["path"]), row["identity"]) is not None
+            and (identity := _valid(Path(row["path"]), row["identity"])) is not None
         }
         detected = {
             name: (path, identity, DETECTED)
@@ -237,10 +260,13 @@ def recorded_programs(
     manifest: Mapping[str, Any],
     *,
     dropped: Callable[[str, str], None] | None = None,
+    upgrade: bool = False,
 ) -> dict[str, Path]:
     """The provider's recorded programs that are still declared, unchanged and safe to start.
 
-    ``dropped`` hears the name and fixed reason of each record left out, never its path.
+    ``dropped`` hears the name and fixed reason of each record left out, never its path; a
+    record whose file has changed is dropped as ``changed``. With ``upgrade``, a record in the
+    earlier identity format that still names its file is re-recorded with the current one.
     """
     with store.condition:
         rows = store.rows(
@@ -249,6 +275,7 @@ def recorded_programs(
         )
     declared = set(program_names(manifest))
     programs: dict[str, Path] = {}
+    earlier: list[tuple[str, str, str, str]] = []
     for row in rows:
         path = Path(row["path"])
         identity, reason = (
@@ -258,6 +285,23 @@ def recorded_programs(
         )
         if identity is not None:
             programs[row["name"]] = path
+            if identity != row["identity"]:
+                earlier.append((identity, row["name"], row["path"], row["identity"]))
         elif dropped is not None:
             dropped(row["name"], reason or "undeclared")
+    if upgrade and earlier:
+        recorded = utc_now()
+        with store.condition, store.write():
+            for identity, name, stored, previous in earlier:
+                # Only a record nothing else has replaced in the meantime.
+                store.run(
+                    """UPDATE provider_programs SET identity = ?, recorded = ?
+                       WHERE provider = ? AND name = ? AND path = ? AND identity = ?""",
+                    identity,
+                    recorded,
+                    manifest["id"],
+                    name,
+                    stored,
+                    previous,
+                )
     return programs

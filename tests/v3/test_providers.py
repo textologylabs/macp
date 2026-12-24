@@ -913,6 +913,115 @@ def test_recorded_programs_drop_changed_records(tmp_path, program_store):
     assert registry.recorded_programs(program_store, narrowed) == {}
 
 
+class _Renumbered:
+    """A file's status after a restart that gave its volume a new device number."""
+
+    def __init__(self, info):
+        self._info = info
+
+    def __getattr__(self, name):
+        return getattr(self._info, name)
+
+    @property
+    def st_dev(self):
+        return self._info.st_dev + 1
+
+
+def test_a_renumbered_volume_keeps_the_record(tmp_path, monkeypatch, program_store):
+    manifest = _program_manifest()
+    program = _program(tmp_path.resolve() / "install", "example-agent")
+    registry.record_programs(program_store, manifest, {"example-agent": program})
+    before = program_records.check_program(program)
+    status = os.stat
+
+    def renumbered(path, *args, **kwargs):
+        info = status(path, *args, **kwargs)
+        return _Renumbered(info) if Path(path) == program else info
+
+    monkeypatch.setattr(os, "stat", renumbered)
+    assert os.stat(program).st_dev != status(program).st_dev
+    assert program_records.check_program(program) == before
+    dropped = []
+    found = registry.recorded_programs(
+        program_store, manifest, dropped=lambda *entry: dropped.append(entry)
+    )
+    assert (found, dropped) == ({"example-agent": program}, [])
+
+
+def test_a_program_rewritten_in_place_is_changed(tmp_path, program_store):
+    manifest = _program_manifest()
+    program = _program(tmp_path.resolve() / "install", "example-agent")
+    registry.record_programs(program_store, manifest, {"example-agent": program})
+    inode = program.stat().st_ino
+    with program.open("a") as file:
+        file.write("exit 0\n")
+    # The same inode on the same volume: the earlier device and inode identity missed this.
+    assert program.stat().st_ino == inode
+    dropped = []
+    found = registry.recorded_programs(
+        program_store, manifest, dropped=lambda *entry: dropped.append(entry)
+    )
+    assert (found, dropped) == ({}, [("example-agent", "changed")])
+
+
+def _identities(store):
+    with store.condition:
+        return {
+            row["name"]: row["identity"]
+            for row in store.rows("SELECT name, identity FROM provider_programs")
+        }
+
+
+def _earlier(store, name, identity):
+    """Write a record's identity in the format of an earlier version."""
+    with store.condition, store.write():
+        store.run("UPDATE provider_programs SET identity = ? WHERE name = ?", identity, name)
+
+
+def test_an_earlier_record_still_names_its_file_and_is_upgraded_on_use(tmp_path, program_store):
+    names = ("example-agent", "example-agent-acp")
+    manifest = _program_manifest(programs=[names[1]])
+    folder = tmp_path.resolve() / "install"
+    paths = {name: _program(folder, name) for name in names}
+    registry.record_programs(program_store, manifest, paths)
+    current = _identities(program_store)
+    info = {name: path.stat() for name, path in paths.items()}
+    # Recorded before a restart renumbered the volume: another device, the same inode.
+    _earlier(program_store, names[0], f"{info[names[0]].st_dev + 1}:{info[names[0]].st_ino}")
+    # A different file was recorded under this name.
+    _earlier(program_store, names[1], f"{info[names[1]].st_dev}:{info[names[1]].st_ino + 1}")
+    earlier = _identities(program_store)
+    dropped = []
+    found = registry.recorded_programs(
+        program_store, manifest, dropped=lambda *entry: dropped.append(entry)
+    )
+    assert (found, dropped) == ({names[0]: paths[names[0]]}, [(names[1], "changed")])
+    # Reading alone writes nothing.
+    assert _identities(program_store) == earlier
+    registry.recorded_programs(program_store, manifest, upgrade=True)
+    assert _identities(program_store) == {names[0]: current[names[0]], names[1]: earlier[names[1]]}
+    assert registry.recorded_programs(program_store, manifest) == {names[0]: paths[names[0]]}
+
+
+def test_an_owner_listing_upgrades_an_earlier_install_record(tmp_path, monkeypatch, program_store):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(manifests, "trusted_tool_dirs", lambda: ())
+    manifest = _program_manifest()
+    package = _package(home, "provider", manifest)
+    installed = _program(home / "install", "example-agent")
+    registry.record_programs(program_store, manifest, {"example-agent": installed})
+    current = _identities(program_store)
+    info = installed.stat()
+    _earlier(program_store, "example-agent", f"{info.st_dev + 1}:{info.st_ino}")
+    owner = program_store.authenticate(program_store.workspace.human.token)
+    with program_store.condition:
+        listed = registry.listing(program_store, owner, packages=(package,))
+    assert _states(listed["connectors"]) == [("ready", None)]
+    assert _rows(program_store) == {(_CLAUDE, "example-agent"): str(installed)}
+    assert _identities(program_store) == current
+
+
 @pytest.mark.parametrize(
     ("case", "reason"),
     [("relative", "not-absolute"), ("undeclared", "undeclared"), ("missing", "not-found")],

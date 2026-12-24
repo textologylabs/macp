@@ -22,6 +22,7 @@ from macp_connector_acp import builtin_connectors
 from macpd import registry
 from macpd.api import bootstrap_workspace, start_service
 from macpd.process import ProcessLimits
+from macpd.registry import programs as program_records
 from macpd.sessions.providers import ProviderSessions
 from macpd.sessions.runtime import SessionConfig
 from macpd.store.kernel import Store
@@ -51,13 +52,14 @@ class _Client(http.client.HTTPConnection):
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.socket_path)
 
-    def call(self, method, path, payload):
+    def call(self, method, path, payload=None):
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json; charset=utf-8",
             **({"MACP-Session": self.session} if self.session else {}),
         }
-        self.request(method, path, json.dumps(payload).encode(), headers)
+        body = None if payload is None else json.dumps(payload).encode()
+        self.request(method, path, body, headers)
         response = self.getresponse()
         return response.status, json.loads(response.read())
 
@@ -256,3 +258,92 @@ def test_session_start_runs_the_acp_connector_through_the_service(service_root):
             status, created = client.call("POST", "/v3/sessions", request)
             assert status == 201, created
             assert (created["state"], created["nativeId"]) == ("ready", NATIVE_ID)
+
+
+@pytest.mark.parametrize("change", ["renumbered", "swapped"])
+def test_a_session_restores_after_a_renumbered_volume_but_not_a_swapped_program(
+    service_root, change
+):
+    root = service_root
+    entry = root / "generic-agent.py"
+    shutil.copyfile(Path(__file__).with_name("acp_fake.py"), entry)
+    wrapper = root / "bin" / "example-agent"
+    wrapper.parent.mkdir(mode=0o700)
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{entry}" "$@"\n')
+    wrapper.chmod(0o700)
+    package = fake_package(
+        root / "providers",
+        name=_PROVIDER,
+        id=_PROVIDER,
+        connector={"id": "acp", "settings": {"command": ["example-agent"]}},
+        requires={"programs": ["example-agent"]},
+    )
+    workspace = bootstrap_workspace(root)
+    store = Store(workspace, None)
+    with closing(store.database):
+        manifest = registry.inspect_manifest(package)
+        registry.record_programs(store, manifest, {"example-agent": wrapper})
+    folder = root / "project"
+    folder.mkdir()
+    config = SessionConfig(
+        root / "scratch",
+        connectors=builtin_connectors(),
+        providers=(package,),
+        tick_seconds=1,
+        limits=ProcessLimits(**_QUICK),
+    )
+    request = {
+        "connector": _PROVIDER,
+        "adapter": "start",
+        "name": "ACP agent",
+        "folder": str(folder),
+        "profile": "neutral",
+        "permissions": "ask",
+        "idempotencyKey": "acp-restore",
+    }
+
+    def session(service):
+        with closing(_Client(service.socket_path, workspace.human.token)) as client:
+            status, negotiated = client.call("POST", "/v3/sessions", _OFFER)
+            assert status == 200, negotiated
+            client.session = negotiated["sessionId"]
+            status, listed = client.call("GET", "/v3/sessions")
+            assert status == 200, listed
+            (found,) = listed["sessions"]
+            return found
+
+    with start_service(workspace, sessions=config) as service:
+        with closing(_Client(service.socket_path, workspace.human.token)) as client:
+            status, negotiated = client.call("POST", "/v3/sessions", _OFFER)
+            assert status == 200, negotiated
+            client.session = negotiated["sessionId"]
+            status, created = client.call("POST", "/v3/sessions", request)
+            assert status == 201, created
+            assert created["state"] == "ready"
+    info = wrapper.stat()
+    store = Store(workspace, None)
+    with closing(store.database):
+        if change == "renumbered":
+            # A record from before this version, after a restart gave the volume a new number.
+            with store.condition, store.write():
+                store.run(
+                    "UPDATE provider_programs SET identity = ?",
+                    f"{info.st_dev + 1}:{info.st_ino}",
+                )
+        else:
+            # Another program in place of the recorded one, which still passes every check.
+            with wrapper.open("a") as file:
+                file.write("# replaced\n")
+    with start_service(workspace, sessions=config) as service:
+        restored = session(service)
+    if change == "renumbered":
+        assert restored["state"] == "ready", restored
+        store = Store(workspace, None)
+        with closing(store.database), store.condition:
+            (row,) = store.rows("SELECT identity FROM provider_programs")
+        # Re-recorded on first use with the identity that survives a restart.
+        assert row["identity"] == program_records.check_program(wrapper)[0]
+    else:
+        assert (restored["state"], restored["reason"]) == ("blocked", "program-changed")
+        assert "changed since it was recorded" in restored["detail"]
+        assert "installed" not in restored["detail"]

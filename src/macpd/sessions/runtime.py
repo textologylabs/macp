@@ -11,11 +11,11 @@ from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from macpd import registry
 from macpd.ledger import Ledger
-from macpd.process import ConnectorProgram, ProcessLimits
+from macpd.process import ConnectorProgram, ProcessLimits, ProgramError
 from macpd.registry import CapabilityRouter, Waker
 from macpd.registry.wake import CAPABILITY as WAKE
 from macpd.store.kernel import Object, Store
@@ -46,6 +46,29 @@ def _waker(
         return None
     router = CapabilityRouter(store, ProviderPrograms(providers), manifests.get)
     return Waker(store, router, manifests)
+
+
+def _recorded_programs(store: Store, host: Host, manifest: Mapping[str, Any]) -> dict[str, Path]:
+    """The provider's recorded programs for a connector start.
+
+    Each record left out is logged without its path. A recorded program whose file has changed
+    stops the start with its own reason, so it is never reported as not installed. A record in
+    the earlier identity format that still names its file is re-recorded.
+    """
+    changed = False
+
+    def dropped(name: str, reason: str) -> None:
+        nonlocal changed
+        changed = changed or reason == "changed"
+        host.log(
+            "Recorded provider program unusable",
+            fields={"provider": manifest["id"], "program": name, "reason": reason},
+        )
+
+    programs = registry.recorded_programs(store, manifest, dropped=dropped, upgrade=True)
+    if changed:
+        raise ProgramError("program-changed")
+    return programs
 
 
 @dataclass(frozen=True)
@@ -205,18 +228,7 @@ class SessionRuntime:
                     release=host.reap_session,
                     packages=self._config.providers,
                     limits=self._config.limits,
-                    programs=lambda manifest: registry.recorded_programs(
-                        self._store,
-                        manifest,
-                        dropped=lambda name, reason: host.log(
-                            "Recorded provider program unusable",
-                            fields={
-                                "provider": manifest["id"],
-                                "program": name,
-                                "reason": reason,
-                            },
-                        ),
-                    ),
+                    programs=lambda manifest: _recorded_programs(self._store, host, manifest),
                 )
                 self._manager = SessionManager(
                     Ledger(self._store),

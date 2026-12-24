@@ -2701,6 +2701,42 @@
     }
   },
   {
+    "name": "session-blocked-program-changed",
+    "schema": "session",
+    "valid": true,
+    "value": {
+      "id": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector": "macp.claude-code",
+      "adapter": "start",
+      "kind": "managed",
+      "endpointId": "agent-1",
+      "name": "Claude",
+      "folder": "/work",
+      "profile": "personal",
+      "permissions": "ask",
+      "state": "blocked",
+      "stateAt": "2026-12-04T16:31:00Z",
+      "createdAt": "2026-12-04T16:31:00Z",
+      "ownerEndpointId": "human-1",
+      "capabilities": {
+        "v": 1,
+        "values": {
+          "turn.stop": true,
+          "future.annotation": {
+            "notes": true
+          }
+        },
+        "assumed": [
+          "turn.stop"
+        ],
+        "failed": [],
+        "future": true
+      },
+      "reason": "program-changed",
+      "detail": "A program this provider uses has changed since it was recorded. Listing the providers again checks it and records it."
+    }
+  },
+  {
     "name": "session-start-dry-run",
     "schema": "session-start",
     "valid": true,

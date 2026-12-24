@@ -21,6 +21,7 @@ SessionState = Literal[
 ]
 ReasonCode = Literal[
     "not-installed",
+    "program-changed",
     "update-needed",
     "sign-in-needed",
     "folder-missing",

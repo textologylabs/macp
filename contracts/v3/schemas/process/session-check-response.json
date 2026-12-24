@@ -125,6 +125,7 @@
     "reason": {
       "enum": [
         "not-installed",
+        "program-changed",
         "update-needed",
         "sign-in-needed",
         "folder-missing",

@@ -39,6 +39,10 @@ _MAX_DETAIL = 512
 _REASONS: frozenset[str] = frozenset(get_args(ReasonCode))
 _DETAILS: dict[ReasonCode, str] = {
     "not-installed": "The connector program for this provider is not installed.",
+    "program-changed": (
+        "A program this provider uses has changed since it was recorded. "
+        "Listing the providers again checks it and records it."
+    ),
     "update-needed": "The program does not speak a supported protocol version.",
     "launch-failed": "The program could not be started or did not complete its handshake.",
     "stream-invalid": "The program stopped or sent invalid data.",
@@ -302,12 +306,18 @@ class ProcessHost:
                 await self._reap(current)
                 if self._programs.get(key) is current:
                     del self._programs[key]
+            # Read before the restart backoff, so a changed program is reported every time.
+            programs = (
+                self._recorded(key)
+                if role == "connector" and self.setup.programs is not None
+                else None
+            )
             failed = self._failed.get(key)
             loop = asyncio.get_running_loop()
             if failed is not None and loop.time() - failed < self.limits.restart_backoff:
                 raise ProgramError("launch-failed", "The program failed to start; retrying later.")
             try:
-                program = await self._start(key, role, command, ref)
+                program = await self._start(key, role, command, ref, programs)
             except ProgramError:
                 self._failed[key] = loop.time()
                 raise
@@ -320,7 +330,12 @@ class ProcessHost:
             return program
 
     async def _start(
-        self, key: str, role: Role, command: Command, ref: ConnectorRef | None
+        self,
+        key: str,
+        role: Role,
+        command: Command,
+        ref: ConnectorRef | None,
+        programs: Mapping[str, Path] | None,
     ) -> Program:
         scratch = self._host.scratch(key)
         environment = minimal_environment(scratch)
@@ -342,10 +357,8 @@ class ProcessHost:
         }
         if ref is not None:
             params["connector"] = ref.wire()
-        if role == "connector" and self.setup.programs is not None:
-            programs = self._recorded(key)
-            if programs:
-                params["programs"] = {name: str(path) for name, path in sorted(programs.items())}
+        if programs:
+            params["programs"] = {name: str(path) for name, path in sorted(programs.items())}
         try:
             reply = await program.channel.request(
                 "initialize", params, self.limits.initialize_timeout
@@ -367,9 +380,15 @@ class ProcessHost:
         return program
 
     def _recorded(self, key: str) -> Mapping[str, Path]:
+        """The recorded programs, or none when the records cannot be read.
+
+        A ProgramError, such as a recorded program that changed, stops the start.
+        """
         assert self.setup.programs is not None
         try:
             return self.setup.programs()
+        except ProgramError:
+            raise
         except Exception:
             self._host.log("Program records unavailable", fields={"program": key})
             return {}

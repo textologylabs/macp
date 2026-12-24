@@ -692,6 +692,21 @@ async def test_failing_program_records_still_start_the_connector(tmp_path):
 
 
 @asynchronous
+async def test_a_changed_program_record_stops_every_start_with_its_reason(tmp_path):
+    def changed():
+        raise ProgramError("program-changed")
+
+    async with _running(tmp_path, programs=changed) as run:
+        for _ in range(2):
+            # The restart backoff does not hide the reason behind launch-failed.
+            with pytest.raises(ProgramError) as raised:
+                await run.connector()
+            assert raised.value.code == "program-changed"
+            assert "changed since it was recorded" in raised.value.detail
+        assert run.host.launches == []
+
+
+@asynchronous
 async def test_recorded_wire_trace_matches_the_process_schemas(tmp_path):
     """Session messages come from SessionClient, so its encoders are held to the schemas."""
     async with _running(
