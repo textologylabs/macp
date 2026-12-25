@@ -25,7 +25,7 @@ python3 tests/hosts/acp_live/run.py codex --budget 1 --node /absolute/node --cod
 ```
 The other Claude cases take the same `--node` and `--claude` arguments as `full`, for example `run.py deny --budget 1 --no-persist`. The budget is the required maximum for a case. A failed step stops the case and can leave some of that budget unused.
 
-`--outside-fence` applies to the Codex case only and is off by default. It runs the case without `sandbox-exec`, so Codex's own Seatbelt sandbox does not have to nest inside the write fence. The run can then write wherever Codex's read-only sandbox lets Codex write its own state, not only the folders listed below. The run folder layout is still checked. Use it only to tell a fence problem from an adapter problem, after the same probe inside the fence.
+`--outside-fence` applies to the Codex case only and is off by default. It runs the case without `sandbox-exec`, so Codex's own Seatbelt sandbox does not have to nest inside the write fence. Nothing then bounds the run's writes: the harness, the MACP service, the node adapter and the Codex process all run with the owner's full write access, not only to the folders listed below. Codex's read-only sandbox applies only to the commands Codex itself runs. The run folder layout is still checked. Use it only to tell a fence problem from an adapter problem, after the same probe inside the fence.
 
 | Case | Budget | Checks |
 | --- | ---: | --- |
