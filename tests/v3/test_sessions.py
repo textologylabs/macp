@@ -221,6 +221,74 @@ async def test_native_success_without_post_tool_text_is_retryable(managed):
     assert len(managed.driver.deliveries) == 1
 
 
+def _ended(case, delivery):
+    row = case.store.row(
+        "SELECT payload FROM turn_events WHERE delivery = ? AND kind = 'ended'", delivery
+    )
+    return json.loads(row["payload"])
+
+
+@asynchronous
+async def test_reported_failure_after_text_still_answers_and_says_why(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="Here are the four folders.")
+    await managed.driver.emit(delivery, "ended", outcome="failed", reason="context-limit")
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("answered", None)
+    reply = managed.store.row("SELECT payload FROM messages WHERE id = ?", row["outcome_message"])
+    assert json.loads(reply["payload"])["body"]["text"] == (
+        "Here are the four folders.\n\n[This reply may be incomplete. "
+        "The conversation reached the agent's context limit.]"
+    )
+    assert _ended(managed, delivery) == {
+        "outcome": "failed",
+        "reason": "context-limit",
+        "detail": "The conversation reached the agent's context limit.",
+    }
+
+
+@asynchronous
+async def test_failure_without_text_or_imposed_by_the_manager_does_not_answer(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "ended", outcome="failed", reason="agent-exited")
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("failed", "agent-exited")
+    assert _ended(managed, delivery)["detail"] == "The agent program stopped before it finished."
+
+    message, delivery = await dispatch(managed, session, "Second request")
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="Partial")
+    managed.clock.advance(minutes=61)
+    await managed.driver.emit(delivery, "ended", outcome="failed", reason="agent-exited")
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("failed", "timeout")
+    assert _ended(managed, delivery)["detail"] == "The agent did not finish in time."
+
+
+@asynchronous
+async def test_reported_failure_with_an_oversized_reply_stays_failed(managed):
+    session = await managed.open()
+    message, delivery = await dispatch(managed, session)
+    await managed.driver.emit(delivery, "accepted")
+    await managed.driver.emit(delivery, "text", block="x" * 32768)
+    await managed.driver.emit(delivery, "ended", outcome="failed", reason="budget")
+    row = managed.delivery(message)
+    assert (row["state"], row["failure"]) == ("failed", "budget")
+
+
+def test_every_reason_code_has_plain_wording():
+    from typing import get_args
+
+    from macpd.sessions.adapter import REASON_WORDING, ReasonCode
+
+    assert set(REASON_WORDING) == set(get_args(ReasonCode))
+    assert all(text.endswith(".") and len(text) <= 512 for text in REASON_WORDING.values())
+
+
 @asynchronous
 async def test_shutdown_preserves_only_work_that_never_reached_driver(managed):
     session = await managed.open()

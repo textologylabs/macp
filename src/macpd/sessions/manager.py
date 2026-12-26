@@ -18,6 +18,7 @@ from macpd.agentops.handler import Handler
 from macpd.ledger import Ledger, _event_payload, conflict, terminal_deliveries, timestamp
 from macpd.ledger.permissions import EDIT_INPUTS
 from macpd.sessions.adapter import (
+    REASON_WORDING,
     AdapterError,
     AdapterEvent,
     Delivery,
@@ -50,6 +51,7 @@ LevelLookup = Callable[[str], tuple[Object, ...]]
 # A provider's keepalive policy by provider id, or None when it declares none.
 KeepaliveLookup = Callable[[str], Object | None]
 _REJECTED_ANSWER = frozenset({"request_closed", "unknown_request", "not_member"})
+_UNUSABLE_ANSWER = frozenset({"invalid_payload", "invalid_plan", "wrong_operation"})
 # A lost session whose restart failed waits this long before the next attempt.
 RESTART_BACKOFF = timedelta(seconds=5)
 
@@ -867,11 +869,15 @@ class SessionManager:
         if native and ended["outcome"] == "interrupted" and stop is not None:
             if stop[0] == "interrupted":
                 self._prove(session_id, "turn.stop")
+        # The agent's own report, not a stop or deadline the manager imposed.
+        reported = native and stop is None
         if stop is not None:
             ended = _failure(stop[0])
         elif native and timestamp(at) >= self._turn_deadline(delivery_id):
             ended = _failure("timeout")
+            reported = False
         outcome, reason = ended["outcome"], ended.get("reason")
+        answered = False
         if outcome == "completed":
             reason = None
             closing = self._closing_text(delivery_id)
@@ -889,7 +895,7 @@ class SessionManager:
                 except OperationError as error:
                     if error.code in _REJECTED_ANSWER:
                         reason = "no-reply"
-                    elif error.code in {"invalid_payload", "invalid_plan", "wrong_operation"}:
+                    elif error.code in _UNUSABLE_ANSWER:
                         reason = "stream-invalid"
                     else:
                         raise
@@ -897,11 +903,30 @@ class SessionManager:
             reason = "interrupted"
         else:
             reason = reason or "stream-invalid"
+            closing = self._closing_text(delivery_id) if reported else ""
+            if closing and delivery["state"] == "read":
+                # The agent's failure came after reply text: deliver the text and say so.
+                note = f"\n\n[This reply may be incomplete. {REASON_WORDING[reason]}]"
+                try:
+                    self.handler.answer_in_transaction(
+                        self.ledger,
+                        session_id,
+                        delivery_id,
+                        {"text": closing + note},
+                        observed_at=at,
+                    )
+                    answered = True
+                except OperationError as error:
+                    if error.code not in _REJECTED_ANSWER | _UNUSABLE_ANSWER:
+                        raise
         self.ledger._cancel_delivery_permissions(delivery_id, at)
         if reason is not None:
-            target = "cancelled" if reason == "interrupted" else "failed"
-            self.ledger._advance_delivery(delivery_id, target, attester="manager", failure=reason)
-            ended = {**ended, **_failure(reason)}
+            if not answered:
+                target = "cancelled" if reason == "interrupted" else "failed"
+                self.ledger._advance_delivery(
+                    delivery_id, target, attester="manager", failure=reason
+                )
+            ended = {**ended, **_failure(reason), "detail": REASON_WORDING[reason]}
         if outcome == "interrupted" or stop is not None:
             self.ledger.record_managed_usage(delivery_id, None)
         self._public_event(delivery_id, "ended", ended, at)

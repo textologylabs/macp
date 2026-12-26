@@ -13,12 +13,45 @@ from .credentials import PATH, SOCKET_ENV, TOKEN_ENV
 
 _MAX_BODY = 256 * 1024
 _MAX_LINE = _MAX_BODY + 4096
+_MAX_DETAIL = 512
 _VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+_STEP = {
+    "type": "object",
+    "required": ["stepId", "text"],
+    "properties": {
+        "stepId": {"type": "string", "description": "ASCII identifier, unique in the plan."},
+        "text": {"type": "string", "description": "What the human reads or does in this step."},
+        "quote": {
+            "type": "string",
+            "description": (
+                "Optional in a walkthrough, required in a drill: a passage copied exactly "
+                "from the source, appearing there once."
+            ),
+        },
+        "fragment": {"type": "string", "description": "URL sources only, for example L20-27."},
+        "source": {
+            "type": "object",
+            "description": 'This step\'s own {"file": "<path>"}, listed in sources.',
+        },
+        "children": {
+            "type": "array",
+            "items": {"type": "object"},
+            "description": "Nested steps of the same shape, at most 3 levels in all.",
+        },
+    },
+}
 _TOOL = {
     "name": "start_guide",
     "description": (
-        "For a requested drill or walkthrough, call start_guide with the plan and source excerpts, "
-        "then give a readable reply."
+        "For a requested drill or walkthrough, call start_guide once with the plan, then give "
+        'a readable reply. plan is {kind: "start", mode: same as kind, planId, revision: 1, '
+        "fallback: the whole guide as plain text, source, steps: [{stepId, text}]}. source is "
+        '{"request": true} for the user\'s message, {"url": "<URL from the message>"}, or '
+        '{"file": "<file in the session folder>"} with that file in sources as '
+        "{path, excerpt}, the excerpt copied exactly from the file. A drill needs at least two "
+        "steps, each with a quote. A folder cannot be a source: for a walkthrough of folders, "
+        'use {"request": true}, no sources, and one plain-text step per folder. A refusal '
+        "names the field that is wrong."
     ),
     "inputSchema": {
         "type": "object",
@@ -26,10 +59,32 @@ _TOOL = {
         "additionalProperties": False,
         "properties": {
             "kind": {"type": "string", "enum": ["drill", "walkthrough"]},
-            "plan": {"type": "object"},
+            "plan": {
+                "type": "object",
+                "required": ["kind", "mode", "planId", "revision", "fallback", "source", "steps"],
+                "properties": {
+                    "kind": {"type": "string", "enum": ["start"]},
+                    "mode": {"type": "string", "enum": ["drill", "walkthrough"]},
+                    "planId": {"type": "string", "description": "Your stable ASCII identifier."},
+                    "revision": {"type": "integer", "minimum": 1},
+                    "fallback": {
+                        "type": "string",
+                        "description": "The complete guide as readable plain text.",
+                    },
+                    "source": {
+                        "type": "object",
+                        "description": (
+                            '{"request": true}, {"url": "<URL from the message>"} or '
+                            '{"file": "<path listed in sources>"}.'
+                        ),
+                    },
+                    "steps": {"type": "array", "minItems": 1, "maxItems": 32, "items": _STEP},
+                },
+            },
             "sources": {
                 "type": "array",
                 "maxItems": 32,
+                "description": "Files the plan quotes. Each must be a file, not a folder.",
                 "items": {
                     "type": "object",
                     "required": ["path", "excerpt"],
@@ -137,6 +192,14 @@ class _Server:
             error = payload.get("error") if isinstance(payload, dict) else None
             code = error.get("code") if isinstance(error, dict) else None
             if isinstance(code, str) and code in _OPERATION_ERRORS:
+                assert isinstance(error, dict)
+                detail = error.get("detail")
+                if (
+                    isinstance(detail, str)
+                    and 0 < len(detail) <= _MAX_DETAIL
+                    and self._token not in detail
+                ):
+                    return _tool_result(f"{code}: {detail}", error=True)
                 return _tool_result(code, error=True)
         except (OSError, http.client.HTTPException, ValueError, RecursionError):
             pass

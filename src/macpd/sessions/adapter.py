@@ -48,6 +48,37 @@ ReasonCode = Literal[
     "service-restart",
     "no-reply",
 ]
+# The plain wording of every reason code, for a record the owner's app can show as is.
+REASON_WORDING: Mapping[str, str] = {
+    "not-installed": "The agent program is not installed.",
+    "program-changed": "A program the agent uses has changed since it was recorded.",
+    "update-needed": "The agent program needs an update before MACP can use it.",
+    "version-check-failed": "The agent program did not report its version.",
+    "untested-version": "This version of the agent program has not been tested with MACP.",
+    "sign-in-needed": "The agent program needs you to sign in again.",
+    "folder-missing": "The session folder is missing.",
+    "folder-untrusted": "The session folder is not trusted.",
+    "native-missing": "The agent program could not find its saved session.",
+    "busy": "The agent was already working on another message.",
+    "launch-failed": "The agent program could not be started.",
+    "agent-exited": "The agent program stopped before it finished.",
+    "agent-refused": "The agent program refused the request.",
+    "stream-invalid": "The agent program sent data MACP could not read.",
+    "login-mismatch": "The agent program is signed in with an account MACP cannot use.",
+    "model-unavailable": "The requested model is not available.",
+    "context-limit": "The conversation reached the agent's context limit.",
+    "budget": "The agent reached a usage limit before it finished.",
+    "timeout": "The agent did not finish in time.",
+    "interrupted": "The turn was stopped.",
+    "not-listening": "The agent session is not listening for messages.",
+    "restart-watch": "The agent's message watch must be restarted.",
+    "later-version": "This agent needs a later version of MACP.",
+    "unsupported": "This is not supported for this agent session.",
+    "app-quit": "The app quit before the agent finished.",
+    "service-restart": "The MACP service restarted before the agent finished.",
+    "no-reply": "The agent finished without a reply.",
+}
+
 Profile = Literal["neutral", "personal", "own"]
 # A permission level id the session's provider pack declares.
 PermissionPreset = str

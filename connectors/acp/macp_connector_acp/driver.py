@@ -24,7 +24,7 @@ from macpd.sessions.adapter import (
     SessionSpec,
 )
 
-from ._acp_events import AcpTurn, PermissionResult
+from ._acp_events import AcpIgnoredUpdate, AcpTurn, PermissionResult
 from ._acp_rpc import Object, Rpc, RpcError, RpcId, StreamError
 from .settings import (
     SCRATCH,
@@ -361,7 +361,11 @@ class _Connection:
                 if _mapping(option).get("id") == "mode":
                     self._mode_changed(_mapping(option).get("currentValue"))
         if self.turn is not None and self.auth_failure is None:
-            await self.turn.events.update(params)
+            try:
+                await self.turn.events.update(params)
+            except AcpIgnoredUpdate:
+                # The kind is peer content, so the log does not name it.
+                self.host.log(f"{self.settings.label} sent an unknown update kind", fields={})
 
     def _mode_changed(self, value: object) -> None:
         expected, pending = self.expected_mode, self.pending_mode
@@ -509,6 +513,14 @@ class _Connection:
             turn.responded = True
             unfinished_tool = turn.events.has_unfinished_service_tool
             if self.cancel_expired or self.auth_failure or unfinished_tool:
+                if unfinished_tool:
+                    # A permitted guide call that the agent reported failed, or never
+                    # finished, may still be unread in the MCP child. Reaping fences it
+                    # from the next turn. The turn itself keeps the agent's outcome.
+                    self.host.log(
+                        f"{self.settings.label} turn ended with an unconfirmed service call",
+                        fields={},
+                    )
                 self.closing = True
                 await self.rpc.stop_process()
             else:
@@ -521,10 +533,7 @@ class _Connection:
                 await turn.events.end("failed", reason=_rpc_reason(error))
             else:
                 assert result is not None
-                if unfinished_tool and result.get("stopReason") == "end_turn":
-                    await turn.events.end("failed", reason="stream-invalid")
-                else:
-                    await turn.events.finish(result)
+                await turn.events.finish(result)
             self._settle(turn)
 
         self.turn = turn

@@ -48,11 +48,16 @@ class OperationResult(TypedDict):
 
 
 class OperationError(Exception):
-    """A stable error from the agent-operation handler."""
+    """A stable error from the agent-operation handler.
 
-    def __init__(self, code: AgentOpError) -> None:
+    ``detail`` says what is wrong in words the calling agent can act on. It names
+    fields and positions, never paths or other content from the caller's input.
+    """
+
+    def __init__(self, code: AgentOpError, detail: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.detail = detail
 
 
 class AgentOperationHandler(Protocol):

@@ -23,6 +23,7 @@ _ERROR_STATUS = {
     "unsupported": 409,
     "stale_registration": 401,
 }
+_MAX_DETAIL = 512
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ def finish(
             )
         )
     except OperationError as error:
+        details = {} if error.detail is None else {"detail": error.detail[:_MAX_DETAIL]}
         raise WireError(
-            _ERROR_STATUS[error.code], error.code, "The agent operation is unavailable."
+            _ERROR_STATUS[error.code], error.code, "The agent operation is unavailable.", **details
         ) from None

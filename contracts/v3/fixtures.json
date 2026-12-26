@@ -3432,6 +3432,38 @@
     }
   },
   {
+    "name": "turn-event-failed-with-plain-detail",
+    "schema": "turn-event",
+    "valid": true,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "ended",
+      "ended": {
+        "outcome": "failed",
+        "reason": "agent-exited",
+        "detail": "The agent program stopped before it finished."
+      }
+    }
+  },
+  {
+    "name": "turn-event-empty-detail",
+    "schema": "turn-event",
+    "valid": false,
+    "value": {
+      "deliveryId": "del-1",
+      "seq": 1,
+      "at": "2026-12-04T16:31:00Z",
+      "kind": "ended",
+      "ended": {
+        "outcome": "failed",
+        "reason": "agent-exited",
+        "detail": ""
+      }
+    }
+  },
+  {
     "name": "turn-event-adapter-files-answer",
     "schema": "turn-event",
     "valid": false,

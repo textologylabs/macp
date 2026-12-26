@@ -36,6 +36,11 @@ class AcpStreamError(ValueError):
     """A native frame cannot safely be interpreted."""
 
 
+class AcpIgnoredUpdate(Exception):
+    """A well-formed update of a kind this connector does not know. It carries no
+    authority, so the turn goes on without it."""
+
+
 class PermissionOutcome(TypedDict):
     outcome: Literal["selected", "cancelled"]
 
@@ -357,13 +362,13 @@ class AcpTurn:
                     event: Text = {**self._envelope(), "kind": "text", "block": block}
                     await self.sink(event)
             elif content_type not in {"image", "audio", "resource", "resource_link"}:
-                raise AcpStreamError("Unknown ACP content block")
+                raise AcpIgnoredUpdate("Unknown ACP content block")
         elif kind in {"tool_call", "tool_call_update"}:
             await self._tool_update(update, initial=kind == "tool_call")
         elif kind == "usage_update":
             await self._usage_update(update)
         else:
-            raise AcpStreamError("Unknown ACP session update")
+            raise AcpIgnoredUpdate("Unknown ACP session update")
 
     async def _tool_update(self, update: dict[str, Any], *, initial: bool) -> None:
         call_id = _tool_call_id(update.get("toolCallId"))

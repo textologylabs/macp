@@ -551,6 +551,12 @@
         "stopReason": {
           "type": "string",
           "minLength": 1
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Plain wording of the reason, for the owner's app to show as is."
         }
       },
       "required": [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import logging
 import os
 import shutil
 import sys
@@ -656,6 +657,49 @@ def test_only_exact_bundled_guide_is_automatically_allowed(fixture):
     run(exercise)
 
 
+def test_reply_after_failed_guide_calls_completes_and_reaps_before_the_next_turn(fixture):
+    # The live shape: two permitted start_guide calls end failed, then a full reply and
+    # usage arrive and the prompt ends with end_turn. The reply must not be discarded.
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            session = await opened(driver, fixture.spec(), completed=True)
+            first_pid = wire(fixture.workspace)[0]["pid"]
+            alive_at_end = []
+            events = await prompt(
+                driver,
+                host,
+                session,
+                "guide-failed",
+                on_ended=lambda: alive_at_end.append(process_alive(first_pid)),
+            )
+            ended = await events.next("ended")
+            assert (ended["outcome"], ended.get("reason")) == ("completed", None)
+            assert ended["stop_reason"] == "end_turn"
+            assert events.text() == ["AFTER", " REPLY"]
+            assert [item.get("status") for item in events.kind("activity")][-2:] == [
+                "failed",
+                "failed",
+            ]
+            assert [item["scope"] for item in events.kind("usage")] == [
+                "snapshot",
+                "cumulative",
+                "turn",
+            ]
+            assert events.kind("permission") == []
+            # The unconfirmed calls still reap the child and revoke its credential first.
+            assert alive_at_end == [False]
+            assert host.revoked == ["first"]
+            assert_sequences(events)
+
+            following = await prompt(driver, host, session, "ready", "following")
+            assert (await following.next("ended"))["outcome"] == "completed"
+            assert following.text() == ["READY"]
+            (loaded,) = requests(fixture.workspace, "session/load")
+            assert loaded["params"]["sessionId"] == NATIVE_ID
+
+    run(exercise)
+
+
 @pytest.mark.parametrize("label", ["cancel-before", "cancel-after", "cancel-ignore"])
 def test_interrupt_waits_for_terminal_or_host_reap(fixture, monkeypatch, label):
     monkeypatch.setattr(acp, "_CANCEL_TIMEOUT", 0.2)
@@ -987,7 +1031,6 @@ def test_check_reports_an_agent_that_exits_before_initialize(fixture):
         ("prompt-refused", "agent-refused"),
         ("prompt-auth-notify", "sign-in-needed"),
         ("changed-mode", "stream-invalid"),
-        ("unknown-update", "stream-invalid"),
     ],
 )
 def test_failed_stream_has_one_terminal_and_no_fabricated_reply(fixture, label, reason):
@@ -1011,5 +1054,20 @@ def test_failed_stream_has_one_terminal_and_no_fabricated_reply(fixture, label, 
             assert events.text() == []
             assert events.kind("usage") == []
             assert_sequences(events)
+
+    run(exercise)
+
+
+def test_unknown_update_kind_is_logged_and_the_reply_still_arrives(fixture, caplog):
+    async def exercise():
+        async with fixture.run() as (driver, host):
+            session = await opened(driver, fixture.spec())
+            with caplog.at_level(logging.INFO):
+                events = await prompt(driver, host, session, "unknown-update")
+                assert (await events.next("ended"))["outcome"] == "completed"
+            assert events.text() == ["READY"]
+            assert_sequences(events)
+            assert "sent an unknown update kind" in caplog.text
+            assert "future_annotation" not in caplog.text
 
     run(exercise)

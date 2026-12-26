@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from claude_settings import claude_settings
 
-from macp_connector_acp._acp_events import AcpStreamError, AcpTurn
+from macp_connector_acp._acp_events import AcpIgnoredUpdate, AcpStreamError, AcpTurn
 from macp_connector_acp.settings import parse_settings
 
 NOW = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
@@ -302,8 +302,11 @@ def test_permission_without_live_call_rejects_and_invalid_update_raises():
         assert (await f.permission()).result() == {
             "outcome": {"outcome": "selected", "optionId": "no"},
         }
-        with pytest.raises(AcpStreamError):
+        # An unknown kind or content block carries no authority: the caller logs and skips it.
+        with pytest.raises(AcpIgnoredUpdate):
             await f.update("future_unknown")
+        with pytest.raises(AcpIgnoredUpdate):
+            await f.update("agent_message_chunk", content={"type": "future_block"})
         with pytest.raises(AcpStreamError):
             await f.update("tool_call_update", toolCallId="old")
         with pytest.raises(AcpStreamError):

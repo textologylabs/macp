@@ -153,7 +153,7 @@ A blocked `session/check`, a -32000 error and a failed turn's `ended` event carr
 | `login-mismatch` | The account check reported a credential kind that managed sessions cannot use. |
 | `agent-exited` | The agent closed its output (it exited) during setup or a turn while the connector was not closing it. The connector logs the exit status. |
 | `agent-refused` | The agent answered a request with a JSON-RPC error that has no specific meaning. The detail ends with the error number, for example "(error 1001)". |
-| `stream-invalid` | The agent sent data the connector cannot read, broke the mode guard, or the connection was lost while the connector was closing it. |
+| `stream-invalid` | The agent sent data the connector cannot read, broke the mode guard, or the connection was lost while the connector was closing it. An update of an unknown kind is logged and skipped instead. |
 | `launch-failed` | The operating system could not start a program that is still in place, or the connector could not stop an agent process. |
 | `native-missing`, `model-unavailable`, `folder-missing`, `unsupported`, `busy`, `timeout`, `interrupted` | As named: a saved session the agent cannot load (-32002 on `session/load`), a model the agent cannot select (-32602), a missing folder, an unsupported configuration, a turn already running, no answer in time, a cancelled turn. |
 

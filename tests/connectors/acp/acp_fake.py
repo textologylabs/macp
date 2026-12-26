@@ -193,11 +193,18 @@ class Peer:
         outcome = message.get("result", {}).get("outcome", {})
         if self.scenario == "withdraw-decided" and tool["toolCallId"] == "tool-1":
             self.withdraw_permission(message["id"])
-        status = "completed" if outcome.get("optionId") == ALLOW["optionId"] else "failed"
+        allowed = outcome.get("optionId") == ALLOW["optionId"]
+        # guide-failed: the service answered the permitted guide call with a tool error.
+        status = "completed" if allowed and self.scenario != "guide-failed" else "failed"
         self.update("tool_call_update", toolCallId=tool["toolCallId"], status=status)
         if self.requests or self.scenario in {"no-deny", "no-deny-ignore"}:
             return
         self.text("AFTER")
+        if self.scenario == "guide-failed":
+            self.text(" REPLY")
+            self.update(
+                "usage_update", used=8, size=1000, cost={"amount": 0.125, "currency": "USD"}
+            )
         self.finish()
 
     def hold_descendant(self) -> None:
@@ -252,6 +259,10 @@ class Peer:
                 self.withdraw_permission(first_id)
                 self.requests.pop(first_id)
                 self.update("tool_call_update", toolCallId="tool-1", status="failed")
+        elif self.scenario == "guide-failed":
+            # Two permitted guide calls that both end failed, as in a live Claude Code turn.
+            self.tool("mcp__macp__start_guide", "tool-1", [ALWAYS, DENY, ALLOW])
+            self.tool("mcp__macp__start_guide", "tool-2", [ALWAYS, DENY, ALLOW])
         elif self.scenario == "real-shape":
             # Claude Code's Bash input names no working directory.
             raw = {"command": "mkdir -p probe", "description": "Make a folder"}

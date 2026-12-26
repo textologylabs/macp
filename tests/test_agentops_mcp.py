@@ -46,7 +46,7 @@ def binding(daemon, monkeypatch):
 
     def apply(store, session, delivery, op, input, key, via):
         if input["plan"].get("raise"):
-            raise OperationError("invalid_plan")
+            raise OperationError("invalid_plan", input["plan"].get("detail"))
         calls.append((session, delivery, op, input, via))
         return {"message_id": None}
 
@@ -554,6 +554,16 @@ def test_in_process_calls_reach_the_real_socket_and_map_service_errors(binding, 
     descriptor = service.agent_ops_server("managed-a")
     assert _call(descriptor) == mcp._tool_result("Guide staged. Give a readable reply.")
     _error(_call(descriptor, {**_GUIDE, "plan": {"raise": True}}), "invalid_plan")
+    # The service's statement of the problem reaches the agent after the code.
+    detail = "plan.steps[0] needs a quote: every drill step quotes its source."
+    _error(
+        _call(descriptor, {**_GUIDE, "plan": {"raise": True, "detail": detail}}),
+        f"invalid_plan: {detail}",
+    )
+    # A statement that would repeat the child's credential is dropped.
+    token = descriptor["env"][TOKEN_ENV]
+    leaking = {"raise": True, "detail": f"plan.planId {token} is invalid."}
+    _error(_call(descriptor, {**_GUIDE, "plan": leaking}), "invalid_plan")
     turns.clear()
     _error(_call(descriptor), "request_closed")
 
@@ -617,14 +627,25 @@ def test_malformed_or_oversized_service_answers_are_service_unavailable(scripted
         _response(400, b'["invalid_plan"]'),
         _response(400, b'{"error": {"code": "storage_unavailable"}}'),
         _response(400, b'{"error": {"code": "not_member"}}'),
+        _response(
+            400, b'{"error": {"code": "invalid_plan", "detail": "plan.kind must be start."}}'
+        ),
+        _response(400, b'{"error": {"code": "invalid_plan", "detail": ""}}'),
+        _response(
+            400, json.dumps({"error": {"code": "invalid_plan", "detail": "x" * 513}}).encode()
+        ),
+        _response(400, b'{"error": {"code": "invalid_plan", "detail": ["list"]}}'),
     )
-    calls = [_tool(index) for index in range(1, 6)]
+    calls = [_tool(index) for index in range(1, 10)]
     replies = _serve(_INITIALIZE, _INITIALIZED, *calls, path=address)
     worker.join(timeout=5)
     assert not worker.is_alive()
     for reply in replies[1:5]:
         _error(reply["result"], "service_unavailable")
     _error(replies[5]["result"], "not_member")
+    _error(replies[6]["result"], "invalid_plan: plan.kind must be start.")
+    for reply in replies[7:10]:
+        _error(reply["result"], "invalid_plan")
 
 
 class _Stream:
@@ -657,3 +678,25 @@ def test_main_serves_stdio_and_exits_nonzero_when_the_host_hangs_up(monkeypatch,
             "name": "macp",
             "version": "1",
         }
+
+
+def test_tool_description_states_the_accepted_plan_shape():
+    [*_, reply] = _serve(_INITIALIZE, _INITIALIZED, _rpc(1, "tools/list"))
+    (tool,) = reply["result"]["tools"]
+    description = tool["description"]
+    for phrase in (
+        'kind: "start"',
+        "planId",
+        "revision",
+        "fallback",
+        '{"request": true}',
+        '{"url": "<URL from the message>"}',
+        '{"file": "<file in the session folder>"}',
+        "{path, excerpt}",
+        "A folder cannot be a source",
+        "one plain-text step per folder",
+    ):
+        assert phrase in description
+    plan = tool["inputSchema"]["properties"]["plan"]
+    assert plan["required"] == ["kind", "mode", "planId", "revision", "fallback", "source", "steps"]
+    assert plan["properties"]["steps"]["items"]["required"] == ["stepId", "text"]

@@ -11,7 +11,13 @@ import pytest
 
 from macpd.agentops import OperationError
 from macpd.agentops.handler import Handler, active_delivery, apply_to_store
-from macpd.guides import NATIVE_GUIDE_MARKER, guide_steps, parse_native_reply
+from macpd.guides import (
+    NATIVE_GUIDE_MARKER,
+    PlanError,
+    guide_steps,
+    parse_native_reply,
+    validate_plan,
+)
 from macpd.ledger import DeliveryItem, Ledger
 from macpd.store.kernel import Store
 from macpd.store.wire import WireError
@@ -50,7 +56,11 @@ def case(tmp_path, request):
         yield ledger, session, folder
 
 
-def _turn(case, key="ask", *, allowed_ops=("answer", "start_guide"), read=True):
+_REVIEW = "Please review these excerpts: alpha on line one; beta on line two."
+_FOLDERS = "Walk me through the folders you created here, one step per folder."
+
+
+def _turn(case, key="ask", *, allowed_ops=("answer", "start_guide"), read=True, text=_REVIEW):
     ledger, session, _ = case
     store = ledger.store
     conversation = session["conversation"]
@@ -64,9 +74,7 @@ def _turn(case, key="ask", *, allowed_ops=("answer", "start_guide"), read=True):
                 "intent": "ask",
                 "mentions": [session["endpoint"]] if kind == "room" else [],
                 "destination": {"kind": kind, "conversationId": conversation, "topicId": topic},
-                "body": {
-                    "text": "Please review these excerpts: alpha on line one; beta on line two."
-                },
+                "body": {"text": text},
             },
             frozenset(),
         )
@@ -119,6 +127,7 @@ def _error(code, function, *args, **options):
     with pytest.raises(OperationError) as caught:
         function(*args, **options)
     assert caught.value.code == code
+    return caught.value.detail
 
 
 @pytest.mark.parametrize("case", ["room", "direct"], indirect=True)
@@ -335,7 +344,8 @@ def test_file_scope_and_invalid_excerpts(case):
     for attempted in (str(path), f"../{outside.name}/{path.name}", "link.txt"):
         guide = _plan({"file": attempted})
         guide["sources"] = [{"path": attempted, "excerpt": "alpha and beta"}]
-        _error("source_outside_folder", _apply, case, delivery, "start_guide", guide)
+        detail = _error("source_outside_folder", _apply, case, delivery, "start_guide", guide)
+        assert detail == "sources[0].path is outside the session folder or unreadable."
     inside = folder / "valid.txt"
     inside.write_text("alpha and beta; alpha and beta")
     guide = _plan({"file": inside.name})
@@ -423,3 +433,335 @@ def test_guide_fault_and_expiry_leave_no_receipt_or_sources(case):
     store.run("UPDATE deliveries SET expires = '2000-01-01T00:00:00Z' WHERE id = ?", delivery)
     _error("request_closed", _apply, case, delivery, "start_guide", {"kind": "drill", "plan": []})
     assert active_delivery(store, session["id"]) is None
+
+
+_FOLDER_NAMES = ("alpha", "beta", "gamma", "delta")
+
+
+def _folder_walkthrough(**plan):
+    """A plan of the shape the tool description gives for a walkthrough of folders."""
+    steps = [
+        {"stepId": name, "text": f"Open the {name} folder. It is empty."} for name in _FOLDER_NAMES
+    ]
+    base = {
+        "kind": "start",
+        "mode": "walkthrough",
+        "planId": "folders",
+        "revision": 1,
+        "fallback": "Each of the four folders in turn: alpha, beta, gamma and delta.",
+        "source": {"request": True},
+        "steps": steps,
+    }
+    return {"kind": "walkthrough", "plan": {**base, **plan}}
+
+
+def _folders(folder):
+    for name in _FOLDER_NAMES:
+        (folder / name).mkdir()
+
+
+# Reconstructions of the three layouts an agent sent for "walk me through the folders you
+# created here, one step per folder", each refused with a bare invalid_plan before this fix.
+_REFUSED_FOLDER_SHAPES = [
+    pytest.param(
+        lambda folder: {
+            "kind": "walkthrough",
+            "plan": {
+                "title": "Folders created here",
+                "steps": [
+                    {"title": name, "description": f"The {name} folder."} for name in _FOLDER_NAMES
+                ],
+            },
+        },
+        "plan is missing kind, mode, planId, revision, fallback, source and has unexpected "
+        "title. A plan has exactly kind, mode, planId, revision, fallback, source and steps.",
+        id="free-form-plan",
+    ),
+    pytest.param(
+        lambda folder: {
+            **_folder_walkthrough(source={"file": str(folder / "alpha")}),
+            "sources": [
+                {"path": str(folder / name), "excerpt": f"{name}/"} for name in _FOLDER_NAMES
+            ],
+        },
+        "sources[0].path is a folder. A source must be a file. For a walkthrough of folders, "
+        'use plan.source {"request": true}, no sources, and one plain-text step per folder.',
+        id="folders-as-sources",
+    ),
+    pytest.param(
+        lambda folder: _folder_walkthrough(
+            source={"folder": "."},
+            steps=[
+                {"stepId": name, "text": f"The {name} folder.", "path": name}
+                for name in _FOLDER_NAMES
+            ],
+        ),
+        'plan.source must be {"request": true} for the user\'s message, '
+        '{"url": "<URL copied from the message>"} or {"file": "<path>"} with that file in '
+        'sources. A folder cannot be a source: for a walkthrough of folders, use {"request": '
+        "true}, no sources, and one plain-text step per folder.",
+        id="folder-selector",
+    ),
+]
+
+
+@pytest.mark.parametrize(("build", "expected"), _REFUSED_FOLDER_SHAPES)
+def test_refused_folder_walkthroughs_say_what_is_wrong_and_what_is_accepted(case, build, expected):
+    ledger, _, folder = case
+    _folders(folder)
+    delivery, _ = _turn(case, text=_FOLDERS)
+    detail = _error("invalid_plan", _apply, case, delivery, "start_guide", build(folder))
+    assert detail == expected
+    assert len(detail) <= 512 and str(folder) not in detail
+    assert ledger.store.row("SELECT count(*) AS n FROM agent_operation_receipts")["n"] == 0
+
+
+def test_folder_walkthrough_with_plain_steps_stages_and_answers(case):
+    ledger, session, folder = case
+    _folders(folder)
+    delivery, item = _turn(case, text=_FOLDERS)
+    assert _apply(case, delivery, "start_guide", _folder_walkthrough()) == {"message_id": None}
+    result = _apply(case, delivery, "answer", {"text": "Four empty folders, one step each."})
+    store = ledger.store
+    owner = store.authenticate(store.workspace.human.token)
+    with store.condition:
+        body = store.present(owner, store.message_row(owner, result["message_id"]))["body"]
+    guided = body["guided"]
+    assert guided["answersMessageId"] == item.message
+    assert guided["source"]["kind"] == "message"
+    assert [step["stepId"] for step in guided["steps"]] == list(_FOLDER_NAMES)
+    assert all("anchor" not in step for step in guided["steps"])
+
+
+def _refusal(plan=None, **fields):
+    payload = _folder_walkthrough(**(plan or {}))
+    return {**payload, **fields}
+
+
+def _filed(steps, *, sources=None, source="notes.txt"):
+    payload = _folder_walkthrough(source={"file": source}, steps=steps)
+    payload["sources"] = sources or [{"path": "notes.txt", "excerpt": "alpha beta alpha"}]
+    return payload
+
+
+_STEP = {"stepId": "one", "text": "Read it."}
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param({"kind": "walkthrough", "plan": []}, "plan must be a JSON object.", id="list"),
+        pytest.param(_refusal({"kind": "offer"}), 'plan.kind must be "start".', id="offer"),
+        pytest.param(_refusal({"mode": "drill"}), "plan.mode must be the same as kind", id="mode"),
+        pytest.param(_refusal({"revision": 0}), "plan.revision must be a positive", id="rev"),
+        pytest.param(_refusal({"fallback": " "}), "plan.fallback must be nonempty", id="fb"),
+        pytest.param(_refusal({"fallback": "a\0"}), "plan.fallback must not contain", id="nul"),
+        pytest.param(
+            _refusal({"planId": "has space"}), "plan.planId must be an ASCII identifier", id="id"
+        ),
+        pytest.param(_refusal({"steps": []}), "plan.steps must be a list of 1 to 32", id="none"),
+        pytest.param(_refusal({"steps": ["one"]}), "plan.steps[0] must be an object.", id="str"),
+        pytest.param(_refusal({"steps": [_STEP, _STEP]}), "plan.steps[1].stepId repeats", id="dup"),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "children": [{"stepId": "two", "text": " "}]}]}),
+            "plan.steps[0].children[0].text must be nonempty text.",
+            id="child-text",
+        ),
+        pytest.param(
+            _refusal(
+                {
+                    "steps": [
+                        {
+                            **_STEP,
+                            "children": [
+                                {
+                                    "stepId": "two",
+                                    "text": "Two.",
+                                    "children": [
+                                        {
+                                            "stepId": "three",
+                                            "text": "Three.",
+                                            "children": [{"stepId": "four", "text": "Four."}],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ),
+            "plan.steps[0].children[0].children[0].children is too deep.",
+            id="deep",
+        ),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "title": "One", "x y": 1}]}),
+            "plan.steps[0] has unsupported title, 1 other. A step has stepId and text",
+            id="extra",
+        ),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "quote": "absent"}]}),
+            "plan.steps[0].quote must be copied exactly from the user's message",
+            id="quote",
+        ),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "quote": "folders", "fragment": "L1"}]}),
+            "plan.steps[0].fragment is only for URL sources.",
+            id="message-fragment",
+        ),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "fragment": "L1"}]}),
+            "plan.steps[0].fragment needs a quote.",
+            id="bare-fragment",
+        ),
+        pytest.param(
+            {
+                **_refusal({"mode": "drill", "steps": [_STEP, {**_STEP, "stepId": "two"}]}),
+                "kind": "drill",
+            },
+            "plan.steps[0] needs a quote: every drill step quotes its source.",
+            id="drill-quote",
+        ),
+        pytest.param(
+            _refusal({"source": {"file": "notes.txt"}}),
+            "plan.source.file must also be listed in sources",
+            id="unlisted-file",
+        ),
+        pytest.param(
+            _refusal({"steps": [{**_STEP, "source": {"file": "notes.txt"}}]}),
+            "plan.steps[0].source names a file, so that file must be in sources.",
+            id="step-source-without-sources",
+        ),
+        pytest.param(
+            _refusal({"source": {"url": "https://example.invalid/"}}),
+            "plan.source.url must be a URL copied exactly from the user's message.",
+            id="url",
+        ),
+        pytest.param(
+            _refusal({"source": {"url": 7}}), "plan.source.url must be a URL", id="url-type"
+        ),
+        pytest.param(_refusal(sources={}), "sources must be a list of 1 to 32", id="sources"),
+        pytest.param(_refusal(sources=[{"path": "a"}]), "sources[0] must have exactly", id="keys"),
+        pytest.param(
+            _refusal(sources=[{"path": "a\n", "excerpt": "x"}]),
+            "sources[0].path must be a file path without control characters.",
+            id="path",
+        ),
+        pytest.param(
+            _refusal(sources=[{"path": "notes.txt", "excerpt": " "}]),
+            "sources[0].excerpt must be nonempty text",
+            id="excerpt",
+        ),
+        pytest.param(
+            _refusal(sources=[{"path": "missing.txt", "excerpt": "x"}]),
+            "sources[0].path does not exist in the session folder.",
+            id="missing",
+        ),
+        pytest.param(
+            _refusal(sources=[{"path": "notes.txt", "excerpt": "absent"}]),
+            "sources[0].excerpt must be copied exactly from the file and appear there once.",
+            id="unmatched",
+        ),
+        pytest.param(
+            _refusal(
+                sources=[
+                    {"path": "notes.txt", "excerpt": "beta"},
+                    {"path": "notes.txt", "excerpt": "beta"},
+                ]
+            ),
+            "sources[1] repeats an earlier excerpt of the same file.",
+            id="repeat",
+        ),
+        pytest.param(
+            _refusal(sources=[{"path": ".", "excerpt": "x"}]),
+            "sources[0].path is a folder.",
+            id="session-folder",
+        ),
+        pytest.param(
+            _refusal(sources=[{"path": "binary.dat", "excerpt": "x"}]),
+            "sources[0].path is not UTF-8 text.",
+            id="binary",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "source": {"url": "x"}}]),
+            'plan.steps[0].source must be {"file": "<path listed in sources>"}.',
+            id="step-source",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "source": {"file": "other.txt"}}]),
+            "plan.steps[0].source.file must also be listed in sources.",
+            id="step-unlisted",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "quote": "beta", "fragment": "L1"}]),
+            "plan.steps[0].fragment is only for URL sources.",
+            id="file-fragment",
+        ),
+        pytest.param(
+            _filed(
+                [{**_STEP, "source": {"file": "other.txt"}}],
+                sources=[
+                    {"path": "notes.txt", "excerpt": "alpha beta alpha"},
+                    {"path": "other.txt", "excerpt": "other"},
+                ],
+            ),
+            "plan.steps[0] names its own source file, so it needs a quote from it.",
+            id="own-file-quote",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "quote": "gamma"}]),
+            "plan.steps[0].quote must appear in exactly one excerpt",
+            id="file-quote",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "quote": "alpha"}]),
+            "plan.steps[0].quote must appear only once in its excerpt.",
+            id="file-quote-twice",
+        ),
+        pytest.param(
+            _filed([{**_STEP, "quote": "beta", "title": "One"}]),
+            "plan.steps[0] has unsupported title.",
+            id="file-extra",
+        ),
+    ],
+)
+def test_each_refused_plan_names_its_problem(case, payload, expected):
+    ledger, _, folder = case
+    (folder / "notes.txt").write_text("alpha beta alpha")
+    (folder / "other.txt").write_text("other")
+    (folder / "binary.dat").write_bytes(b"\xff\xfe")
+    delivery, _ = _turn(case, text=_FOLDERS)
+    detail = _error("invalid_plan", _apply, case, delivery, "start_guide", payload)
+    assert detail.startswith(expected)
+    assert len(detail) <= 512 and str(folder) not in detail
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"fallback": "\ud800"}, "plan.fallback must be valid Unicode text."),
+        ({"kind": "proposal"}, 'plan.kind must be "start".'),
+        ({"mode": "tour"}, 'plan.mode must be "walkthrough" or "drill".'),
+    ],
+)
+def test_validator_names_fields_the_tool_checks_earlier(fields, expected):
+    with pytest.raises(PlanError) as refused:
+        validate_plan(
+            {**_folder_walkthrough()["plan"], **fields}, request={}, guide_endpoint_id="agent"
+        )
+    assert str(refused.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("fragment", "expected"),
+    [
+        ("L1 to L2", "plan.steps[0].fragment must be a URL fragment without the #"),
+        ("L" * 256, "plan.steps[0].fragment makes the source URL too long."),
+    ],
+)
+def test_url_fragment_refusals_name_the_step(case, fragment, expected):
+    url = "https://example.invalid/" + "a" * 1900
+    delivery, _ = _turn(case, text=f"Walk me through {url} please.")
+    step = {"stepId": "one", "text": "Read it.", "quote": "Intro", "fragment": fragment}
+    payload = _folder_walkthrough(source={"url": url}, steps=[step])
+    detail = _error("invalid_plan", _apply, case, delivery, "start_guide", payload)
+    assert detail.startswith(expected)
